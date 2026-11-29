@@ -8,9 +8,8 @@
   flex-direction: column;
   overflow: hidden;
   color: var(--color-sidebar-text);
-  // The tint keeps the text readable over the glass; the layers inside stay
-  // clear (`--color-sidebar-bg`) so they do not tint it twice.
-  background: var(--glass-tint);
+  // Clear, with every layer inside it: the frame behind carries the tint that
+  // keeps the text readable over the glass (`--frame-bg`).
 
   // On the window's material, in every palette: the Mac's own label greys
   // and tinted fills (see `_glass.scss`). A palette sets only `sidebar/bg`,
