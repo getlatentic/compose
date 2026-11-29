@@ -1,9 +1,14 @@
 // The window: the sidebar is part of the frame, and the editor and the chat
-// are panels set into it. Every column runs the window's full height and out
-// to its edges; one narrow gutter of the frame's material (`_glass.scss`)
-// separates neighbouring columns.
+// are panels set into it, rounded, with one narrow gutter around and between
+// them. The frame is the window's material (`_glass.scss`), so the panels
+// read as cards set into it.
 
-$gutter: 6px;
+$gutter: 4px;
+$panel-radius: 8px;
+// macOS rounds a window without a toolbar at 16pt. A panel corner that meets
+// the window's corner keeps the gutter even around it by sharing its centre.
+$window-radius: 16px;
+$outer-radius: $window-radius - $gutter;
 
 // The three panes' footers (sidebar count, note status, chat model line)
 // share one height so their text sits on one line across the window.
@@ -129,7 +134,8 @@ body.pane-resizing {
 @media (min-width: 48rem) {
   .workspace {
     grid-template-rows: minmax(0, 1fr);
-    column-gap: $gutter;
+    gap: $gutter;
+    padding: $gutter $gutter $gutter 0;
   }
 
   .workspace--editor-open,
@@ -141,7 +147,13 @@ body.pane-resizing {
     grid-template-columns: var(--sidebar-w, 15rem) minmax(17rem, 1fr) var(--chat-w, 22rem);
   }
 
-  // Without the sidebar the editor's tab strip owns the traffic-light inset.
+  // Without the sidebar the first panel needs the gutter on its left too.
+  // The editor's tab strip then owns the traffic-light inset.
+  .workspace--sidebar-collapsed,
+  .workspace--focus {
+    padding-inline-start: $gutter;
+  }
+
   .workspace--sidebar-collapsed.workspace--editor-open,
   .workspace--sidebar-collapsed.workspace--chat-open,
   .workspace--focus {
@@ -152,13 +164,29 @@ body.pane-resizing {
     grid-template-columns: minmax(17rem, 1fr) var(--chat-w, 22rem);
   }
 
+  // The sidebar reaches up under the top gutter, so the traffic lights keep
+  // their row, and stops at the panels' bottom line, so all three columns
+  // end together above the same strip of glass.
   .sidebar {
     max-block-size: none;
+    margin-block-start: (-$gutter);
     border-block-end: 0;
   }
 
   .editor-region,
   .chat-region {
+    border-radius: $panel-radius;
     box-shadow: var(--shadow-panel);
+  }
+
+  .workspace > :last-child {
+    border-start-end-radius: $outer-radius;
+    border-end-end-radius: $outer-radius;
+  }
+
+  .workspace--sidebar-collapsed > :first-child,
+  .workspace--focus > :first-child {
+    border-start-start-radius: $outer-radius;
+    border-end-start-radius: $outer-radius;
   }
 }
