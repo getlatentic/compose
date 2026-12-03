@@ -54,7 +54,9 @@
 }
 
 :root[data-vibrancy] {
-  --frame-bg: transparent;
+  // The tint covers the whole frame, so the gutters around the panels are the
+  // same material as the sidebar rather than bare wallpaper.
+  --frame-bg: var(--glass-tint);
 }
 
 // "Reduce transparency" or "Increase contrast" on the Mac: no glass, the
