@@ -1,4 +1,4 @@
-import { lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
@@ -20,17 +20,23 @@ function isSymlink(path: string): boolean {
  * error.
  */
 it("every importer of @lezer/highlight shares the one replacement copy", () => {
-  const store = fileURLToPath(new URL("../../../node_modules/.pnpm/", import.meta.url));
+  const root = fileURLToPath(new URL("../../..", import.meta.url));
+  const store = join(root, "node_modules/.pnpm");
   const copies = new Set<string>();
   let importers = 0;
+  function count(link: string): void {
+    copies.add(realpathSync(link));
+    importers++;
+  }
   for (const entry of readdirSync(store)) {
     // A dependency is a symlink; a real directory here is a package's own
     // store entry, which can outlive the last package that used it.
     const link = join(store, entry, "node_modules/@lezer/highlight");
-    if (!isSymlink(link)) continue;
-    copies.add(realpathSync(link));
-    importers++;
+    if (isSymlink(link)) count(link);
   }
+  // Compose itself links its own dependencies outside the store.
+  const own = join(root, "node_modules/@lezer/highlight");
+  if (existsSync(own)) count(own);
 
   expect(importers).toBeGreaterThan(0);
   expect(copies.size).toBe(1);
