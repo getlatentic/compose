@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, relative } from "node:path";
+import { basename, dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -23,7 +23,9 @@ function installedImporters(root: string): string[] | null {
   const file = join(root, "node_modules/.pnpm/lock.yaml");
   if (!existsSync(file)) return null;
   const section = readFileSync(file, "utf8").split(/^importers:\s*$/m)[1]?.split(/^\S/m)[0] ?? "";
-  return [...section.matchAll(/^ {2}(['"]?)([^'"\s][^'"]*?)\1:\s*$/gm)].map((match) => join(root, match[2]));
+  // An importer key is one line: `name:` before its block, or `name: {}`
+  // when it has no dependencies.
+  return [...section.matchAll(/^ {2}(['"]?)([^'"\s][^'"\n]*?)\1:(?: \{\})?[ \t]*$/gm)].map((match) => join(root, match[2]));
 }
 
 /** The packages in one `node_modules` directory, by name. */
@@ -38,13 +40,20 @@ function packagesIn(dir: string): string[] {
 }
 
 /** Every `node_modules` directory a package at `dir` resolves from, nearest
- *  first, stopping at the repository root. */
+ *  first. Inside the repository that is every one up to the root. Outside it
+ *  (a global store, a linked checkout) it is the package's own and the one
+ *  holding it, if any: the directories above belong to someone else. */
 function resolutionDirs(dir: string, root: string): string[] {
+  if (relative(root, dir).startsWith("..")) {
+    const parts = dir.split(sep);
+    const holder = parts.lastIndexOf("node_modules");
+    const own = join(dir, "node_modules");
+    return holder < 0 ? [own] : [own, parts.slice(0, holder + 1).join(sep)];
+  }
   const dirs: string[] = [];
   for (let at = dir; ; at = dirname(at)) {
     dirs.push(basename(at) === "node_modules" ? at : join(at, "node_modules"));
-    const inside = relative(root, at);
-    if (inside === "" || inside.startsWith("..") || at === dirname(at)) return dirs;
+    if (at === root || at === dirname(at)) return dirs;
   }
 }
 
@@ -124,8 +133,14 @@ describe("the highlighter check, on install layouts built in a temporary directo
     link(fork, join(store, "@codemirror+language@6.0.0/node_modules/@lezer/highlight"));
     link(fork, join(root, "node_modules/@lezer/highlight"));
     link(language, join(root, "node_modules/@codemirror/language"));
-    writeFileSync(join(store, "lock.yaml"), "lockfileVersion: '9.0'\n\nimporters:\n\n  .:\n    dependencies: {}\n\npackages: {}\n");
+    lockfile([".:\n    dependencies:\n      x:\n        specifier: ^1.0.0"]);
     return store;
+  }
+
+  /** Writes pnpm's lockfile with these importer entries. */
+  function lockfile(entries: string[]): void {
+    const body = entries.map((entry) => `  ${entry}`).join("\n\n");
+    writeFileSync(join(root, "node_modules/.pnpm/lock.yaml"), `lockfileVersion: '9.0'\n\nimporters:\n\n${body}\n\npackages: {}\n`);
   }
 
   /** A store package `name` that Compose depends on; returns the directory
@@ -215,5 +230,30 @@ describe("the highlighter check, on install layouts built in a temporary directo
     install();
     rmSync(join(root, "node_modules/.pnpm/lock.yaml"));
     expect(() => expectOneFork(highlightCopies(root))).toThrow(/lock\.yaml/);
+  });
+
+  it("reads every importer after one pnpm writes on one line as `name: {}`", () => {
+    install();
+    pkg(join(root, "docs/node_modules/@lezer/highlight"), "@lezer/highlight");
+    lockfile([".: {}", "docs:\n    dependencies:\n      x:\n        specifier: ^1.0.0"]);
+    expect(highlightCopies(root).copies.size).toBe(2);
+  });
+
+  it("follows a package whose real path is outside the repository", () => {
+    install();
+    const outside = join(base, "global-store");
+    const language = pkg(join(outside, "@codemirror+language@6.0.0/node_modules/@codemirror/language"), "@codemirror/language");
+    pkg(join(outside, "@codemirror+language@6.0.0/node_modules/@lezer/highlight"), "@lezer/highlight");
+    rmSync(join(root, "node_modules/@codemirror/language"));
+    link(language, join(root, "node_modules/@codemirror/language"));
+    expect(() => expectOneFork(highlightCopies(root))).toThrow();
+  });
+
+  it("does not read node_modules above a package outside the repository", () => {
+    install();
+    const linked = pkg(join(base, "sibling-repo"), "sibling");
+    pkg(join(base, "node_modules/@lezer/highlight"), "@lezer/highlight");
+    link(linked, join(root, "node_modules/sibling"));
+    expectOneFork(highlightCopies(root));
   });
 });
