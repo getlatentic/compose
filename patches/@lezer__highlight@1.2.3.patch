@@ -1,0 +1,26 @@
+diff --git a/dist/index.cjs b/dist/index.cjs
+index 7d37e0cfb9b1b2764e28e2c3b81e9dff60390901..c8e6a116a7d38285e2b3ed1b2465a84da712d6eb 100644
+--- a/dist/index.cjs
++++ b/dist/index.cjs
+@@ -426,7 +426,7 @@ class HighlightBuilder {
+             if (hasChild)
+                 cursor.parent();
+         }
+-        else if (cursor.firstChild()) {
++        else if (from > start ? cursor.childAfter(from) : cursor.firstChild()) {
+             if (mounted)
+                 inheritedClass = "";
+             do {
+diff --git a/dist/index.js b/dist/index.js
+index 66220fbf04bde815a5b1b263018a48f5faed09ed..755ce8975f027102bad65487eca60538057480ef 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -424,7 +424,7 @@ class HighlightBuilder {
+             if (hasChild)
+                 cursor.parent();
+         }
+-        else if (cursor.firstChild()) {
++        else if (from > start ? cursor.childAfter(from) : cursor.firstChild()) {
+             if (mounted)
+                 inheritedClass = "";
+             do {
