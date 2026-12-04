@@ -8,7 +8,7 @@ iCloud vault**, 2026-07-02. Low-end hardware validation is still open (#70).
 | # | Metric | Budget (4GB) | Measured | How to re-measure |
 |---|---|---|---|---|
 | 1 | Cold launch → editor interactive | ≤ 1.5s (warm ≤ 500ms) | **218ms** warm, ~314ms cool (bootperf: entry 73 → shell 99 → hydrated 102 → doc 203 → editor 218) | `bootperf` lines in app-data `logs/errors.log` |
-| 2 | Keystroke → paint | p50 ≤ 8ms, p95 ≤ 16.7ms | **p50 0.21–0.31ms, p95 ≤ 0.46ms**, flat 313B → 1MB (model+decoration slice; jsdom, no paint) | `pnpm bench:baseline` → `docs/benchmarks/typing-latency.json` |
+| 2 | Keystroke → paint | p50 ≤ 8ms, p95 ≤ 16.7ms | **Over budget past 100 KB.** Full editor, mixed corpus, WebKit, p50 / p95: 3 / 3ms at 100 KB, 19 / 65ms at 1 MB, 63 / 131ms at 2 MB (2026-12-04, live-markdown `904769d`, machine under other load) | live-markdown: `VITE_BENCH_SHAPES=mixed pnpm bench` in `packages/core` |
 | 3 | Open/switch tab (100KB note) | ≤ 100ms | **42–52ms** (debug build, real paint; release is leaner). Throttled worst-case below. | `COMPOSE_PERF=1` build → `[perf] tab-switch` console lines (marks already wired in PaneTabs/ActiveDocument) |
 | 4 | Vault walk (1k notes) | ≤ 300ms | **7.8ms** (1,000 notes / 50 dirs) | `cargo test walks_a_thousand_note_vault -- --nocapture` |
 | 5 | External change → tree | ≤ 300ms | ~1s observed end-to-end incl. FSEvents latency; tree patch itself O(entry) | live: create/rm a note, watch the tree |
@@ -89,9 +89,9 @@ the honest low-end latency check.
 
 - Memory is **phys_footprint summed across compose + its WKWebView helpers**
   (WebContent/GPU/Networking) — the main process alone under-reports by ~3×.
-- The typing benchmark measures the dispatch → decoration-recompute slice
-  (jsdom has no layout); the budget leaves the paint slice as headroom. Its
-  structural assertion is that keystroke cost stays **O(viewport)**: the 1MB
-  row must not leave the 313B row.
+- Keystroke and editor-load timings belong to the editor, so they live in
+  live-markdown: `pnpm bench` in `packages/core` times typing, caret moves,
+  Enter, paste and load at 100 KB, 1 MB and 2 MB in WebKit, and its browser
+  tests hold the per-operation work budgets.
 - Baseline specs (`*.baseline.spec.ts`) are excluded from `pnpm test`; run
   them with `pnpm bench:baseline`. Reports land in `docs/benchmarks/*.json`.
