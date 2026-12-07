@@ -55,13 +55,38 @@ fn clone_tree(src: &Path, dst: &Path, method: &mut CloneMethod) -> Result<(), Fi
         }
         if file_type.is_dir() {
             clone_tree(&from, &to, method)?;
-        } else if file_type.is_file()
-            && !try_cow_clone(&from, &to)? {
-                *method = CloneMethod::DeepCopy;
-                std::fs::copy(&from, &to)?;
-            }
+        } else if file_type.is_file() && clone_new_file(&from, &to)? == CloneMethod::DeepCopy {
+            *method = CloneMethod::DeepCopy;
+        }
     }
     Ok(())
+}
+
+/// Copy the file `src` to `dst`, which must not exist yet: copy-on-write
+/// where the platform can, a byte copy otherwise. An existing `dst` is never
+/// overwritten; it is [`FileError::AlreadyExists`].
+pub(crate) fn clone_new_file(src: &Path, dst: &Path) -> Result<CloneMethod, FileError> {
+    if try_cow_clone(src, dst)? {
+        return Ok(CloneMethod::CopyOnWrite);
+    }
+    let mut from = std::fs::File::open(src)?;
+    let mut to = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(dst)
+        .map_err(|error| already_exists_or(error, dst))?;
+    std::io::copy(&mut from, &mut to)?;
+    to.set_permissions(from.metadata()?.permissions())?;
+    Ok(CloneMethod::DeepCopy)
+}
+
+fn already_exists_or(error: std::io::Error, path: &Path) -> FileError {
+    if error.kind() == std::io::ErrorKind::AlreadyExists {
+        return FileError::AlreadyExists {
+            message: format!("{} already exists", path.display()),
+        };
+    }
+    error.into()
 }
 
 /// Attempt a copy-on-write clone of the single file `src` → `dst` (which must
@@ -88,6 +113,7 @@ fn try_cow_clone(src: &Path, dst: &Path) -> Result<bool, FileError> {
         // Filesystem can't clone (non-APFS) or the copy would cross devices —
         // both are expected; fall back to a byte copy.
         Some(libc::ENOTSUP) | Some(libc::EOPNOTSUPP) | Some(libc::EXDEV) => Ok(false),
+        Some(libc::EEXIST) => Err(already_exists_or(error, dst)),
         _ => Err(FileError::from(format!(
             "could not clone {}: {error}",
             src.display()

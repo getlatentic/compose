@@ -60,12 +60,14 @@ function FileTreeInner({
   // deliberate select, so subscribing here re-renders the tree (and the two
   // folder rows whose `selected` flips) without touching the editing hot path.
   const newNoteDir = useWorkspaceStore((state) => state.newNoteDir);
+  const duplicatePath = useWorkspaceStore((state) => state.duplicatePath);
   const { copyPath, revealInFinder, activateFolder, newNoteHere, newFolderHere, handleDeleteFolder, selectFileTrackingDir } =
     useTreeActions({ workspaceRoot, toggleFolder, onSelectFile });
 
   const rowMenuHandlers = useMemo<RowMenuHandlers>(
     () => ({
       rename: onRename,
+      duplicate: duplicatePath,
       copyPath,
       reveal: revealInFinder,
       deleteFile: onDelete,
@@ -73,7 +75,7 @@ function FileTreeInner({
       newFolderHere,
       deleteFolder: handleDeleteFolder,
     }),
-    [onRename, copyPath, revealInFinder, onDelete, newNoteHere, newFolderHere, handleDeleteFolder],
+    [onRename, duplicatePath, copyPath, revealInFinder, onDelete, newNoteHere, newFolderHere, handleDeleteFolder],
   );
   const { openRowMenu, openMenu, closeRowMenu } = useRowMenu(rowMenuHandlers);
 

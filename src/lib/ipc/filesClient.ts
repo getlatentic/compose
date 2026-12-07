@@ -225,6 +225,23 @@ export async function deleteFile(workspaceId: string, relativePath: string): Pro
   await invokeFile<null>("workspace_delete_file", { workspaceId, relativePath });
 }
 
+/** What a duplicate made: the copy's path, and the notes and folders it adds
+ *  to the tree. */
+export interface DuplicatedItem {
+  relativePath: string;
+  files: WorkspaceFileEntry[];
+  folders: string[];
+}
+
+/** Copy a note, or a folder with everything in it, beside itself as
+ *  `<name> copy`. Null in the browser preview, which has no real filesystem. */
+export async function duplicatePath(workspaceId: string, relativePath: string): Promise<DuplicatedItem | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+  return invokeFile<DuplicatedItem>("workspace_duplicate", { workspaceId, relativePath });
+}
+
 /** Move a folder and its contents to the trash (recoverable). No-op in the
  *  browser preview. */
 export async function deleteFolder(workspaceId: string, relativePath: string): Promise<void> {

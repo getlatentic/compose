@@ -4,6 +4,7 @@ import { createLifecycleSlice } from "./store/lifecycleSlice";
 import { createFilesSlice } from "./store/filesSlice";
 import { createLooseFilesSlice } from "./store/looseFilesSlice";
 import { createFsEventsSlice } from "./store/fsEventsSlice";
+import { createDuplicateSlice } from "./store/duplicateSlice";
 import { createCommentsSlice } from "./store/commentsSlice";
 import { createChatSlice } from "./store/chatSlice";
 import { createReviewMarginSlice } from "./store/reviewMarginSlice";
@@ -33,6 +34,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   ...createFilesSlice(set, get),
   ...createLooseFilesSlice(set, get),
   ...createFsEventsSlice(set, get),
+  ...createDuplicateSlice(set, get),
   ...createCommentsSlice(set, get),
   ...createChatSlice(set, get),
   ...createReviewMarginSlice(set, get),

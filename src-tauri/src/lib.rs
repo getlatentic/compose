@@ -140,6 +140,7 @@ pub fn run() {
             files::workspace_create_folder,
             files::workspace_delete_file,
             files::workspace_delete_folder,
+            files::duplicate::workspace_duplicate,
             files::workspace_list_versions,
             files::workspace_read_file,
             paged::paged_open,

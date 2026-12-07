@@ -143,6 +143,8 @@ export interface WorkspaceState {
   createFolder: (relativePath: string) => Promise<void>;
   /** Move a folder + its contents to trash and prune all state under it. */
   deleteFolder: (folderPath: string) => Promise<void>;
+  /** Copy a note, or a folder with everything in it, beside itself as `<name> copy`. */
+  duplicatePath: (relativePath: string) => Promise<void>;
   /**
    * Directory a plain "New note" lands in — set by selecting a folder (or a
    * file → its parent) in the tree. `""` = workspace root. Both the sidebar

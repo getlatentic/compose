@@ -8,6 +8,7 @@ export type RowKind = "file" | "folder";
 /** What a row's right-click can do, each given the row's path. */
 export interface RowMenuHandlers {
   readonly rename: (path: string) => void;
+  readonly duplicate: (path: string) => void;
   readonly copyPath: (path: string) => void;
   readonly reveal: (path: string) => void;
   readonly deleteFile: (path: string) => void;
@@ -22,6 +23,7 @@ export function rowMenuActions(kind: RowKind, path: string, handlers: RowMenuHan
   if (kind === "file") {
     return [
       { label: "Rename…", run: on(handlers.rename) },
+      { label: "Duplicate", run: on(handlers.duplicate) },
       { label: "Copy path", run: on(handlers.copyPath) },
       { label: "Reveal in Finder", run: on(handlers.reveal) },
       { label: "Delete", run: on(handlers.deleteFile), danger: true, startsGroup: true },
@@ -30,6 +32,7 @@ export function rowMenuActions(kind: RowKind, path: string, handlers: RowMenuHan
   return [
     { label: "New note here", run: on(handlers.newNoteHere) },
     { label: "New folder here", run: on(handlers.newFolderHere) },
+    { label: "Duplicate", run: on(handlers.duplicate) },
     { label: "Reveal in Finder", run: on(handlers.reveal) },
     { label: "Delete folder", run: on(handlers.deleteFolder), danger: true, startsGroup: true },
   ];
