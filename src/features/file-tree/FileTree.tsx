@@ -112,8 +112,10 @@ function FileTreeInner({
 
   useRevealRow({ path: activePath, type: "file", folders: ancestorFolders(activePath) }, rows, virtualizer, setExpanded);
   // The folder a new note goes in, as when "New folder" has just made it.
+  // Only the folders around it open: a folder click sets it, and opening the
+  // folder itself would undo the click that closed it.
   useRevealRow(
-    { path: newNoteDir, type: "folder", folders: newNoteDir ? ancestorFolders(`${newNoteDir}/_`) : [] },
+    { path: newNoteDir, type: "folder", folders: ancestorFolders(newNoteDir) },
     rows,
     virtualizer,
     setExpanded,
