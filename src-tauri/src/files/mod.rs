@@ -7,6 +7,7 @@ use tauri::{AppHandle, Manager, State};
 use walkdir::WalkDir;
 
 pub mod clone;
+pub(crate) mod duplicate;
 pub mod diff;
 pub(crate) mod new_note;
 pub(crate) mod icloud;
