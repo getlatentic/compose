@@ -27,7 +27,6 @@
   "dependencies": {
     "@carbon/react": "^1.108.0",
     "@codemirror/commands": "^6.10.3",
-    "@codemirror/lang-markdown": "^6.5.0",
     "@codemirror/language": "^6.12.3",
     "@codemirror/state": "^6.6.0",
     "@codemirror/view": "^6.43.0",
@@ -97,7 +96,8 @@
       "brace-expansion@>=2.0.0 <2.1.7": "^2.1.7",
       "brace-expansion@>=4.0.0 <5.0.12": "^5.0.12",
       "@tailwindcss/typography>postcss-selector-parser": "^6.1.5",
-      "@lezer/highlight": "npm:@latentic/lezer-highlight@^1.0.1"
+      "@lezer/highlight": "npm:@latentic/lezer-highlight@^1.0.1",
+      "@lezer/markdown": "npm:@latentic/lezer-markdown@^1.0.0"
     }
   }
 }

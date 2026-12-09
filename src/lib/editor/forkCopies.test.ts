@@ -5,18 +5,26 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
 /**
- * Compose replaces `@lezer/highlight` with `@latentic/lezer-highlight`
- * (`pnpm.overrides` in package.json), which highlights the visible range of a
- * long note without walking everything above it. A package may also depend on
- * the fork by its own name. Every installed package must reach one copy: a
- * second copy keeps its own rule table, the grammars' rules are invisible to
- * it, and code blocks render uncoloured without any error.
+ * Compose replaces two Lezer packages with our forks (`pnpm.overrides` in
+ * package.json): `@lezer/highlight`, which then highlights the visible range
+ * of a long note without walking everything above it, and `@lezer/markdown`,
+ * which parses inline content in linear time and reuses blocks exactly. A
+ * package may also depend on a fork by its own name. Every installed package
+ * must reach one copy of each fork: a second copy keeps its own registries (the
+ * highlighter's rule table, the parser's node types), so what one copy
+ * registers the other never sees, and nothing reports an error.
  *
  * The walk starts at each importer pnpm installed and follows what Node would
  * resolve: from a package, every `node_modules` directory above it, up to the
  * repository root. Store entries nothing reaches are never read.
  */
-const NAMES = new Set(["@lezer/highlight", "@latentic/lezer-highlight"]);
+interface Fork {
+  upstream: string;
+  fork: string;
+}
+
+const HIGHLIGHT: Fork = { upstream: "@lezer/highlight", fork: "@latentic/lezer-highlight" };
+const MARKDOWN: Fork = { upstream: "@lezer/markdown", fork: "@latentic/lezer-markdown" };
 
 /** The importer directories pnpm installed, or null when there is no install. */
 function installedImporters(root: string): string[] | null {
@@ -61,11 +69,12 @@ interface Copies {
   installed: boolean;
   /** Each copy's real directory and package name. */
   copies: Map<string, string>;
-  /** Highlighter links that point nowhere. */
+  /** Links to either name that point nowhere. */
   broken: string[];
 }
 
-function highlightCopies(repository: string): Copies {
+function forkCopies(repository: string, { upstream, fork }: Fork): Copies {
+  const names = new Set([upstream, fork]);
   // Packages are compared by real path, so the root must be one too.
   const root = realpathSync(repository);
   const copies = new Map<string, string>();
@@ -83,10 +92,10 @@ function highlightCopies(repository: string): Copies {
       try {
         real = realpathSync(path);
       } catch {
-        if (NAMES.has(name)) broken.push(path);
+        if (names.has(name)) broken.push(path);
         continue;
       }
-      if (NAMES.has(name) && !copies.has(real)) copies.set(real, JSON.parse(readFileSync(join(real, "package.json"), "utf8")).name);
+      if (names.has(name) && !copies.has(real)) copies.set(real, JSON.parse(readFileSync(join(real, "package.json"), "utf8")).name);
       if (reachedPackages.has(real)) continue;
       reachedPackages.add(real);
       queue.push(...resolutionDirs(real, root));
@@ -95,14 +104,14 @@ function highlightCopies(repository: string): Copies {
   return { installed: importers !== null, copies, broken };
 }
 
-function expectOneFork({ installed, copies, broken }: Copies): void {
+function expectOneFork({ installed, copies, broken }: Copies, fork: Fork = HIGHLIGHT): void {
   expect(installed, "node_modules/.pnpm/lock.yaml exists").toBe(true);
-  expect(broken, "broken links to the highlighter").toEqual([]);
-  expect([...copies.values()], [...copies.keys()].join("\n")).toEqual(["@latentic/lezer-highlight"]);
+  expect(broken, `broken links to ${fork.fork}`).toEqual([]);
+  expect([...copies.values()], [...copies.keys()].join("\n")).toEqual([fork.fork]);
 }
 
-it("every importer of the highlighter shares the one replacement copy", () => {
-  expectOneFork(highlightCopies(fileURLToPath(new URL("../../..", import.meta.url))));
+it.each([HIGHLIGHT, MARKDOWN])("every importer of $upstream shares one copy of $fork", (fork) => {
+  expectOneFork(forkCopies(fileURLToPath(new URL("../../..", import.meta.url)), fork), fork);
 });
 
 describe("the highlighter check, on install layouts built in a temporary directory", () => {
@@ -153,7 +162,7 @@ describe("the highlighter check, on install layouts built in a temporary directo
 
   it("passes when every importer reaches the fork", () => {
     install();
-    expectOneFork(highlightCopies(root));
+    expectOneFork(forkCopies(root, HIGHLIGHT));
   });
 
   it("fails on a single upstream copy, as when the override is removed", () => {
@@ -164,20 +173,20 @@ describe("the highlighter check, on install layouts built in a temporary directo
     const upstream = pkg(join(store, "@lezer+highlight@1.2.5/node_modules/@lezer/highlight"), "@lezer/highlight");
     link(upstream, join(store, "@codemirror+language@6.0.0/node_modules/@lezer/highlight"));
     link(upstream, join(root, "node_modules/@lezer/highlight"));
-    expect(() => expectOneFork(highlightCopies(root))).toThrow();
+    expect(() => expectOneFork(forkCopies(root, HIGHLIGHT))).toThrow();
   });
 
   it("fails on a second copy installed as a real directory inside a dependency", () => {
     const store = install();
     pkg(join(dependency(store, "some-lib"), "@lezer/highlight"), "@lezer/highlight");
-    expect(() => expectOneFork(highlightCopies(root))).toThrow();
+    expect(() => expectOneFork(forkCopies(root, HIGHLIGHT))).toThrow();
   });
 
   it("fails on a dependency that reaches the fork by name at another version", () => {
     const store = install();
     const other = pkg(join(store, "@latentic+lezer-highlight@1.0.0/node_modules/@latentic/lezer-highlight"), "@latentic/lezer-highlight");
     link(other, join(dependency(store, "other-lib"), "@latentic/lezer-highlight"));
-    expect(() => expectOneFork(highlightCopies(root))).toThrow();
+    expect(() => expectOneFork(forkCopies(root, HIGHLIGHT))).toThrow();
   });
 
   it("fails on a copy two dependencies deep", () => {
@@ -185,58 +194,68 @@ describe("the highlighter check, on install layouts built in a temporary directo
     const inner = pkg(join(store, "inner-lib@1.0.0/node_modules/inner-lib"), "inner-lib");
     link(inner, join(dependency(store, "outer-lib"), "inner-lib"));
     pkg(join(inner, "node_modules/@lezer/highlight"), "@lezer/highlight");
-    expect(() => expectOneFork(highlightCopies(root))).toThrow();
+    expect(() => expectOneFork(forkCopies(root, HIGHLIGHT))).toThrow();
   });
 
   it("fails on a copy a store package resolves from the hoisted directory", () => {
     install();
     pkg(join(root, "node_modules/.pnpm/node_modules/@latentic/lezer-highlight"), "@latentic/lezer-highlight");
-    expect(() => expectOneFork(highlightCopies(root))).toThrow();
+    expect(() => expectOneFork(forkCopies(root, HIGHLIGHT))).toThrow();
   });
 
   it("fails on a highlighter link that points nowhere", () => {
     const store = install();
     link(join(store, "gone@1.0.0/node_modules/@lezer/highlight"), join(dependency(store, "broken-lib"), "@lezer/highlight"));
-    expect(() => expectOneFork(highlightCopies(root))).toThrow(/broken links/);
+    expect(() => expectOneFork(forkCopies(root, HIGHLIGHT))).toThrow(/broken links/);
   });
 
   it("ignores a dangling link to anything else", () => {
     const store = install();
     link(join(store, "gone@1.0.0/node_modules/gone"), join(root, "node_modules/gone"));
-    expectOneFork(highlightCopies(root));
+    expectOneFork(forkCopies(root, HIGHLIGHT));
   });
 
   it("ignores a stale store entry that no importer reaches", () => {
     const store = install();
     const stale = pkg(join(store, "@lezer+highlight@1.2.3/node_modules/@lezer/highlight"), "@lezer/highlight");
     link(stale, join(store, "old-lib@1.0.0/node_modules/@lezer/highlight"));
-    expectOneFork(highlightCopies(root));
+    expectOneFork(forkCopies(root, HIGHLIGHT));
   });
 
   it("ignores node_modules above the repository", () => {
     install();
     pkg(join(base, "node_modules/@lezer/highlight"), "@lezer/highlight");
-    expectOneFork(highlightCopies(root));
+    expectOneFork(forkCopies(root, HIGHLIGHT));
   });
 
   it("fails when nothing reaches a highlighter", () => {
     install();
     rmSync(join(root, "node_modules/@lezer"), { recursive: true });
     rmSync(join(root, "node_modules/@codemirror"), { recursive: true });
-    expect(() => expectOneFork(highlightCopies(root))).toThrow();
+    expect(() => expectOneFork(forkCopies(root, HIGHLIGHT))).toThrow();
   });
 
   it("fails when the install has no lockfile", () => {
     install();
     rmSync(join(root, "node_modules/.pnpm/lock.yaml"));
-    expect(() => expectOneFork(highlightCopies(root))).toThrow(/lock\.yaml/);
+    expect(() => expectOneFork(forkCopies(root, HIGHLIGHT))).toThrow(/lock\.yaml/);
+  });
+
+  it("checks the parser fork apart from the highlighter", () => {
+    const store = install();
+    const parser = pkg(join(store, "@latentic+lezer-markdown@1.0.0/node_modules/@latentic/lezer-markdown"), "@latentic/lezer-markdown");
+    link(parser, join(root, "node_modules/@lezer/markdown"));
+    expectOneFork(forkCopies(root, MARKDOWN), MARKDOWN);
+    pkg(join(dependency(store, "md-lib"), "@lezer/markdown"), "@lezer/markdown");
+    expect(() => expectOneFork(forkCopies(root, MARKDOWN), MARKDOWN)).toThrow();
+    expectOneFork(forkCopies(root, HIGHLIGHT));
   });
 
   it("reads every importer after one pnpm writes on one line as `name: {}`", () => {
     install();
     pkg(join(root, "docs/node_modules/@lezer/highlight"), "@lezer/highlight");
     lockfile([".: {}", "docs:\n    dependencies:\n      x:\n        specifier: ^1.0.0"]);
-    expect(highlightCopies(root).copies.size).toBe(2);
+    expect(forkCopies(root, HIGHLIGHT).copies.size).toBe(2);
   });
 
   it("follows a package whose real path is outside the repository", () => {
@@ -246,7 +265,7 @@ describe("the highlighter check, on install layouts built in a temporary directo
     pkg(join(outside, "@codemirror+language@6.0.0/node_modules/@lezer/highlight"), "@lezer/highlight");
     rmSync(join(root, "node_modules/@codemirror/language"));
     link(language, join(root, "node_modules/@codemirror/language"));
-    expect(() => expectOneFork(highlightCopies(root))).toThrow();
+    expect(() => expectOneFork(forkCopies(root, HIGHLIGHT))).toThrow();
   });
 
   it("does not read node_modules above a package outside the repository", () => {
@@ -254,6 +273,6 @@ describe("the highlighter check, on install layouts built in a temporary directo
     const linked = pkg(join(base, "sibling-repo"), "sibling");
     pkg(join(base, "node_modules/@lezer/highlight"), "@lezer/highlight");
     link(linked, join(root, "node_modules/sibling"));
-    expectOneFork(highlightCopies(root));
+    expectOneFork(forkCopies(root, HIGHLIGHT));
   });
 });
