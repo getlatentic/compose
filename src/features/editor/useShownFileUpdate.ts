@@ -3,6 +3,9 @@ import { useCallback, useEffect, useRef } from "react";
 import { useWorkspaceStore } from "../../app/workspaceStore";
 import type { DocumentTextChange } from "../comments/commentModel";
 
+/** The editor's `onChange`: the new markdown, plus what changed when the editor knows. */
+export type ShownFileUpdate = (markdown: string, changes?: DocumentTextChange[]) => void;
+
 /**
  * The editor's `onChange`, bound to the file the editor is showing.
  *
@@ -15,7 +18,7 @@ import type { DocumentTextChange } from "../comments/commentModel";
 export function useShownFileUpdate(
   workspaceId: string,
   path: string,
-): (markdown: string, changes?: DocumentTextChange[]) => void {
+): ShownFileUpdate {
   const updateFileContent = useWorkspaceStore((state) => state.updateFileContent);
   const shown = useRef({ workspaceId, path });
   useEffect(() => {

@@ -58,3 +58,6 @@ export function useShownDocument() {
     openComments,
   };
 }
+
+/** What {@link useShownDocument} returns: the note the editor shows. */
+export type ShownDocument = ReturnType<typeof useShownDocument>;
