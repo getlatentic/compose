@@ -242,6 +242,16 @@ export async function duplicatePath(workspaceId: string, relativePath: string): 
   return invokeFile<DuplicatedItem>("workspace_duplicate", { workspaceId, relativePath });
 }
 
+/** Move a folder, with everything in it, to `toRelative`. Refused when that
+ *  name is taken or lies inside the folder. False in the browser preview. */
+export async function moveFolder(workspaceId: string, fromRelative: string, toRelative: string): Promise<boolean> {
+  if (!isTauriRuntime()) {
+    return false;
+  }
+  await invokeFile<void>("workspace_move_folder", { workspaceId, fromRelative, toRelative });
+  return true;
+}
+
 /** Move a folder and its contents to the trash (recoverable). No-op in the
  *  browser preview. */
 export async function deleteFolder(workspaceId: string, relativePath: string): Promise<void> {

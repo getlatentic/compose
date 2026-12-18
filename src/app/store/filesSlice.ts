@@ -18,9 +18,9 @@ import {
 } from "../../lib/ipc/externalFilesClient";
 import type { Workspace, WorkspaceFileBuffer } from "../workspace/types";
 import { applyFileBuffer, removeDeletedFile, dismissBufferConflict, markBufferConflict, markBufferSaved, removeWorkspaceFolder } from "../workspace/files";
-import { applyWorkspaceDocumentChanges, moveWorkspaceComments } from "../workspace/comments";
+import { applyWorkspaceDocumentChanges } from "../workspace/comments";
 import { closeWorkspaceFileTab, openWorkspaceFile, reorderOpenTabs } from "../workspace/tabs";
-import { renameContextItemPath } from "../workspace/chatContext";
+import { moveWorkspacePaths } from "../workspace/movePaths";
 import type { DocumentTextChange, WorkspaceFileEntry } from "../workspace/types";
 import {
   flushActiveEditor,
@@ -450,32 +450,9 @@ export const createFilesSlice = (
     try {
       await renameFileIpc(workspace.id, from, trimmed);
       set((state) => ({
-        workspaces: updateWorkspace(state.workspaces, workspace.id, (item) => {
-          const buffer = item.fileContents[from];
-          const remainingContents = { ...item.fileContents };
-          delete remainingContents[from];
-          if (buffer) {
-            remainingContents[trimmed] = buffer;
-          }
-          const files = item.files
-            .map((entry) =>
-              entry.relativePath === from ? { ...entry, relativePath: trimmed } : entry,
-            )
-            .sort((a, b) => a.relativePath.localeCompare(b.relativePath));
-          const openFilePaths = item.openFilePaths.map((path) =>
-            path === from ? trimmed : path,
-          );
-          const activeFilePath = item.activeFilePath === from ? trimmed : item.activeFilePath;
-          const renamed = {
-            ...item,
-            activeFilePath,
-            chatThread: renameContextItemPath(item.chatThread, item.id, from, trimmed),
-            fileContents: remainingContents,
-            files,
-            openFilePaths,
-          };
-          return moveWorkspaceComments(renamed, from, trimmed, Date.now());
-        }),
+        workspaces: updateWorkspace(state.workspaces, workspace.id, (item) =>
+          moveWorkspacePaths(item, from, trimmed, Date.now()),
+        ),
       }));
       persistTabs(get().workspaces, workspace.id);
       persistComments(get().workspaces, workspace.id, showErrorToast);

@@ -9,7 +9,7 @@ import { remInPx } from "../../lib/zoom/zoom";
 import { readTreeScroll, persistTreeScroll } from "./treeScroll";
 import { useTreeActions } from "./useTreeActions";
 import { useExpandedFolders, useRevealRow } from "./useTreeExpansion";
-import { FolderRow, FileRow } from "./TreeRows";
+import { FolderRow, FileRow, type MoveHere } from "./TreeRows";
 
 /** A row's slot: `.file-row-wrapper`'s 2rem plus the 2px gap, in rem
  * (`_file-tree.scss`). The virtualizer places rows by it without measuring each. */
@@ -78,6 +78,7 @@ function FileTreeInner({
     [onRename, duplicatePath, copyPath, revealInFinder, onDelete, newNoteHere, newFolderHere, handleDeleteFolder],
   );
   const { openRowMenu, openMenu, closeRowMenu } = useRowMenu(rowMenuHandlers);
+  const moveHere = useMoveHere(onMoveFile);
 
   // Window the (already collapse-flattened) rows: only ~a viewport-worth mount,
   // regardless of vault size. `rows` already excludes descendants of collapsed
@@ -147,7 +148,7 @@ function FileTreeInner({
                   selected={node.path === newNoteDir}
                   onActivate={activateFolder}
                   onMenu={openRowMenu}
-                  onMoveHere={onMoveFile}
+                  onMoveHere={moveHere}
                 />
               ) : (
                 <FileRow
@@ -157,7 +158,7 @@ function FileTreeInner({
                   active={node.path === activePath}
                   onSelect={selectFileTrackingDir}
                   onMenu={openRowMenu}
-                  onMoveHere={onMoveFile}
+                  onMoveHere={moveHere}
                 />
               )}
             </div>
@@ -166,6 +167,22 @@ function FileTreeInner({
       </div>
       {openMenu ? <RowMenuList menu={openMenu} onClose={closeRowMenu} /> : null}
     </nav>
+  );
+}
+
+/** A dropped folder moves through the store, a dropped note through
+ *  `onMoveFile`. */
+function useMoveHere(onMoveFile: (fromPath: string, folderPath: string) => void): MoveHere {
+  const moveFolder = useWorkspaceStore((state) => state.moveFolder);
+  return useCallback<MoveHere>(
+    (fromPath, folderPath, kind) => {
+      if (kind === "folder") {
+        void moveFolder(fromPath, folderPath);
+      } else {
+        onMoveFile(fromPath, folderPath);
+      }
+    },
+    [moveFolder, onMoveFile],
   );
 }
 

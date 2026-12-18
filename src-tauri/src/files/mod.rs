@@ -8,6 +8,7 @@ use walkdir::WalkDir;
 
 pub mod clone;
 pub(crate) mod duplicate;
+pub(crate) mod move_folder;
 mod rename_exclusive;
 pub mod diff;
 pub(crate) mod new_note;
