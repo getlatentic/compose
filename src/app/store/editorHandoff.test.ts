@@ -20,7 +20,8 @@ vi.mock("../../lib/editor/editorFlush", async (importOriginal) => {
   return { ...original, flushActiveEditor };
 });
 
-const { commitOutgoingFile, settleLooseFocus, writeBufferFor } = await import("./filesSlice");
+const { commitOutgoingFile, settleLooseFocus } = await import("./editorHandoff");
+const { writeBufferFor } = await import("./bufferIo");
 
 beforeEach(() => {
   ipc.writeFile.mockClear();
