@@ -2,7 +2,8 @@
 /**
  * Moving in the tree is drag and drop: a note or a folder dropped on a folder
  * (or on a note, which means that note's folder) moves there. A folder is never
- * a drop target for itself or anything inside it.
+ * a drop target for itself or anything inside it. ⌘D duplicates the row last
+ * clicked while the tree has focus.
  */
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -21,7 +22,7 @@ const files = [
 const folders = ["Inbox", "Projects", "Projects/Archive"];
 
 const moveFolder = vi.fn(async () => {});
-
+const duplicatePath = vi.fn(async () => {});
 const onMoveFile = vi.fn();
 
 function renderTree() {
@@ -45,6 +46,7 @@ function renderTree() {
 const folderButton = (name: string) => screen.getByTitle(name).closest("[aria-expanded]") as HTMLElement;
 const fileButton = (path: string) => screen.getByTitle(path);
 const rowOf = (button: Element) => button.closest(".file-row-wrapper") as HTMLElement;
+const tree = () => screen.getByRole("navigation", { name: "Files" });
 
 const dataTransfer = () => ({
   setData: vi.fn(),
@@ -67,8 +69,9 @@ function dragOnto(source: Element, target: Element): boolean {
 const realRect = HTMLElement.prototype.getBoundingClientRect;
 beforeEach(() => {
   moveFolder.mockClear();
+  duplicatePath.mockClear();
   onMoveFile.mockClear();
-  useWorkspaceStore.setState({ newNoteDir: "", moveFolder });
+  useWorkspaceStore.setState({ newNoteDir: "", moveFolder, duplicatePath });
   HTMLElement.prototype.getBoundingClientRect = () => new DOMRect(0, 0, 300, 600);
   Object.defineProperty(HTMLElement.prototype, "offsetHeight", { configurable: true, get: () => 600 });
   Object.defineProperty(HTMLElement.prototype, "offsetWidth", { configurable: true, get: () => 300 });
@@ -117,5 +120,35 @@ describe("dragging a note", () => {
     expect(dragOnto(fileButton("Projects/Plan.md"), rowOf(folderButton("Inbox")))).toBe(true);
     expect(onMoveFile).toHaveBeenCalledWith("Projects/Plan.md", "Inbox");
     expect(moveFolder).not.toHaveBeenCalled();
+  });
+});
+
+describe("⌘D in the tree", () => {
+  it("duplicates the note last clicked", () => {
+    renderTree();
+    fireEvent.click(fileButton("Todo.md"));
+    fireEvent.keyDown(tree(), { key: "d", metaKey: true });
+    expect(duplicatePath).toHaveBeenCalledWith("Todo.md");
+  });
+
+  it("duplicates the folder last clicked", () => {
+    renderTree();
+    fireEvent.click(folderButton("Inbox"));
+    fireEvent.keyDown(tree(), { key: "d", metaKey: true });
+    expect(duplicatePath).toHaveBeenCalledWith("Inbox");
+  });
+
+  it("does nothing before a row is clicked, or with other modifiers", () => {
+    renderTree();
+    fireEvent.keyDown(tree(), { key: "d", metaKey: true });
+    fireEvent.click(fileButton("Todo.md"));
+    fireEvent.keyDown(tree(), { key: "d", metaKey: true, shiftKey: true });
+    fireEvent.keyDown(tree(), { key: "d" });
+    expect(duplicatePath).not.toHaveBeenCalled();
+  });
+
+  it("lets the tree take focus from a click", () => {
+    renderTree();
+    expect(tree().getAttribute("tabindex")).toBe("-1");
   });
 });
