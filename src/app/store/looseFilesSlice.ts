@@ -9,12 +9,9 @@ import { applyExternalFiles, looseEntries, markBufferSaved } from "../workspace/
 import { closeWorkspaceFileTab, openWorkspaceFile, reorderOpenTabs } from "../workspace/tabs";
 import type { Workspace } from "../workspace/types";
 import { flushActiveEditor } from "../../lib/editor/editorFlush";
-import {
-  commitOutgoingFile,
-  loadBufferIfMissing,
-  settleLooseFocus,
-  writeBufferFor,
-} from "./filesSlice";
+import { writeBufferFor } from "./bufferIo";
+import { loadBufferIfMissing } from "./bufferLoader";
+import { commitOutgoingFile, settleLooseFocus } from "./editorHandoff";
 import { selectLooseWorkspace } from "./activeWorkspace";
 import { updateWorkspace } from "./internals";
 import { persistTabs } from "./persistence";

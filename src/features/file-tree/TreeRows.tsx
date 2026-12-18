@@ -6,23 +6,37 @@ import type { OpenRowMenu } from "./RowMenu";
 import { createDragGhost } from "./dragGhost";
 
 /**
- * One row of the file tree, a note or a folder, and dropping a dragged note into a folder.
+ * One row of the file tree, a note or a folder, and dragging a row into a folder.
  */
 
-/** The path of the file row being dragged, tracked here rather than read back
- *  from `dataTransfer`: WebKit doesn't expose a custom MIME in `dataTransfer.types`
+export type RowKind = "file" | "folder";
+
+/** Moves the dragged row into `folderPath` ("" is the workspace's top). */
+export type MoveHere = (fromPath: string, folderPath: string, kind: RowKind) => void;
+
+/** The row being dragged, tracked here rather than read back from
+ *  `dataTransfer`: WebKit doesn't expose a custom MIME in `dataTransfer.types`
  *  during `dragover` (and protects `getData` until drop), so a folder couldn't tell
- *  an in-app file drag from any other, never called `preventDefault()`, and so never
+ *  an in-app drag from any other, never called `preventDefault()`, and so never
  *  became a drop target (the drag showed a "copy" cursor and the drop was dropped).
  *  Set on dragstart, read on dragover/drop, cleared on dragend. */
-let draggedFilePath: string | null = null;
+let dragged: { path: string; kind: RowKind } | null = null;
+
+/** Whether the dragged row may land in `targetDir`: not where it already is,
+ *  and a folder never in itself or anything inside it. */
+function acceptsDrop(row: { path: string; kind: RowKind }, targetDir: string): boolean {
+  if (parentDirOf(row.path) === targetDir) {
+    return false;
+  }
+  return row.kind === "file" || (targetDir !== row.path && !targetDir.startsWith(`${row.path}/`));
+}
 
 /** Indent for a tree depth, read by `_file-tree.scss`. */
 function depthStyle(depth: number): CSSProperties {
   return { "--depth": depth } as CSSProperties;
 }
 
-/** dataTransfer MIME for a file path dragged to move it into a folder. */
+/** dataTransfer MIME for a row path dragged to move it into a folder. */
 const DRAG_FILE_MIME = "application/x-compose-file-path";
 
 /**
@@ -40,21 +54,18 @@ function FileRowDirtyDot({ path }: { path: string }) {
   return dirty ? <span className="dirty-dot" aria-label="Unsaved" /> : null;
 }
 
-/** Drop handling for any row that accepts a dragged file into `targetDir` — a
+/** Drop handling for any row that accepts a dragged row into `targetDir` — a
  *  folder row (its own path) or a file row (its parent dir, VS Code-style, so you
- *  can drop onto a file to land beside it). Highlights while a draggable file is
- *  over it and moves the file in on drop, but stays inert when the file already
- *  lives in `targetDir` (a no-op move) so the source row and its siblings don't
- *  light up. Handlers are memoised (like {@link useRowMenu}) so the memoised rows
- *  keep stable identities across renders. */
-function useDropInto(
-  targetDir: string,
-  onMoveHere: (fromPath: string, folderPath: string) => void,
-) {
+ *  can drop onto a file to land beside it). Highlights while a row it accepts is
+ *  over it ({@link acceptsDrop}) and moves that row in on drop; it stays inert
+ *  for a no-op move, so the source row and its siblings don't light up.
+ *  Handlers are memoised (like {@link useRowMenu}) so the memoised rows keep
+ *  stable identities across renders. */
+function useDropInto(targetDir: string, onMoveHere: MoveHere) {
   const [dropTarget, setDropTarget] = useState(false);
   const onDragOver = useCallback(
     (event: DragEvent<HTMLDivElement>) => {
-      if (draggedFilePath === null || parentDirOf(draggedFilePath) === targetDir) {
+      if (dragged === null || !acceptsDrop(dragged, targetDir)) {
         return;
       }
       // preventDefault is what marks this row a valid drop target — without it
@@ -70,15 +81,43 @@ function useDropInto(
     (event: DragEvent<HTMLDivElement>) => {
       event.preventDefault();
       setDropTarget(false);
-      const from = draggedFilePath ?? event.dataTransfer.getData(DRAG_FILE_MIME);
-      draggedFilePath = null;
-      if (from) {
-        onMoveHere(from, targetDir);
+      const fallback = event.dataTransfer.getData(DRAG_FILE_MIME);
+      const row = dragged ?? (fallback ? { path: fallback, kind: "file" as const } : null);
+      dragged = null;
+      if (row && acceptsDrop(row, targetDir)) {
+        onMoveHere(row.path, targetDir, row.kind);
       }
     },
     [targetDir, onMoveHere],
   );
   return { dropTarget, onDragOver, onDragLeave, onDrop };
+}
+
+/** Drag handlers for a row that can be moved by dragging it. */
+function useDragSource(path: string, name: string, kind: RowKind) {
+  const onDragStart = useCallback(
+    (event: DragEvent<HTMLButtonElement>) => {
+      if (kind === "file") {
+        event.dataTransfer.setData(DRAG_FILE_MIME, path);
+      }
+      event.dataTransfer.effectAllowed = "move";
+      dragged = { path, kind };
+      // Explicit drag image: rows sit in a translateY virtualizer, and
+      // WebKit's default snapshot captures the untransformed origin, i.e. the
+      // wrong row. A tile with the row's name is deterministic.
+      const ghost = createDragGhost(document, name);
+      document.body.appendChild(ghost);
+      event.dataTransfer.setDragImage(ghost, 12, 12);
+      setTimeout(() => ghost.remove(), 0);
+    },
+    [path, name, kind],
+  );
+  // Clears the tracked row when a drag ends anywhere (dropped outside a folder,
+  // or cancelled) so a later dragover doesn't see a stale drag.
+  const onDragEnd = useCallback(() => {
+    dragged = null;
+  }, []);
+  return { onDragStart, onDragEnd };
 }
 
 /**
@@ -105,33 +144,14 @@ export const FileRow = memo(function FileRow({
   active: boolean;
   onSelect: (relativePath: string) => void;
   onMenu: OpenRowMenu;
-  onMoveHere: (fromPath: string, folderPath: string) => void;
+  onMoveHere: MoveHere;
 }) {
   const onContextMenu = useCallback(
     (event: MouseEvent<HTMLDivElement>) => onMenu(event, "file", path),
     [onMenu, path],
   );
   const handleSelect = useCallback(() => onSelect(path), [onSelect, path]);
-  const onDragStart = useCallback(
-    (event: DragEvent<HTMLButtonElement>) => {
-      event.dataTransfer.setData(DRAG_FILE_MIME, path);
-      event.dataTransfer.effectAllowed = "move";
-      draggedFilePath = path;
-      // Explicit drag image: rows sit in a translateY virtualizer, and
-      // WebKit's default snapshot captures the untransformed origin, i.e. the
-      // wrong row. A tile with the note's name is deterministic.
-      const ghost = createDragGhost(document, name);
-      document.body.appendChild(ghost);
-      event.dataTransfer.setDragImage(ghost, 12, 12);
-      setTimeout(() => ghost.remove(), 0);
-    },
-    [path, name],
-  );
-  // Clears the tracked path when a drag ends anywhere (dropped outside a folder,
-  // or cancelled) so a later dragover doesn't see a stale drag.
-  const onDragEnd = useCallback(() => {
-    draggedFilePath = null;
-  }, []);
+  const { onDragStart, onDragEnd } = useDragSource(path, name, "file");
   // A file row is also a drop target: dropping onto it lands the dragged file in
   // this file's folder (VS Code-style), so you needn't aim for the folder row.
   const { dropTarget, onDragOver, onDragLeave, onDrop } = useDropInto(
@@ -195,7 +215,7 @@ export const FolderRow = memo(function FolderRow({
   selected: boolean;
   onActivate: (path: string) => void;
   onMenu: OpenRowMenu;
-  onMoveHere: (fromPath: string, folderPath: string) => void;
+  onMoveHere: MoveHere;
 }) {
   const onContextMenu = useCallback(
     (event: MouseEvent<HTMLDivElement>) => onMenu(event, "folder", path),
@@ -203,6 +223,7 @@ export const FolderRow = memo(function FolderRow({
   );
   const handleActivate = useCallback(() => onActivate(path), [onActivate, path]);
   const { dropTarget, onDragOver, onDragLeave, onDrop } = useDropInto(path, onMoveHere);
+  const { onDragStart, onDragEnd } = useDragSource(path, name, "folder");
   return (
     <div
       className={[
@@ -220,6 +241,9 @@ export const FolderRow = memo(function FolderRow({
       <button
         type="button"
         className="file-row file-row--folder"
+        draggable
+        onDragStart={onDragStart}
+        onDragEnd={onDragEnd}
         style={depthStyle(depth)}
         onClick={handleActivate}
         aria-expanded={open}

@@ -7,6 +7,9 @@ use tauri::{AppHandle, Manager, State};
 use walkdir::WalkDir;
 
 pub mod clone;
+pub(crate) mod duplicate;
+pub(crate) mod move_folder;
+mod rename_exclusive;
 pub mod diff;
 pub(crate) mod new_note;
 pub(crate) mod icloud;
@@ -586,16 +589,21 @@ pub(crate) fn rename_file(
             message: format!("{from_relative} does not exist"),
         });
     }
-    if to.exists() {
-        return Err(FileError::AlreadyExists {
-            message: format!("{to_relative} already exists"),
-        });
-    }
     if let Some(parent) = to.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    std::fs::rename(&from, &to)?;
-    Ok(())
+    rename_exclusive::rename_exclusive(&from, &to).map_err(|error| already_exists_as(error, to_relative))
+}
+
+/// An `AlreadyExists` I/O error as the error the front end names a taken path by.
+pub(crate) fn already_exists_as(error: std::io::Error, relative: &str) -> FileError {
+    if error.kind() == std::io::ErrorKind::AlreadyExists {
+        FileError::AlreadyExists {
+            message: format!("{relative} already exists"),
+        }
+    } else {
+        error.into()
+    }
 }
 
 pub(crate) fn scan_markdown_files(root: &Path) -> Result<Vec<WorkspaceFileEntry>, FileError> {

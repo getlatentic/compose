@@ -12,15 +12,17 @@ vi.mock("../../lib/runtime/nativeMenu", () => ({
 
 import { ConfirmProvider } from "../dialogs/ConfirmProvider";
 import { TextPromptProvider } from "../dialogs/TextPromptProvider";
+import { useWorkspaceStore } from "../../app/workspaceStore";
 import { FileTree } from "./FileTree";
 
 const files = [{ relativePath: "Plan.md", lastModifiedMs: 1, sizeBytes: 1 }];
+const folders = ["Projects"];
 
 function renderTree(onRename = vi.fn()) {
   render(
     <ConfirmProvider>
       <TextPromptProvider>
-        <FileTree activePath="" files={files} folders={[]} onDelete={vi.fn()} onRename={onRename} onMoveFile={vi.fn()} onSelectFile={vi.fn()} />
+        <FileTree activePath="" files={files} folders={folders} onDelete={vi.fn()} onRename={onRename} onMoveFile={vi.fn()} onSelectFile={vi.fn()} />
       </TextPromptProvider>
     </ConfirmProvider>,
   );
@@ -51,8 +53,8 @@ describe("the tree's right-click menu", () => {
 
     expect(showNativeMenu).toHaveBeenCalledTimes(1);
     const [actions, at] = showNativeMenu.mock.calls[0] as unknown as [{ label: string; run: () => void; startsGroup?: boolean }[], { x: number; y: number }];
-    expect(actions.map((action) => action.label)).toEqual(["Rename…", "Copy path", "Reveal in Finder", "Delete"]);
-    expect(actions[3].startsGroup).toBe(true);
+    expect(actions.map((action) => action.label)).toEqual(["Rename…", "Duplicate", "Copy path", "Reveal in Finder", "Delete"]);
+    expect(actions[4].startsGroup).toBe(true);
     expect(at).toEqual({ x: 40, y: 60 });
     actions[0].run();
     expect(onRename).toHaveBeenCalledWith("Plan.md");
@@ -68,9 +70,27 @@ describe("the tree's right-click menu", () => {
     // The HTML menu lists the same rows as the native one.
     expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
       "Rename…",
+      "Duplicate",
       "Copy path",
       "Reveal in Finder",
       "Delete",
     ]);
+  });
+});
+
+describe("Duplicate in the tree's right-click menu", () => {
+  it.each([
+    ["a note", "Plan.md"],
+    ["a folder", "Projects"],
+  ])("copies %s", (_name, title) => {
+    const duplicatePath = vi.fn(async () => {});
+    useWorkspaceStore.setState({ duplicatePath });
+    renderTree();
+    fireEvent.contextMenu(screen.getByTitle(title).closest("div")!, { clientX: 40, clientY: 60 });
+
+    const [actions] = showNativeMenu.mock.calls[0] as unknown as [{ label: string; run: () => void }[]];
+    actions.find((action) => action.label === "Duplicate")!.run();
+
+    expect(duplicatePath).toHaveBeenCalledWith(title);
   });
 });

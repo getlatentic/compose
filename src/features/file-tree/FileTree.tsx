@@ -1,4 +1,4 @@
-import { useMemo, useCallback, useRef, useEffect, memo } from "react";
+import { useMemo, useCallback, useRef, useEffect, memo, type KeyboardEvent } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { WorkspaceFileEntry } from "./fileTreeTypes";
 import { buildTree, ancestorFolders, flatten, rowKey } from "./treeModel";
@@ -9,7 +9,7 @@ import { remInPx } from "../../lib/zoom/zoom";
 import { readTreeScroll, persistTreeScroll } from "./treeScroll";
 import { useTreeActions } from "./useTreeActions";
 import { useExpandedFolders, useRevealRow } from "./useTreeExpansion";
-import { FolderRow, FileRow } from "./TreeRows";
+import { FolderRow, FileRow, type MoveHere } from "./TreeRows";
 
 /** A row's slot: `.file-row-wrapper`'s 2rem plus the 2px gap, in rem
  * (`_file-tree.scss`). The virtualizer places rows by it without measuring each. */
@@ -60,12 +60,14 @@ function FileTreeInner({
   // deliberate select, so subscribing here re-renders the tree (and the two
   // folder rows whose `selected` flips) without touching the editing hot path.
   const newNoteDir = useWorkspaceStore((state) => state.newNoteDir);
+  const duplicatePath = useWorkspaceStore((state) => state.duplicatePath);
   const { copyPath, revealInFinder, activateFolder, newNoteHere, newFolderHere, handleDeleteFolder, selectFileTrackingDir } =
     useTreeActions({ workspaceRoot, toggleFolder, onSelectFile });
 
   const rowMenuHandlers = useMemo<RowMenuHandlers>(
     () => ({
       rename: onRename,
+      duplicate: duplicatePath,
       copyPath,
       reveal: revealInFinder,
       deleteFile: onDelete,
@@ -73,9 +75,15 @@ function FileTreeInner({
       newFolderHere,
       deleteFolder: handleDeleteFolder,
     }),
-    [onRename, copyPath, revealInFinder, onDelete, newNoteHere, newFolderHere, handleDeleteFolder],
+    [onRename, duplicatePath, copyPath, revealInFinder, onDelete, newNoteHere, newFolderHere, handleDeleteFolder],
   );
   const { openRowMenu, openMenu, closeRowMenu } = useRowMenu(rowMenuHandlers);
+  const { moveHere, clickFile, clickFolder, onTreeKeyDown } = useTreeKeysAndMoves({
+    onMoveFile,
+    duplicatePath,
+    selectFile: selectFileTrackingDir,
+    activateFolder,
+  });
 
   // Window the (already collapse-flattened) rows: only ~a viewport-worth mount,
   // regardless of vault size. `rows` already excludes descendants of collapsed
@@ -112,8 +120,10 @@ function FileTreeInner({
 
   useRevealRow({ path: activePath, type: "file", folders: ancestorFolders(activePath) }, rows, virtualizer, setExpanded);
   // The folder a new note goes in, as when "New folder" has just made it.
+  // Only the folders around it open: a folder click sets it, and opening the
+  // folder itself would undo the click that closed it.
   useRevealRow(
-    { path: newNoteDir, type: "folder", folders: newNoteDir ? ancestorFolders(`${newNoteDir}/_`) : [] },
+    { path: newNoteDir, type: "folder", folders: ancestorFolders(newNoteDir) },
     rows,
     virtualizer,
     setExpanded,
@@ -124,7 +134,9 @@ function FileTreeInner({
   }
 
   return (
-    <nav ref={scrollRef} className="file-tree" aria-label="Files">
+    // tabIndex -1: a click on a row focuses the tree (WebKit doesn't focus a
+    // clicked button), so ⌘D reaches it only while the tree has focus.
+    <nav ref={scrollRef} className="file-tree" aria-label="Files" tabIndex={-1} onKeyDown={onTreeKeyDown}>
       <div className="file-tree__sizer" style={{ blockSize: virtualizer.getTotalSize() }}>
         {virtualizer.getVirtualItems().map((item) => {
           const node = rows[item.index];
@@ -141,9 +153,9 @@ function FileTreeInner({
                   depth={node.depth}
                   open={expanded.has(node.path)}
                   selected={node.path === newNoteDir}
-                  onActivate={activateFolder}
+                  onActivate={clickFolder}
                   onMenu={openRowMenu}
-                  onMoveHere={onMoveFile}
+                  onMoveHere={moveHere}
                 />
               ) : (
                 <FileRow
@@ -151,9 +163,9 @@ function FileTreeInner({
                   name={node.name}
                   depth={node.depth}
                   active={node.path === activePath}
-                  onSelect={selectFileTrackingDir}
+                  onSelect={clickFile}
                   onMenu={openRowMenu}
-                  onMoveHere={onMoveFile}
+                  onMoveHere={moveHere}
                 />
               )}
             </div>
@@ -163,6 +175,59 @@ function FileTreeInner({
       {openMenu ? <RowMenuList menu={openMenu} onClose={closeRowMenu} /> : null}
     </nav>
   );
+}
+
+/** A dropped folder moves through the store, a dropped note through
+ *  `onMoveFile`. ⌘D duplicates the row clicked last, while the tree has focus. */
+function useTreeKeysAndMoves({
+  onMoveFile,
+  duplicatePath,
+  selectFile,
+  activateFolder,
+}: {
+  onMoveFile: (fromPath: string, folderPath: string) => void;
+  duplicatePath: (relativePath: string) => Promise<void>;
+  selectFile: (path: string) => void;
+  activateFolder: (path: string) => void;
+}) {
+  const moveFolder = useWorkspaceStore((state) => state.moveFolder);
+  const lastClicked = useRef<string | null>(null);
+  const moveHere = useCallback<MoveHere>(
+    (fromPath, folderPath, kind) => {
+      if (kind === "folder") {
+        void moveFolder(fromPath, folderPath);
+      } else {
+        onMoveFile(fromPath, folderPath);
+      }
+    },
+    [moveFolder, onMoveFile],
+  );
+  const clickFile = useCallback(
+    (path: string) => {
+      lastClicked.current = path;
+      selectFile(path);
+    },
+    [selectFile],
+  );
+  const clickFolder = useCallback(
+    (path: string) => {
+      lastClicked.current = path;
+      activateFolder(path);
+    },
+    [activateFolder],
+  );
+  const onTreeKeyDown = useCallback(
+    (event: KeyboardEvent<HTMLElement>) => {
+      const duplicateKey =
+        event.metaKey && !event.shiftKey && !event.altKey && !event.ctrlKey && event.key.toLowerCase() === "d";
+      if (duplicateKey && lastClicked.current !== null) {
+        event.preventDefault();
+        void duplicatePath(lastClicked.current);
+      }
+    },
+    [duplicatePath],
+  );
+  return { moveHere, clickFile, clickFolder, onTreeKeyDown };
 }
 
 interface EmptyTreeProps {
