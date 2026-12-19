@@ -3,11 +3,13 @@ import { ClipboardFooter } from "./ClipboardFooter";
 import { AccessNotice, HistoryOff } from "./ClipboardNotices";
 import { ClipboardRow } from "./ClipboardRow";
 import type { ClipboardActions } from "./clipboardActions";
+import { clipMeta } from "./clipText";
 import { keepTheSearchFocused } from "./keepSearchFocused";
 import type { ClipboardHistoryState } from "./useClipboardHistory";
 import { useClearConfirmation } from "./useClearConfirmation";
 import { useClipboardSearch } from "./useClipboardSearch";
 import { useHistoryControls } from "./useHistoryControls";
+import { useRowActions } from "./useRowActions";
 
 export type { ClipboardActions } from "./clipboardActions";
 
@@ -23,6 +25,7 @@ export function ClipboardView({ api, history, actions, searchRef }: ClipboardVie
   const search = useClipboardSearch(history, actions);
   const clearing = useClearConfirmation(history.clear);
   const controls = useHistoryControls(history);
+  const rowActions = useRowActions(history, actions);
 
   if (history.enabled === false) return <HistoryOff onTurnOn={controls.turnOn} />;
 
@@ -55,8 +58,8 @@ export function ClipboardView({ api, history, actions, searchRef }: ClipboardVie
             item={item}
             selected={picked.has(item.id)}
             current={item.id === history.focusId}
-            history={history}
-            actions={actions}
+            meta={clipMeta(item)}
+            actions={rowActions}
           />
         ))}
         {history.items.length === 0 ? (

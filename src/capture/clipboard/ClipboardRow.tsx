@@ -3,9 +3,8 @@ import { memo } from "react";
 import type { CaptureApi, ClipboardSummary } from "../captureApi";
 import { CopyIcon, IntoNoteIcon, NewNoteIcon, PinIcon, TrashIcon } from "../icons";
 import { ClipIcon } from "./ClipIcon";
-import type { ClipboardActions } from "./clipboardActions";
-import { clipMeta, clipText } from "./clipText";
-import type { ClipboardHistoryState } from "./useClipboardHistory";
+import { clipText } from "./clipText";
+import type { RowActions } from "./rowActions";
 import { useClipRow } from "./useClipRow";
 
 interface ClipboardRowProps {
@@ -14,12 +13,13 @@ interface ClipboardRowProps {
   selected: boolean;
   /** The one the keyboard is on, which the list scrolls to. */
   current: boolean;
-  history: ClipboardHistoryState;
-  actions: ClipboardActions;
+  /** The line under the entry, worked out by the list so a row draws again when its age label changes. */
+  meta: string;
+  actions: RowActions;
 }
 
-export const ClipboardRow = memo(function ClipboardRow({ api, item, selected, current, history, actions }: ClipboardRowProps) {
-  const clip = useClipRow(item, current, history, actions);
+export const ClipboardRow = memo(function ClipboardRow({ api, item, selected, current, meta, actions }: ClipboardRowProps) {
+  const clip = useClipRow(item, current, actions);
   return (
     <li
       ref={clip.row}
@@ -34,7 +34,7 @@ export const ClipboardRow = memo(function ClipboardRow({ api, item, selected, cu
       </span>
       <span className="quick-note__clip-body">
         <span className="quick-note__clip-text">{clipText(item)}</span>
-        <span className="quick-note__clip-meta">{clipMeta(item)}</span>
+        <span className="quick-note__clip-meta">{meta}</span>
       </span>
       <span className="quick-note__clip-actions">
         <button type="button" aria-label="Copy to paste anywhere" title="Copy to paste anywhere (↩)" onClick={clip.copy}>

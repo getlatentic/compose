@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useRef } from "react";
 import type { EditorView } from "@codemirror/view";
 
 import type { CaptureApi, ClipboardSummary, QuickNote } from "./captureApi";
@@ -18,9 +18,14 @@ interface ClipActionsInput {
 }
 
 /** What the clipboard's buttons do with the copies picked: paste them anywhere, or put them in a note. */
-export function useClipActions({ api, items, activeNote, createNote, close, show, inEditor, editorOf }: ClipActionsInput): ClipboardActions {
+export function useClipActions(input: ClipActionsInput): ClipboardActions {
+  // Read at the moment of use, so the actions can stay one object and the rows that hold them are not drawn again.
+  const latest = useRef(input);
+  latest.current = input;
+
   const insertInto = useCallback(
     async (noteId: string, entryIds: string[]) => {
+      const { api, editorOf } = latest.current;
       const gathered = await gatherClips(entryIds, {
         entry: (entryId) => api.clipboard.entry(entryId),
         toMarkdown: (entry) => entryMarkdown(entry, (relativePath, bytes) => api.keepImage(noteId, relativePath, bytes)),
@@ -31,27 +36,30 @@ export function useClipActions({ api, items, activeNote, createNote, close, show
       view.dispatch(view.state.replaceSelection(textToInsert(gathered, from > view.state.doc.lineAt(from).from)));
       view.focus();
     },
-    [api, editorOf],
+    [],
   );
 
   return useMemo(
     () => ({
       use: (ids) =>
         void (async () => {
+          const { api, items, close } = latest.current;
           await api.clipboard.copy(inCopyOrder(items, ids));
           await close();
         })(),
       insert: (ids) => {
+        const { items, activeNote, show } = latest.current;
         if (!activeNote) return;
         show("notes");
         void insertInto(activeNote.id, inCopyOrder(items, ids));
       },
       newNote: (ids) => {
+        const { items, createNote, show, inEditor } = latest.current;
         const note = createNote();
         show("notes");
         inEditor(note.id, () => void insertInto(note.id, inCopyOrder(items, ids)));
       },
     }),
-    [api, items, activeNote, createNote, close, show, inEditor, insertInto],
+    [insertInto],
   );
 }
