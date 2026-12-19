@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
+import { editingStack } from "@latentic/live-markdown";
 
 import { useUiStore } from "../../app/store/uiStore";
 import { LinkInsertProvider } from "../dialogs/LinkInsertProvider";
@@ -16,7 +16,7 @@ afterEach(() => {
 });
 
 function renderToolbar() {
-  const view = new EditorView({ state: EditorState.create({ doc: "Hello", extensions: [markdown({ base: markdownLanguage })] }) });
+  const view = new EditorView({ state: EditorState.create({ doc: "Hello", extensions: editingStack }) });
   const result = render(
     <TextPromptProvider>
       <LinkInsertProvider>

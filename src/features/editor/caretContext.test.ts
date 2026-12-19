@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { ensureSyntaxTree } from "@codemirror/language";
 import { EditorSelection, EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { describe, expect, it } from "vitest";
+import { editingStack } from "@latentic/live-markdown";
 
 import {
   caretContext,
@@ -17,7 +17,7 @@ function editorAt(doc: string, caret: number): EditorView {
   const state = EditorState.create({
     doc,
     selection: EditorSelection.cursor(caret),
-    extensions: [markdown({ base: markdownLanguage })],
+    extensions: editingStack,
   });
   if (ensureSyntaxTree(state, doc.length, 5000) === null) {
     throw new Error("the markdown parse did not finish; the context would be read from no tree");

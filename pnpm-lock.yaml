@@ -14,6 +14,7 @@ overrides:
   brace-expansion@>=4.0.0 <5.0.12: ^5.0.12
   '@tailwindcss/typography>postcss-selector-parser': ^6.1.5
   '@lezer/highlight': npm:@latentic/lezer-highlight@^1.0.1
+  '@lezer/markdown': npm:@latentic/lezer-markdown@^1.0.0
 
 importers:
 
@@ -25,9 +26,6 @@ importers:
       '@codemirror/commands':
         specifier: ^6.10.3
         version: 6.10.3
-      '@codemirror/lang-markdown':
-        specifier: ^6.5.0
-        version: 6.5.0
       '@codemirror/language':
         specifier: ^6.12.3
         version: 6.12.3
@@ -893,6 +891,9 @@ packages:
   '@latentic/lezer-highlight@1.0.1':
     resolution: {integrity: sha512-3abyzNhiwiXoH7ZuQI21BDBZNbXSE6JyE+YFSEQSILHjem4m/AiBJufiI+i4Xvz/blSFNXf4mQ/w43zio8dcog==}
 
+  '@latentic/lezer-markdown@1.0.0':
+    resolution: {integrity: sha512-i+enSKCsq85VFoIM4CJqqNBD32uvieiVdg+9+LMzJx3v6Ne+T9zPY4kbVru8X4zya+1h11A4RHaaFiKzDsYKlg==}
+
   '@latentic/live-markdown-core@0.7.1':
     resolution: {integrity: sha512-vc2Bh4L7bKIk1ec2DwJ7H9FKhHtLsSk9aydo7WemItfMypfraBO/ZPZScK3kbCh2PV5dIc5yyIXJBhCwGnTkGg==}
 
@@ -931,12 +932,6 @@ packages:
 
   '@lezer/lr@1.4.10':
     resolution: {integrity: sha512-rnCpTIBafOx4mRp43xOxDJbFipJm/c0cia/V5TiGlhmMa+wsSdoGmUN3w5Bqrks/09Q/D4tNAmWaT8p6NRi77A==}
-
-  '@lezer/markdown@1.6.3':
-    resolution: {integrity: sha512-jpGm5Ps+XErS+xA4urw7ogEGkeZOahVQF21Z6oECF0sj+2liwZopd2+I8uH5I/vZsRuuze3OxBREIANLf6KKUw==}
-
-  '@lezer/markdown@1.8.1':
-    resolution: {integrity: sha512-M5YmEcKWO4mJ45Y1hECwqyu8cLv25EiXOK554PVOvDOWOP0olwelHHQUWr9sjF+d1bENVhy0nfJ8E57XZUTiXg==}
 
   '@lezer/php@1.0.6':
     resolution: {integrity: sha512-QJ2xNXPmsm/Z3IpThq8fnJrEIVpxhsIoj6GZBW0JYEd/l9zxpJZW216X4fzqQY4vgpdGIumypvI4uQjd4tnYtw==}
@@ -4808,7 +4803,7 @@ snapshots:
       '@codemirror/state': 6.6.0
       '@codemirror/view': 6.43.0
       '@lezer/common': 1.5.7
-      '@lezer/markdown': 1.6.3
+      '@lezer/markdown': '@latentic/lezer-markdown@1.0.0'
 
   '@codemirror/lang-php@6.0.2':
     dependencies:
@@ -5246,6 +5241,11 @@ snapshots:
     dependencies:
       '@lezer/common': 1.5.7
 
+  '@latentic/lezer-markdown@1.0.0':
+    dependencies:
+      '@lezer/common': 1.5.7
+      '@lezer/highlight': '@latentic/lezer-highlight@1.0.1'
+
   '@latentic/live-markdown-core@0.7.1':
     dependencies:
       '@codemirror/commands': 6.10.3
@@ -5256,7 +5256,7 @@ snapshots:
       '@codemirror/view': 6.43.0
       '@joplin/turndown-plugin-gfm': 1.0.68
       '@lezer/highlight': '@latentic/lezer-highlight@1.0.1'
-      '@lezer/markdown': 1.8.1
+      '@lezer/markdown': '@latentic/lezer-markdown@1.0.0'
       dompurify: 3.5.0
       katex: 0.18.11
       mermaid: 12.4.0
@@ -5322,16 +5322,6 @@ snapshots:
   '@lezer/lr@1.4.10':
     dependencies:
       '@lezer/common': 1.5.7
-
-  '@lezer/markdown@1.6.3':
-    dependencies:
-      '@lezer/common': 1.5.7
-      '@lezer/highlight': '@latentic/lezer-highlight@1.0.1'
-
-  '@lezer/markdown@1.8.1':
-    dependencies:
-      '@lezer/common': 1.5.7
-      '@lezer/highlight': '@latentic/lezer-highlight@1.0.1'
 
   '@lezer/php@1.0.6':
     dependencies:
