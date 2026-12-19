@@ -15,10 +15,7 @@ export type ShownFileUpdate = (markdown: string, changes?: DocumentTextChange[])
  * The effect here runs after the editor's own (a child's effects run first),
  * so the hand-over still finds the file it left.
  */
-export function useShownFileUpdate(
-  workspaceId: string,
-  path: string,
-): ShownFileUpdate {
+export function useShownFileUpdate(workspaceId: string, path: string): ShownFileUpdate {
   const updateFileContent = useWorkspaceStore((state) => state.updateFileContent);
   const shown = useRef({ workspaceId, path });
   useEffect(() => {

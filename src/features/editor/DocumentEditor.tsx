@@ -9,10 +9,10 @@ import { useShownDocument } from "./useShownDocument";
 import { useShownFileUpdate } from "./useShownFileUpdate";
 
 /**
- * The editor for the active file, bound to its buffer. It is the only
- * component that reads the note's content, so a keystroke re-renders here and
- * nowhere else: not the {@link ActiveDocument} component, the version history,
- * the conflict banner or the comments panel.
+ * The editor for the active file, bound to its buffer. It and the document
+ * it picks are the components that read the note's content, so a keystroke
+ * re-renders this tree and nowhere else: not the {@link ActiveDocument}
+ * component, the version history, the conflict banner or the comments panel.
  *
  * Re-rendering per keystroke is intrinsic: the editor is controlled (`value`
  * is the live content), and CodeMirror's own loop guard skips the sync when

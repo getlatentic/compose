@@ -1,6 +1,8 @@
 import { CodeMirrorMarkdownEditor } from "@latentic/live-markdown";
 import { useCallback, type ReactNode } from "react";
 
+import { useUiStore } from "../../app/store/uiStore";
+import { useWorkspaceLinkTargets } from "../../app/useWorkspaceLinkTargets";
 import { useWorkspaceStore } from "../../app/workspaceStore";
 import { registerActiveEditorFlush } from "../../lib/editor/editorFlush";
 import { openExternalUrl } from "../../lib/links/openExternal";
@@ -31,7 +33,9 @@ interface MarkdownDocumentProps {
 export function MarkdownDocument({ note, fileActions, exportDialog, onChange }: MarkdownDocumentProps) {
   const selectFile = useWorkspaceStore((state) => state.selectFile);
   const agentName = useAgentName();
-  const { editorMode, linkTargets, toolbar } = useDocumentToolbar(fileActions);
+  const editorMode = useUiStore((state) => state.editorMode);
+  const linkTargets = useWorkspaceLinkTargets();
+  const toolbar = useDocumentToolbar({ editorMode, fileActions, linkTargets });
   const { askAgent, keepComment, tableComment, selectionActions } = useDocumentComments(note.commentsEnabled);
   const saveImageBytes = useSaveImageBytes(note.activeWorkspaceId, note.activeFilePath, note.imageInsertEnabled);
   const navigateToFile = useCallback((path: string) => void selectFile(path), [selectFile]);
