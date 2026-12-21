@@ -4,12 +4,14 @@
 //! starts Tauri. The commands share the app's Rust core (file scan, renderer,
 //! PDF engine) and need no window and no running app. See `docs/cli.md`.
 
+mod edit_commands;
 mod export_command;
 mod gather;
 mod main_loop;
 mod note_order;
 #[cfg(test)]
 mod parity_tests;
+mod profile;
 mod read_commands;
 
 use clap::{Parser, Subcommand};
@@ -32,9 +34,17 @@ enum Command {
     Read(read_commands::ReadArgs),
     /// Create a note named after its title.
     New(read_commands::NewArgs),
+    /// Rename a note or folder.
+    Rename(edit_commands::RenameArgs),
+    /// Move a note or folder into another folder.
+    Mv(edit_commands::MoveArgs),
+    /// Copy a note or folder beside itself.
+    Cp(edit_commands::CopyArgs),
+    /// Move notes or folders to Compose's recoverable trash.
+    Trash(edit_commands::TrashArgs),
 }
 
-const SUBCOMMANDS: [&str; 4] = ["export", "ls", "read", "new"];
+const SUBCOMMANDS: [&str; 8] = ["export", "ls", "read", "new", "rename", "mv", "cp", "trash"];
 
 /// Whether this launch is the command line rather than the app: its first
 /// argument names a command, or asks for help or the version. The app is
@@ -60,7 +70,15 @@ pub fn run(args: Vec<String>) -> ExitCode {
         Command::Ls(args) => finish(read_commands::ls(&args)),
         Command::Read(args) => finish(read_commands::read(&args)),
         Command::New(args) => finish(read_commands::new_note(&args)),
+        Command::Rename(args) => finish(with_profile(|profile| edit_commands::rename(profile, &args))),
+        Command::Mv(args) => finish(with_profile(|profile| edit_commands::move_into(profile, &args))),
+        Command::Cp(args) => finish(with_profile(|profile| edit_commands::copy(profile, &args))),
+        Command::Trash(args) => finish(with_profile(|profile| edit_commands::trash(profile, &args))),
     }
+}
+
+fn with_profile(command: impl FnOnce(&profile::Profile) -> Result<String, String>) -> Result<String, String> {
+    command(&profile::Profile::open_default()?)
 }
 
 fn export_on_main_loop(args: export_command::ExportArgs) -> ! {
