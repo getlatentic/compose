@@ -44,10 +44,22 @@ pub fn workspace_move_folder(
     registry: State<'_, WorkspaceRegistry>,
     metadata: State<'_, MetadataStore>,
 ) -> Result<(), FileError> {
-    let root = registry.workspace_root(&workspace_id)?;
-    ensure_vault_metadata(&metadata, &workspace_id, &root)?;
-    move_folder(&registry, &workspace_id, &from_relative, &to_relative)?;
-    metadata.rename_folder_documents(&workspace_id, &from_relative, &to_relative)?;
+    move_folder_and_documents(&registry, &metadata, &workspace_id, &from_relative, &to_relative)
+}
+
+/// [`move_folder`], then the metadata of every note inside follows it. Shared
+/// by the app's command and the command line.
+pub(crate) fn move_folder_and_documents(
+    registry: &WorkspaceRegistry,
+    metadata: &MetadataStore,
+    workspace_id: &str,
+    from_relative: &str,
+    to_relative: &str,
+) -> Result<(), FileError> {
+    let root = registry.workspace_root(workspace_id)?;
+    ensure_vault_metadata(metadata, workspace_id, &root)?;
+    move_folder(registry, workspace_id, from_relative, to_relative)?;
+    metadata.rename_folder_documents(workspace_id, from_relative, to_relative)?;
     Ok(())
 }
 

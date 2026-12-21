@@ -323,14 +323,26 @@ pub fn workspace_rename_file(
     registry: State<'_, WorkspaceRegistry>,
     metadata: State<'_, MetadataStore>,
 ) -> Result<(), FileError> {
-    let root = registry.workspace_root(&workspace_id)?;
-    ensure_vault_metadata(&metadata, &workspace_id, &root)?;
+    rename_note(&registry, &metadata, &workspace_id, &from_relative, &to_relative)
+}
+
+/// Rename or move a note, keeping its version history under the new name.
+/// Shared by the app's command and the command line.
+pub(crate) fn rename_note(
+    registry: &WorkspaceRegistry,
+    metadata: &MetadataStore,
+    workspace_id: &str,
+    from_relative: &str,
+    to_relative: &str,
+) -> Result<(), FileError> {
+    let root = registry.workspace_root(workspace_id)?;
+    ensure_vault_metadata(metadata, workspace_id, &root)?;
     // The text as it stands goes into history under the old name. A file too
     // large to read whole has no history, and is renamed all the same.
-    match read_file(&registry, &workspace_id, &from_relative) {
+    match read_file(registry, workspace_id, from_relative) {
         Ok(existing) => metadata.record_document_written(
-            &workspace_id,
-            &from_relative,
+            workspace_id,
+            from_relative,
             &existing.content,
             existing.last_modified_ms,
             existing.content.len() as u64,
@@ -338,8 +350,8 @@ pub fn workspace_rename_file(
         Err(FileError::TooLarge { .. }) => {}
         Err(error) => return Err(error),
     }
-    rename_file(&registry, &workspace_id, &from_relative, &to_relative)?;
-    metadata.rename_document(&workspace_id, &from_relative, &to_relative)?;
+    rename_file(registry, workspace_id, from_relative, to_relative)?;
+    metadata.rename_document(workspace_id, from_relative, to_relative)?;
     Ok(())
 }
 
@@ -350,9 +362,20 @@ pub fn workspace_delete_file(
     registry: State<'_, WorkspaceRegistry>,
     metadata: State<'_, MetadataStore>,
 ) -> Result<(), FileError> {
-    let root = registry.workspace_root(&workspace_id)?;
-    ensure_vault_metadata(&metadata, &workspace_id, &root)?;
-    soft_delete(&registry, &metadata, &workspace_id, &relative_path)
+    trash_note(&registry, &metadata, &workspace_id, &relative_path)
+}
+
+/// Move a note to Compose's recoverable trash. Shared by the app's command and
+/// the command line.
+pub(crate) fn trash_note(
+    registry: &WorkspaceRegistry,
+    metadata: &MetadataStore,
+    workspace_id: &str,
+    relative_path: &str,
+) -> Result<(), FileError> {
+    let root = registry.workspace_root(workspace_id)?;
+    ensure_vault_metadata(metadata, workspace_id, &root)?;
+    soft_delete(registry, metadata, workspace_id, relative_path)
 }
 
 /// Move a folder (and everything under it) to the trash. Free-function core of
@@ -383,8 +406,19 @@ pub fn workspace_delete_folder(
     registry: State<'_, WorkspaceRegistry>,
     metadata: State<'_, MetadataStore>,
 ) -> Result<(), FileError> {
+    trash_folder(&registry, &metadata, &workspace_id, &relative_path)
+}
+
+/// [`delete_folder`] into the metadata store's trash. Shared by the app's
+/// command and the command line.
+pub(crate) fn trash_folder(
+    registry: &WorkspaceRegistry,
+    metadata: &MetadataStore,
+    workspace_id: &str,
+    relative_path: &str,
+) -> Result<(), FileError> {
     let trash_root = metadata.trash_root()?;
-    delete_folder(&registry, &trash_root, &workspace_id, &relative_path)
+    delete_folder(registry, &trash_root, workspace_id, relative_path)
 }
 
 /// Recent restorable versions of a file (newest first). The live file's
