@@ -261,6 +261,15 @@ export async function deleteFolder(workspaceId: string, relativePath: string): P
   await invokeFile<null>("workspace_delete_folder", { workspaceId, relativePath });
 }
 
+/** How many files under a folder are not notes: what its delete takes along
+ *  besides the notes the tree lists. Zero in the browser preview. */
+export async function countOtherFiles(workspaceId: string, relativePath: string): Promise<number> {
+  if (!isTauriRuntime()) {
+    return 0;
+  }
+  return invokeFile<number>("workspace_count_other_files", { workspaceId, relativePath });
+}
+
 export function _resetFallbackForTests() {
   _resetVirtualWorkspaceForTests();
 }
