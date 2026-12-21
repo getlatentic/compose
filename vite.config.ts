@@ -156,6 +156,8 @@ export default defineConfig(async () => ({
       // Real-browser (WebKit) suites — geometry/caret behavior jsdom can't
       // test. Run via `pnpm test:browser` (vitest.browser.config.ts).
       "**/*.browser.test.{ts,tsx}",
+      // End-to-end suites (real WebKit + the Rust bridge). Run via `pnpm test:e2e`.
+      "**/*.e2e.test.ts",
       // Agent worktree mirrors (.claude/worktrees/<name>/src/**) are full
       // copies of the repo; without this, vitest collects every suite a
       // second/third time and the count silently triples.

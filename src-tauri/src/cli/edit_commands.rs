@@ -78,7 +78,7 @@ pub fn trash(profile: &Profile, args: &TrashArgs) -> Result<String, String> {
             return Err("a workspace folder cannot be trashed; remove it in the app".to_owned());
         }
         let trashed = if item.is_dir {
-            trash_folder(&profile.registry, &profile.metadata, workspace_id, relative)
+            trash_folder(&profile.registry, &profile.metadata, workspace_id, relative).map(drop)
         } else {
             trash_note(&profile.registry, &profile.metadata, workspace_id, relative)
         };

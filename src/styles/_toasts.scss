@@ -35,8 +35,49 @@
     fill: var(--color-text-secondary);
   }
 
+  // The action sits on its own row under the text. Beside it, the text column
+  // shrinks to a few words and the close button lands on top of the action.
+  .cds--actionable-notification__focus-wrapper {
+    flex-wrap: wrap;
+  }
+
+  .cds--actionable-notification__details {
+    flex: 1 1 100%;
+    padding-inline-end: 2.5rem;
+  }
+
+  .cds--actionable-notification__button-wrapper {
+    justify-content: flex-start;
+    padding-inline-start: 2.5rem;
+  }
+
+  // A quiet text button: Carbon's tertiary style would fill the whole control
+  // with the accent on hover and focus, which reads as a blue block.
   .cds--actionable-notification__action-button {
+    padding-inline: 0.7rem;
+    border-color: transparent;
+    background: transparent;
     color: var(--color-accent-text);
+
+    &:hover,
+    &:active {
+      background: color-mix(in srgb, var(--color-accent-text) 12%, transparent);
+      color: var(--color-accent-text);
+    }
+
+    &:focus-visible {
+      border-color: var(--color-accent-text);
+      box-shadow: none;
+      background: transparent;
+      color: var(--color-accent-text);
+    }
+
+    &:focus:not(:focus-visible) {
+      border-color: transparent;
+      box-shadow: none;
+      background: transparent;
+      color: var(--color-accent-text);
+    }
   }
 }
 

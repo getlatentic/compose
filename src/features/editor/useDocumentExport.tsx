@@ -13,6 +13,7 @@ import { isTauriRuntime } from "../../lib/runtime/desktopRuntime";
 import { exportTypefacesFor } from "../../lib/theme/exportTypefaces";
 import { useImageExport } from "../export/useImageExport";
 import { showToast } from "../toast/toastStore";
+import { flushActiveEditor } from "../../lib/editor/editorFlush";
 import { activeEditorView } from "./editorChrome";
 import type { DocumentExportFormat } from "./EditorFileActions";
 
@@ -25,8 +26,11 @@ interface ShownNote {
 /**
  * The note the editor shows, read from the store when an action runs rather
  * than from the per-keystroke buffer, so the actions stay referentially stable.
+ * The store lags the editor by the autosave debounce, so the editor hands over
+ * what it holds first: text typed an instant before the action is in the export.
  */
 function shownNote(): ShownNote | null {
+  flushActiveEditor();
   const workspace = useWorkspaceStore.getState().focusedWorkspace();
   const filePath = workspace?.activeFilePath;
   const buffer = filePath ? workspace.fileContents[filePath] : undefined;

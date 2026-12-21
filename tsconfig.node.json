@@ -1,11 +1,13 @@
 {
   "compilerOptions": {
     "skipLibCheck": true,
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM"],
     "module": "ESNext",
     "moduleResolution": "bundler",
     "allowSyntheticDefaultImports": true,
     "resolveJsonModule": true,
     "types": ["node"]
   },
-  "include": ["vite.config.ts", "vitest.bench.config.ts", "vite.capture.config.ts"]
+  "include": ["vite.config.ts", "vitest.bench.config.ts", "vite.capture.config.ts", "vitest.e2e.config.ts", "e2e"]
 }

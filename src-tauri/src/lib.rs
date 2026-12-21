@@ -18,6 +18,10 @@ mod main_window;
 mod stale_state;
 mod user_tool_dirs;
 mod data_reset;
+#[cfg(feature = "e2e-bridge")]
+pub mod e2e_bridge;
+#[cfg(feature = "e2e-bridge")]
+pub mod e2e_native;
 pub mod db;
 mod default_handler;
 mod image_file;
@@ -55,6 +59,12 @@ pub(crate) fn boot_native_mark(label: &str) {
             .unwrap_or(0);
         eprintln!("[boot-native] {label} @ {ms}");
     }
+}
+
+/// The shipped config and capabilities. `generate_context!` can be expanded once
+/// per crate, so everything that builds a real app takes it from here.
+pub(crate) fn app_context() -> tauri::Context {
+    tauri::generate_context!()
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -141,6 +151,7 @@ pub fn run() {
             files::workspace_create_folder,
             files::workspace_delete_file,
             files::workspace_delete_folder,
+            files::restore_folder::workspace_restore_folder,
             files::folder_contents::workspace_count_other_files,
             files::duplicate::workspace_duplicate,
             files::move_folder::workspace_move_folder,
@@ -217,7 +228,7 @@ pub fn run() {
             default_handler::markdown_handler_status,
             default_handler::set_default_markdown_handler,
         ])
-        .build(tauri::generate_context!())
+        .build(app_context())
         .expect("error while building tauri application");
 
     boot_native_mark("app-built");

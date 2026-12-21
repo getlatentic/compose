@@ -358,6 +358,11 @@ pnpm bench:baseline   # perf baseline, no regression
 bash src-tauri/scripts/build-release.sh   # signed + notarized + stapled .app and .dmg
 ```
 
+`pnpm test:e2e` ([docs/e2e-testing.md](docs/e2e-testing.md)) already proves, in
+real WebKit over the real Rust commands: version restore, soft-delete, PDF
+export and a cross-file link. It cannot reach agent runs or the review/apply
+gate, native menus or windows.
+
 Then **drive the packaged `.app`** (a real `.app` proves what tests can't):
 real key → agent edit → review/apply lands on disk → version restore →
 soft-delete + recover → export HTML/DOCX/PDF → open a cross-file link. Confirm

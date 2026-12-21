@@ -133,6 +133,7 @@ in `lib.rs` but missing from this page. Status:
 | now | `mkdir` | `workspace_create_folder` |
 | now | `rename`, `mv`, `cp` | `workspace_rename_file`, `workspace_move_folder`, `workspace_duplicate` |
 | now | `trash` (Compose's recoverable trash, never a hard delete) | `workspace_delete_file`, `workspace_delete_folder` |
+| no | | `workspace_restore_folder`: the window's Undo toast puts back a folder it just deleted, by the name the delete returned. |
 | now | `versions`, `restore` | `workspace_list_versions`, `workspace_restore_version` |
 | now | `search`, `index` | `workspace_search_index`, `workspace_index_snapshot`, `workspace_rebuild_index` |
 | now | `init` | `workspace_create_starter` |
