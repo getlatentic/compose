@@ -2,8 +2,12 @@ import { create } from "zustand";
 import { type WorkspaceState } from "./store/types";
 import { createLifecycleSlice } from "./store/lifecycleSlice";
 import { createFilesSlice } from "./store/filesSlice";
+import { createFileOpsSlice } from "./store/fileOpsSlice";
+import { createFileSaveSlice } from "./store/fileSaveSlice";
 import { createLooseFilesSlice } from "./store/looseFilesSlice";
 import { createFsEventsSlice } from "./store/fsEventsSlice";
+import { createDuplicateSlice } from "./store/duplicateSlice";
+import { createMoveFolderSlice } from "./store/moveFolderSlice";
 import { createCommentsSlice } from "./store/commentsSlice";
 import { createChatSlice } from "./store/chatSlice";
 import { createReviewMarginSlice } from "./store/reviewMarginSlice";
@@ -31,8 +35,12 @@ export { reviewChangeToDraft } from "./store/reviewFlow";
 export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   ...createLifecycleSlice(set, get),
   ...createFilesSlice(set, get),
+  ...createFileOpsSlice(set, get),
+  ...createFileSaveSlice(set, get),
   ...createLooseFilesSlice(set, get),
   ...createFsEventsSlice(set, get),
+  ...createDuplicateSlice(set, get),
+  ...createMoveFolderSlice(set, get),
   ...createCommentsSlice(set, get),
   ...createChatSlice(set, get),
   ...createReviewMarginSlice(set, get),

@@ -57,6 +57,7 @@ pub use trash::TrashEntry;
 // What changed among a workspace's notes, told to whatever mirrors them outside
 // the app, and the notes each workspace changed last.
 mod document_changes;
+mod folder_move;
 pub use document_changes::DocumentChange;
 use document_changes::DocumentObserver;
 mod recent;
