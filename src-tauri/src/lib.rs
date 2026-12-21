@@ -18,6 +18,8 @@ mod main_window;
 mod stale_state;
 mod user_tool_dirs;
 mod data_reset;
+#[cfg(feature = "e2e-bridge")]
+pub mod e2e_bridge;
 pub mod db;
 mod default_handler;
 mod image_file;

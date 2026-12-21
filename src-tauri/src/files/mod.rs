@@ -3,7 +3,7 @@ use crate::workspace::WorkspaceRegistry;
 use serde::Serialize;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager, Runtime, State};
 use walkdir::WalkDir;
 
 pub mod clone;
@@ -133,9 +133,9 @@ pub(crate) fn inventory_entries(rows: Vec<(String, i64, i64)>) -> Vec<WorkspaceF
 }
 
 #[tauri::command(async)]
-pub fn workspace_scan(
+pub fn workspace_scan<R: Runtime>(
     workspace_id: String,
-    app: AppHandle,
+    app: AppHandle<R>,
     registry: State<'_, WorkspaceRegistry>,
     metadata: State<'_, MetadataStore>,
     watchers: State<'_, watcher::WatcherManager>,

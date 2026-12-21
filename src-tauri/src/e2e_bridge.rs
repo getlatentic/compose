@@ -1,0 +1,226 @@
+//! A headless host for Compose's real IPC commands, for end-to-end tests.
+//!
+//! The browser tests (`e2e/`) drive the real front end in WebKit. The commands
+//! it calls — files, workspaces, comments, history, review, search — are the
+//! shipped Rust ones, hosted here on Tauri's mock runtime with a real profile
+//! directory and real workspace folders. Native-only commands (windows,
+//! clipboard monitor, PDF export, agent processes) are not registered, so a
+//! call to one fails with "Command … not found" instead of faking an answer.
+//!
+//! Wire format, one JSON object per line:
+//!   in  (stdin):  {"id": 1, "cmd": "workspace_list", "args": {}}
+//!   out (stdout): {"id": 1, "ok": <value>}  or  {"id": 1, "err": <value>}
+//! The first line out is `{"ready": true}`.
+
+use crate::capture::CapturedNote;
+use crate::db::clipboard_history::{ClipboardKind, NewClipboardItem};
+use crate::db::MetadataStore;
+use crate::workspace::WorkspaceRegistry;
+use serde_json::{json, Value};
+use std::io::{BufRead, Write};
+use std::path::{Path, PathBuf};
+use tauri::ipc::{CallbackFn, InvokeBody};
+use tauri::test::{get_ipc_response, mock_builder, mock_context, noop_assets, MockRuntime, INVOKE_KEY};
+use tauri::utils::acl::ExecutionContext;
+use tauri::webview::InvokeRequest;
+use tauri::{App, State, WebviewWindow, WebviewWindowBuilder};
+
+/// Registers the commands once: the dispatch table and the ACL allow-list are
+/// both derived from this one list, so they cannot disagree.
+macro_rules! bridge_commands {
+    ($($command:path),+ $(,)?) => {
+        fn command_names() -> Vec<String> {
+            vec![$(
+                stringify!($command)
+                    .rsplit("::")
+                    .next()
+                    .unwrap_or_default()
+                    .trim()
+                    .to_owned()
+            ),+]
+        }
+
+        fn builder() -> tauri::Builder<MockRuntime> {
+            mock_builder().invoke_handler(tauri::generate_handler![$($command),+])
+        }
+    };
+}
+
+bridge_commands![
+    crate::workspace::setup_complete_onboarding,
+    crate::workspace::setup_get_onboarding,
+    crate::workspace::workspace_add,
+    crate::workspace::workspace_list,
+    crate::workspace::workspace_mark_opened,
+    crate::workspace::workspace_remove,
+    crate::workspace::workspace_save_tabs,
+    crate::workspace::workspace_status,
+    crate::workspace::workspace_switch,
+    crate::db::conversations::conversation_archive,
+    crate::db::conversations::conversation_delete,
+    crate::db::conversations::conversation_duplicate,
+    crate::db::conversations::conversation_list,
+    crate::db::conversations::conversation_load,
+    crate::db::conversations::conversation_load_active,
+    crate::db::conversations::conversation_new,
+    crate::db::conversations::conversation_rename,
+    crate::db::conversations::conversation_save,
+    crate::db::metadata_append_llm_message,
+    crate::db::metadata_load_comments,
+    crate::db::metadata_load_llm_thread,
+    crate::db::metadata_record_llm_thread,
+    crate::db::metadata_save_comments,
+    crate::files::workspace_create_file,
+    crate::files::workspace_create_folder,
+    crate::files::workspace_delete_file,
+    crate::files::workspace_delete_folder,
+    crate::files::duplicate::workspace_duplicate,
+    crate::files::move_folder::workspace_move_folder,
+    crate::files::workspace_list_versions,
+    crate::files::workspace_read_file,
+    crate::files::workspace_rename_file,
+    crate::files::workspace_restore_version,
+    crate::files::workspace_scan,
+    crate::files::workspace_files_snapshot,
+    crate::files::workspace_scan_folders,
+    crate::files::workspace_write_binary_file,
+    crate::files::workspace_write_file,
+    crate::review::workspace_review_diff,
+    crate::review::workspace_snapshot_diff,
+    crate::review::workspace_apply_review_change,
+    crate::review::workspace_review_cleanup,
+    crate::index::workspace_index_snapshot,
+    crate::index::workspace_rebuild_index,
+    crate::index::workspace_search_index,
+    crate::capture::notes::quick_notes,
+    crate::capture::notes::quick_note_keep,
+    crate::capture::capture_destination,
+    crate::clipboard::clipboard_history,
+    crate::clipboard::clipboard_set_enabled,
+    crate::clipboard::clipboard_entry,
+    crate::clipboard::clipboard_copy,
+    crate::clipboard::clipboard_pin,
+    crate::clipboard::clipboard_forget,
+    crate::clipboard::clipboard_clear,
+    capture_save,
+    capture_close,
+    e2e_seed_clipboard,
+];
+
+/// Where this run keeps the images pasted into unsaved quick notes.
+struct QuickNoteImages(PathBuf);
+
+/// `capture_save` without the window: files the note exactly as the shipped
+/// command does (both call `capture::save_note`), but there is no panel to close.
+#[tauri::command]
+fn capture_save(
+    id: String,
+    text: String,
+    images: State<'_, QuickNoteImages>,
+    registry: State<'_, WorkspaceRegistry>,
+    metadata: State<'_, MetadataStore>,
+) -> Result<Option<CapturedNote>, String> {
+    crate::capture::save_note(&id, &text, &images.0, &registry, &metadata)
+}
+
+/// The quick-note panel is native; closing it is a no-op here.
+#[tauri::command]
+fn capture_close() {}
+
+/// Stands in for the pasteboard watcher, which needs a real NSPasteboard: keeps
+/// `text` in the history the way a copy in another app would be.
+#[tauri::command]
+fn e2e_seed_clipboard(text: String, metadata: State<'_, MetadataStore>) -> Result<String, String> {
+    let item = NewClipboardItem {
+        kind: ClipboardKind::Text,
+        fingerprint: text.clone(),
+        text,
+        html: None,
+        image_png: None,
+        source_name: Some("Notes".to_owned()),
+        source_bundle: None,
+    };
+    metadata.remember_copy(&item, &uuid::Uuid::new_v4().to_string(), 300)
+}
+
+fn build_app(profile: &Path) -> Result<App<MockRuntime>, String> {
+    let registry = WorkspaceRegistry::default();
+    registry.init_from_dir(&profile.join("config"))?;
+    let metadata = MetadataStore::default();
+    metadata.init_from_dir(&profile.join("data"))?;
+
+    let mut context = mock_context(noop_assets());
+    for name in command_names() {
+        context
+            .runtime_authority_mut()
+            .__allow_command(name, ExecutionContext::Local);
+    }
+    builder()
+        .manage(registry)
+        .manage(metadata)
+        .manage(QuickNoteImages(profile.join("data").join("quick-notes")))
+        .manage(crate::clipboard::ClipboardHistory::default())
+        .manage(crate::files::watcher::WatcherManager::default())
+        .manage(crate::review::ReviewSessionStore::default())
+        .manage(crate::index::WorkspaceIndexStore::default())
+        .build(context)
+        .map_err(|error| format!("build mock app: {error}"))
+}
+
+fn request(cmd: &str, args: Value) -> InvokeRequest {
+    let origin = if cfg!(any(windows, target_os = "android")) {
+        "http://tauri.localhost"
+    } else {
+        "tauri://localhost"
+    };
+    InvokeRequest {
+        cmd: cmd.to_owned(),
+        callback: CallbackFn(0),
+        error: CallbackFn(1),
+        url: origin.parse().expect("static origin parses"),
+        body: InvokeBody::Json(args),
+        headers: Default::default(),
+        invoke_key: INVOKE_KEY.to_string(),
+    }
+}
+
+fn answer(webview: &WebviewWindow<MockRuntime>, line: &str) -> Value {
+    let parsed: Value = match serde_json::from_str(line) {
+        Ok(value) => value,
+        Err(error) => return json!({ "id": null, "err": format!("bad request: {error}") }),
+    };
+    let id = parsed["id"].clone();
+    let cmd = parsed["cmd"].as_str().unwrap_or_default();
+    let args = parsed.get("args").cloned().unwrap_or_else(|| json!({}));
+    match get_ipc_response(webview, request(cmd, args)) {
+        Ok(body) => match body.deserialize::<Value>() {
+            Ok(value) => json!({ "id": id, "ok": value }),
+            Err(error) => json!({ "id": id, "err": format!("undecodable response: {error}") }),
+        },
+        Err(error) => json!({ "id": id, "err": error }),
+    }
+}
+
+/// Serve requests from stdin until it closes. `profile` holds this run's
+/// config and data directories; nothing outside it is read or written except
+/// the workspace folders the test registers.
+pub fn serve(profile: &Path) -> Result<(), String> {
+    let app = build_app(profile)?;
+    let webview = WebviewWindowBuilder::new(&app, "main", Default::default())
+        .build()
+        .map_err(|error| format!("build webview: {error}"))?;
+
+    let mut out = std::io::stdout().lock();
+    writeln!(out, "{}", json!({ "ready": true })).map_err(|error| error.to_string())?;
+    out.flush().map_err(|error| error.to_string())?;
+
+    for line in std::io::stdin().lock().lines() {
+        let line = line.map_err(|error| error.to_string())?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        writeln!(out, "{}", answer(&webview, &line)).map_err(|error| error.to_string())?;
+        out.flush().map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
