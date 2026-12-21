@@ -9,6 +9,7 @@ use walkdir::WalkDir;
 pub mod clone;
 pub mod restore_folder;
 pub(crate) mod duplicate;
+pub(crate) mod folder_contents;
 pub(crate) mod move_folder;
 mod rename_exclusive;
 pub mod diff;

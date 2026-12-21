@@ -151,6 +151,7 @@ pub fn run() {
             files::workspace_delete_file,
             files::workspace_delete_folder,
             files::restore_folder::workspace_restore_folder,
+            files::folder_contents::workspace_count_other_files,
             files::duplicate::workspace_duplicate,
             files::move_folder::workspace_move_folder,
             files::workspace_list_versions,

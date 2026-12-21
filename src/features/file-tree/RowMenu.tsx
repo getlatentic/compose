@@ -33,6 +33,7 @@ export function rowMenuActions(kind: RowKind, path: string, handlers: RowMenuHan
     { label: "New note here", run: on(handlers.newNoteHere) },
     { label: "New folder here", run: on(handlers.newFolderHere) },
     { label: "Duplicate", run: on(handlers.duplicate) },
+    { label: "Copy path", run: on(handlers.copyPath) },
     { label: "Reveal in Finder", run: on(handlers.reveal) },
     { label: "Delete folder", run: on(handlers.deleteFolder), danger: true, startsGroup: true },
   ];
