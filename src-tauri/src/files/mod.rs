@@ -3,10 +3,11 @@ use crate::workspace::WorkspaceRegistry;
 use serde::Serialize;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager, Runtime, State};
 use walkdir::WalkDir;
 
 pub mod clone;
+pub mod restore_folder;
 pub(crate) mod duplicate;
 pub(crate) mod folder_contents;
 pub(crate) mod move_folder;
@@ -134,9 +135,9 @@ pub(crate) fn inventory_entries(rows: Vec<(String, i64, i64)>) -> Vec<WorkspaceF
 }
 
 #[tauri::command(async)]
-pub fn workspace_scan(
+pub fn workspace_scan<R: Runtime>(
     workspace_id: String,
-    app: AppHandle,
+    app: AppHandle<R>,
     registry: State<'_, WorkspaceRegistry>,
     metadata: State<'_, MetadataStore>,
     watchers: State<'_, watcher::WatcherManager>,
@@ -364,18 +365,23 @@ fn delete_folder(
     trash_root: &Path,
     workspace_id: &str,
     relative_path: &str,
-) -> Result<(), FileError> {
+) -> Result<String, FileError> {
     let absolute = registry.resolve_workspace_path(workspace_id, relative_path)?;
     if !absolute.is_dir() {
         return Err(FileError::NotFound {
             message: format!("{relative_path} is not a folder"),
         });
     }
-    trash::move_to_trash(trash_root, workspace_id, &absolute)?;
-    Ok(())
+    let trashed = trash::move_to_trash(trash_root, workspace_id, &absolute)?;
+    Ok(trashed
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default())
 }
 
 /// Move a folder and its contents to the trash — recoverable, like file delete.
+/// Returns the name the folder took in the trash, which
+/// [`restore_folder::workspace_restore_folder`] takes to put it back.
 /// The frontend prunes the tree/tabs/context/nav for every removed path.
 #[tauri::command(async)]
 pub fn workspace_delete_folder(
@@ -383,7 +389,7 @@ pub fn workspace_delete_folder(
     relative_path: String,
     registry: State<'_, WorkspaceRegistry>,
     metadata: State<'_, MetadataStore>,
-) -> Result<(), FileError> {
+) -> Result<String, FileError> {
     let trash_root = metadata.trash_root()?;
     delete_folder(&registry, &trash_root, &workspace_id, &relative_path)
 }

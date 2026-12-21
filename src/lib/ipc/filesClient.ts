@@ -252,13 +252,24 @@ export async function moveFolder(workspaceId: string, fromRelative: string, toRe
   return true;
 }
 
-/** Move a folder and its contents to the trash (recoverable). No-op in the
+/** Move a folder and its contents to the trash (recoverable). Returns the name
+ *  it took there, which {@link restoreFolder} takes to put it back; null in the
  *  browser preview. */
-export async function deleteFolder(workspaceId: string, relativePath: string): Promise<void> {
+export async function deleteFolder(workspaceId: string, relativePath: string): Promise<string | null> {
   if (!isTauriRuntime()) {
-    return;
+    return null;
   }
-  await invokeFile<null>("workspace_delete_folder", { workspaceId, relativePath });
+  return invokeFile<string>("workspace_delete_folder", { workspaceId, relativePath });
+}
+
+/** Put a trashed folder back at `relativePath`. Refused when that name is
+ *  taken again, so nothing made since the delete is replaced. */
+export async function restoreFolder(
+  workspaceId: string,
+  relativePath: string,
+  trashedName: string,
+): Promise<void> {
+  await invokeFile<null>("workspace_restore_folder", { workspaceId, relativePath, trashedName });
 }
 
 /** How many files under a folder are not notes: what its delete takes along

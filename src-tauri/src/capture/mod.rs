@@ -138,14 +138,28 @@ pub fn capture_save(
     registry: State<'_, WorkspaceRegistry>,
     metadata: State<'_, MetadataStore>,
 ) -> Result<Option<CapturedNote>, String> {
+    let saved = save_note(&id, &text, &notes::images_dir(&app)?, &registry, &metadata)?;
+    if let Some(note) = &saved {
+        let _ = app.emit(NOTE_CAPTURED_EVENT, note);
+        window::close(&app);
+    }
+    Ok(saved)
+}
+
+/// File quick note `id` in the workspace and drop the draft; the part of
+/// [`capture_save`] that is about the note, not the window.
+pub(crate) fn save_note(
+    id: &str,
+    text: &str,
+    images_root: &std::path::Path,
+    registry: &WorkspaceRegistry,
+    metadata: &MetadataStore,
+) -> Result<Option<CapturedNote>, String> {
     if text.trim().is_empty() {
         return Ok(None);
     }
-    let images = images::folder(&notes::images_dir(&app)?, &id);
-    let note = file_capture(&text, &images, &registry, &metadata)?;
-    metadata.delete_quick_note(&id)?;
-    let _ = app.emit(NOTE_CAPTURED_EVENT, &note);
-    window::close(&app);
+    let note = file_capture(text, &images::folder(images_root, id), registry, metadata)?;
+    metadata.delete_quick_note(id)?;
     Ok(Some(note))
 }
 
