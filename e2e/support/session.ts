@@ -42,7 +42,8 @@ export function useCompose() {
   });
 
   return async function launch(options?: LaunchOptions): Promise<ComposeApp> {
-    const app = await ComposeApp.launch(browser, inject("baseUrl"), options);
+    const baseUrl = options?.entry === "capture.html" ? inject("captureUrl") : inject("baseUrl");
+    const app = await ComposeApp.launch(browser, baseUrl, options);
     apps.push(app);
     return app;
   };

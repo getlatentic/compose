@@ -53,3 +53,13 @@ export async function diskAfterSave(app: ComposeApp, relative: string): Promise<
   await app.page.waitForTimeout(600);
   return app.read(relative);
 }
+
+/** Select `length` characters of document line `line`, starting at 0-based column `column`. */
+export async function selectInLine(page: Page, line: number, column: number, length: number): Promise<void> {
+  await editor(page).click();
+  await page.keyboard.press(`${MOD}+ArrowUp`);
+  for (let i = 1; i < line; i++) await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Home");
+  for (let i = 0; i < column; i++) await page.keyboard.press("ArrowRight");
+  for (let i = 0; i < length; i++) await page.keyboard.press("Shift+ArrowRight");
+}
