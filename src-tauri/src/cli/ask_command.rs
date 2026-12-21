@@ -1,19 +1,22 @@
 //! `compose ask`: put a question to an agent about a workspace's notes, print
 //! the answer as it streams, and keep the conversation in the app's history.
 //!
-//! The run is read-only (the app's Ask mode, no edit guard): the agent can
-//! read and search the notes and cannot change them. A run that edits goes
-//! through the review the app owns.
+//! The run is read-only (the app's Ask mode, no edit guard) unless `--edit` or
+//! `--direct` lets the agent change notes. `--edit` works on a copy of the
+//! workspace and reviews each change before it lands; `--direct` edits in
+//! place and leaves each note's earlier version to restore.
 
-use std::io::{Read, Write};
+use std::io::{IsTerminal, Read, Write};
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, RecvTimeoutError};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use super::agents_commands::prepare;
 use super::chat_commands::{find, workspace_id, Scope};
 use super::chat_prompt::{prompt_with_context, AttachedFile, Turn};
 use super::profile::Profile;
+use super::review_commands::{list_direct_run, review_clone_run, Applying};
 use crate::db::conversations::ConversationMessageRecord;
 use crate::harness::chat_event::ChatEvent;
 use crate::harness::run_mode::{ApprovalMode, ChatMode};
@@ -39,6 +42,15 @@ pub struct AskArgs {
     /// The model the agent uses. Default: the agent's own.
     #[arg(short, long)]
     pub model: Option<String>,
+    /// Let the agent edit notes, on a copy of the workspace; each change is shown and applied or not.
+    #[arg(long, conflicts_with = "direct")]
+    pub edit: bool,
+    /// Let the agent edit notes in place; `compose versions` and `restore` undo it.
+    #[arg(long)]
+    pub direct: bool,
+    /// With --edit, apply every change without asking (except notes you changed during the run).
+    #[arg(long, requires = "edit")]
+    pub apply: bool,
     /// Give up after this many seconds.
     #[arg(long, default_value_t = 900)]
     pub timeout: u64,
@@ -59,12 +71,17 @@ pub fn ask(profile: &Profile, args: &AskArgs) -> Result<String, String> {
 
     let turns: Vec<Turn<'_>> = prior.iter().map(|message| Turn { is_user: message.role == "user", content: &message.content }).collect();
     let prompt = prompt_with_context(&question, &files, &turns);
-    crate::harness::custom::custom_agent_store().init_from_dir(&profile.dir)?;
+    prepare(profile)?;
     let agent = args.agent.clone().unwrap_or_else(|| ::harness::DEFAULT_HARNESS_ID.to_owned());
 
+    let (chat_mode, approval_mode, edit_guard) = match (args.edit, args.direct) {
+        (true, _) => (ChatMode::Code, ApprovalMode::AutoEdit, EditGuard::Clone),
+        (_, true) => (ChatMode::Code, ApprovalMode::AutoEdit, EditGuard::Snapshot),
+        _ => (ChatMode::Ask, ApprovalMode::Default, EditGuard::None),
+    };
     let request = HarnessRunRequest {
-        approval_mode: ApprovalMode::Default,
-        chat_mode: ChatMode::Ask,
+        approval_mode,
+        chat_mode,
         context_file_paths: files.iter().map(|file| file.path.clone()).collect(),
         prompt,
         run_id: format!("cli-{}", uuid::Uuid::new_v4()),
@@ -73,13 +90,16 @@ pub fn ask(profile: &Profile, args: &AskArgs) -> Result<String, String> {
         model: args.model.clone(),
         effort: None,
         max_turns: None,
-        edit_guard: EditGuard::None,
+        edit_guard,
         sandbox_files: Vec::new(),
         extra_args: Vec::new(),
         extra_instructions: None,
         binary_path: None,
     };
-    let answer = run_to_the_end(profile, request, Duration::from_secs(args.timeout))?;
+    let run_id = request.run_id.clone();
+    let reviews = ReviewSessionStore::default();
+    let answer = run_to_the_end(profile, &reviews, request, Duration::from_secs(args.timeout))?;
+    let edits = finish_edits(profile, &reviews, &run_id, args)?;
 
     let mut messages = prior;
     messages.push(record("user", &question));
@@ -90,7 +110,25 @@ pub fn ask(profile: &Profile, args: &AskArgs) -> Result<String, String> {
         None => profile.metadata.new_conversation(&workspace, &agent)?,
     };
     profile.metadata.save_conversation(&workspace, &conversation_id, messages, context)?;
-    Ok(format!("\nconversation {}", &conversation_id[..8.min(conversation_id.len())]))
+    let kept = format!("\nconversation {}", &conversation_id[..8.min(conversation_id.len())]);
+    Ok(if edits.is_empty() { kept } else { format!("\n{edits}{kept}") })
+}
+
+/// What an editing run changed: reviewed and applied (`--edit`) or listed
+/// (`--direct`). Empty for a read-only run.
+fn finish_edits(profile: &Profile, reviews: &ReviewSessionStore, run_id: &str, args: &AskArgs) -> Result<String, String> {
+    let stdin_is_terminal = std::io::stdin().is_terminal();
+    let (mut input, mut out) = (std::io::stdin().lock(), std::io::stdout());
+    let summary = if args.edit {
+        let policy = Applying::choose(args.apply, stdin_is_terminal);
+        review_clone_run(profile, reviews, run_id, policy, &mut input, &mut out)?
+    } else if args.direct {
+        list_direct_run(profile, reviews, run_id, &mut out)?
+    } else {
+        return Ok(String::new());
+    };
+    reviews.close(run_id);
+    Ok(summary)
 }
 
 fn question_text(args: &AskArgs) -> Result<String, String> {
@@ -148,12 +186,11 @@ fn record(role: &str, content: &str) -> ConversationMessageRecord {
 }
 
 /// Start the run on the app's runner.
-fn run_to_the_end(profile: &Profile, request: HarnessRunRequest, limit: Duration) -> Result<Answer, String> {
+fn run_to_the_end(profile: &Profile, review: &ReviewSessionStore, request: HarnessRunRequest, limit: Duration) -> Result<Answer, String> {
     let run_id = request.run_id.clone();
     let runner = RunnerState::default();
-    let review = ReviewSessionStore::default();
     collect_answer(
-        |sink| start_run(request, &profile.registry, &runner, &profile.metadata, &review, sink),
+        |sink| start_run(request, &profile.registry, &runner, &profile.metadata, review, sink),
         || {
             let _ = runner.cancel(&run_id);
         },

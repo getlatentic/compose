@@ -42,10 +42,10 @@ refuse while the app is running (listing is always allowed).
 - **Standalone** (no window, no running app): anything that is a file or a
   rendering of a file. These take plain folder and file paths, not workspace
   ids, and use the same scan, new-note naming and renderer as the app.
-- **Through the running app** (phase 2): state that lives only in the app
-  process: review of an agent's edits, credentials in the keychain, the agents
-  the window has verified. These use a local socket the app owns. If no app is
-  running the command says so; it does not start a hidden one.
+- **Through the running app**: nothing needs it so far. An agent run, its
+  review and the agents' state are all library calls the command can make in its
+  own process. A socket to the app would be built only for state that exists in
+  the app process alone; none has turned up.
 
 ### The PDF engine has no window
 
@@ -84,7 +84,12 @@ thread and the process exits with its status. The output is the same
 | `compose workspace ls [--json]` | The registered workspaces; `*` marks the one open in Compose. |
 | `compose workspace add <folder>` | Registers a folder, as the app's Open Folder does, and makes it the open workspace. |
 | `compose workspace rm <folder\|id>` | Unregisters a workspace. Its notes are untouched. |
-| `compose ask <question…> \| --stdin [-f note…] [-c id] [-a agent] [-m model] [--timeout s] [-w folder]` | Puts a question to an agent about a workspace and streams the answer to standard output (tool activity goes to standard error). The run is read-only, the app's Ask mode with no edit guard: the agent gets `read`, `glob`, `grep` and `list`. `-f` attaches notes (inlined up to 4,000 characters, else named), `-c` continues a conversation and replays its last 12 messages as the app does. The chat is saved in the app's history. The agent is `claude`, `codex`, `bob` or a custom agent's `custom:…` id; the app's chosen agent, model and custom instructions live in the window's own settings, so they are not carried over. Stops after `--timeout` seconds (900). |
+| `compose ask <question…> \| --stdin [-f note…] [-c id] [-a agent] [-m model] [--timeout s] [-w folder]` | Puts a question to an agent about a workspace and streams the answer to standard output (tool activity goes to standard error). Without --edit or --direct the run is read-only, the app's Ask mode with no edit guard: the agent gets `read`, `glob`, `grep` and `list`. `-f` attaches notes (inlined up to 4,000 characters, else named), `-c` continues a conversation and replays its last 12 messages as the app does. The chat is saved in the app's history. The agent is `claude`, `codex`, `bob` or a custom agent's `custom:…` id; the app's chosen agent, model and custom instructions live in the window's own settings, so they are not carried over. Stops after `--timeout` seconds (900). |
+| `compose ask --edit [--apply] <question…>` | Lets the agent edit notes. The run works on a copy of the workspace (the app's "review changes" mode); afterwards each change is shown as a diff and applied or left out: at a terminal you are asked per change (`y`, `n`, `a` for all, `q`), with `--apply` every change is applied except notes you changed during the run, and with neither (a script) nothing is applied. The copy belongs to the process, so there is no separate `review` command to come back to. |
+| `compose ask --direct <question…>` | Lets the agent edit notes in place, as the app does with review off; lists what changed. `compose versions` and `compose restore` undo it. |
+| `compose agents ls [--auth] [--json]` | Each agent and whether it is ready, installed or needs sign-in, with how to install a missing one. `--auth` also reads the stored key (the keychain). |
+| `compose agents models <agent> [--installed] [--auth]`, `verify`, `login`, `pull <agent> <model>`, `delete-model`, `start-ollama`, `doctor` | As the Settings screens. `verify` runs a short test and exits 1 if the agent does not answer. |
+| `compose agents add <name> (--acp <program> [--arg a]… \| --url <base> [--model m] [--needs-key])`, `agents rm <id>` | Custom agents. A key is entered in the app. |
 | `compose chat ls [--all] [--json] [-w folder]` | The workspace's conversations, newest first; `--all` includes archived. |
 | `compose chat show <id> [--json]` | Prints a conversation. An id prefix is enough while it is unique. |
 | `compose chat rename <id> <title>`, `chat archive <id> [--undo]`, `chat duplicate <id>`, `chat rm <id>` | As the history list's menu; `rm` goes to Compose's recoverable trash. |
@@ -144,9 +149,9 @@ in `lib.rs` but missing from this page. Status:
 | now | `chat ls`, `chat show`, `chat rename`, `chat archive`, `chat duplicate`, `chat rm` (`ask` makes and continues conversations) | `conversation_archive`, `conversation_delete`, `conversation_duplicate`, `conversation_list`, `conversation_load`, `conversation_load_active`, `conversation_new`, `conversation_rename`, `conversation_save` |
 | now | `comments ls`, `comments add`, `comments resolve`, `comments reopen`, `comments rm` | `metadata_load_comments`, `metadata_save_comments` |
 | no | | `metadata_load_llm_thread`, `metadata_record_llm_thread`, `metadata_append_llm_message`: the per-note record of what was sent to an agent, written by the chat panel as it sends; `ask` keeps the conversation instead. |
-| app | `review diff`, `review accept`, `review reject` | `workspace_review_diff`, `workspace_snapshot_diff`, `workspace_apply_review_change`, `workspace_review_cleanup` |
-| app | `agents ls`, `agents login`, `agents models` | `harness_list`, `harness_discover`, `harness_readiness`, `harness_login`, `harness_verify_runtime`, `harness_list_models`, `harness_credential_status`, `harness_model_management`, `harness_installed_models`, `harness_pull_model`, `harness_cancel_pull`, `harness_delete_model`, `ollama_start`, `ollama_installed`, `system_readiness` |
-| app | `agents add`, `agents rm` (custom agents) | `harness_list_custom`, `harness_add_custom`, `harness_update_custom`, `harness_remove_custom` |
+| now | `ask --edit [--apply]`, `ask --direct` (review of an editing run happens in the same command) | `workspace_review_diff`, `workspace_snapshot_diff`, `workspace_apply_review_change`, `workspace_review_cleanup` |
+| now | `agents ls`, `agents login`, `agents models`, `agents verify`, `agents pull`, `agents delete-model`, `agents start-ollama`, `agents doctor` | `harness_list`, `harness_discover`, `harness_readiness`, `harness_login`, `harness_verify_runtime`, `harness_list_models`, `harness_credential_status` (`agents ls --auth`), `harness_model_management`, `harness_installed_models`, `harness_pull_model`, `harness_cancel_pull` (Ctrl-C), `harness_delete_model`, `ollama_start`, `ollama_installed`, `system_readiness` |
+| now | `agents add`, `agents rm` (custom agents) | `harness_list_custom` (`agents ls`), `harness_add_custom`, `harness_update_custom` (remove and add again), `harness_remove_custom` |
 | no | | `harness_set_credential`: a key typed on a command line lands in shell history and `ps`; it is entered in the app, which stores it in the keychain. |
 | no | | `document_print`: the print panel is interactive; `export` then `lp` covers printing. |
 | no | | `card_preview_html`, `card_copy_image`, `card_share`: a preview, the clipboard and the macOS share sheet are window features. |

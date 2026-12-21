@@ -4,6 +4,7 @@
 //! starts Tauri. The commands share the app's Rust core (file scan, renderer,
 //! PDF engine) and need no window and no running app. See `docs/cli.md`.
 
+mod agents_commands;
 mod app_running;
 mod ask_command;
 mod capture_commands;
@@ -14,6 +15,7 @@ mod edit_commands;
 mod export_command;
 mod gather;
 mod history_commands;
+mod line_diff;
 mod init_command;
 mod image_export;
 mod main_loop;
@@ -22,6 +24,7 @@ mod note_order;
 mod parity_tests;
 mod profile;
 mod read_commands;
+mod review_commands;
 mod search_commands;
 mod utc;
 mod workspace_commands;
@@ -80,6 +83,9 @@ enum Command {
     /// The comment threads on a workspace's notes.
     #[command(subcommand)]
     Comments(comment_commands::CommentsCommand),
+    /// The assistants Compose can run: state, models, sign-in, custom agents.
+    #[command(subcommand)]
+    Agents(agents_commands::AgentsCommand),
     /// Make the starter notes folder (or one you name) and register it as a workspace.
     Init(init_command::InitArgs),
     /// The folders Compose treats as workspaces.
@@ -87,9 +93,9 @@ enum Command {
     Workspace(workspace_commands::WorkspaceCommand),
 }
 
-const SUBCOMMANDS: [&str; 21] = [
+const SUBCOMMANDS: [&str; 22] = [
     "export", "ls", "read", "new", "rename", "mv", "cp", "trash", "write", "mkdir", "versions", "restore",
-    "search", "index", "capture", "quick-notes", "workspace", "init", "ask", "chat", "comments",
+    "search", "index", "capture", "quick-notes", "workspace", "init", "ask", "chat", "comments", "agents",
 ];
 
 /// Whether this launch is the command line rather than the app: its first
@@ -131,6 +137,7 @@ pub fn run(args: Vec<String>) -> ExitCode {
         Command::Ask(args) => finish(with_profile(|profile| ask_command::ask(profile, &args))),
         Command::Chat(command) => finish(with_profile(|profile| chat_commands::run(profile, &command))),
         Command::Comments(command) => finish(with_profile(|profile| comment_commands::run(profile, &command))),
+        Command::Agents(command) => finish(with_profile(|profile| agents_commands::run(profile, &command))),
         Command::Init(args) => finish(with_profile(|profile| init_command::init(profile, &args))),
         Command::Workspace(command) => finish(with_profile(|profile| workspace_commands::run(profile, &command))),
     }
