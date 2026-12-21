@@ -205,17 +205,14 @@ pub fn build_snapshot(
     duration_ms: u128,
     indexed_at_ms: i64,
 ) -> WorkspaceIndexSnapshot {
-    let doc_id_by_path: HashMap<_, _> = documents
-        .iter()
-        .map(|document| (document.path.clone(), document.doc_id.clone()))
-        .collect();
+    let lookup = DocumentLookup::new(&documents);
     let mut backlinks = Vec::new();
     let mut frontmatter = Vec::new();
     let mut graph_edges = Vec::new();
     let mut tags = Vec::new();
 
     for document in &documents {
-        let parsed = parse_markdown_document(&document.path, &document.content, &doc_id_by_path);
+        let parsed = parse_markdown_document(&document.path, &document.content, &lookup);
         for (key, value, source_range) in parsed.frontmatter {
             frontmatter.push(FrontmatterRecord {
                 doc_id: document.doc_id.clone(),
@@ -235,7 +232,7 @@ pub fn build_snapshot(
             });
         }
         for link in parsed.links {
-            let target_doc_id = doc_id_by_path.get(&link.target_path).cloned();
+            let target_doc_id = lookup.doc_id_by_path.get(&link.target_path).cloned();
             backlinks.push(BacklinkRecord {
                 kind: link.kind,
                 label: link.label.clone(),
@@ -394,14 +391,14 @@ pub fn title_from_path(relative_path: &str) -> Option<String> {
 fn parse_markdown_document(
     source_path: &str,
     content: &str,
-    doc_id_by_path: &HashMap<String, String>,
+    lookup: &DocumentLookup,
 ) -> DocumentParseResult {
     let (frontmatter, frontmatter_tags, frontmatter_end) = parse_frontmatter(content);
     let mut tags = frontmatter_tags;
     tags.extend(parse_inline_tags(content, frontmatter_end));
 
-    let mut links = parse_wikilinks(source_path, content, doc_id_by_path);
-    links.extend(parse_markdown_links(source_path, content, doc_id_by_path));
+    let mut links = parse_wikilinks(source_path, content, lookup);
+    links.extend(parse_markdown_links(source_path, content, lookup));
     links.sort_by_key(|a| a.range.start);
 
     DocumentParseResult {
@@ -542,7 +539,7 @@ fn parse_inline_tags(content: &str, start_offset: usize) -> Vec<ParsedTag> {
 fn parse_wikilinks(
     source_path: &str,
     content: &str,
-    doc_id_by_path: &HashMap<String, String>,
+    lookup: &DocumentLookup,
 ) -> Vec<MarkdownLink> {
     let mut links = Vec::new();
     let mut index = 0;
@@ -566,7 +563,7 @@ fn parse_wikilinks(
                     start: start as i64,
                     end: (body_end + 2) as i64,
                 },
-                target_path: resolve_document_target(source_path, target, doc_id_by_path),
+                target_path: resolve_document_target(source_path, target, lookup),
             });
         }
         index = body_end + 2;
@@ -577,7 +574,7 @@ fn parse_wikilinks(
 fn parse_markdown_links(
     source_path: &str,
     content: &str,
-    doc_id_by_path: &HashMap<String, String>,
+    lookup: &DocumentLookup,
 ) -> Vec<MarkdownLink> {
     let mut links = Vec::new();
     let mut index = 0;
@@ -609,7 +606,7 @@ fn parse_markdown_links(
                     start: open_label as i64,
                     end: (target_end + 1) as i64,
                 },
-                target_path: resolve_document_target(source_path, raw_target, doc_id_by_path),
+                target_path: resolve_document_target(source_path, raw_target, lookup),
             });
         }
         index = target_end + 1;
@@ -737,10 +734,45 @@ fn should_index_markdown_target(target: &str) -> bool {
     is_markdown_path(without_fragment) || !name.contains('.')
 }
 
+/// The workspace's documents as links look them up: by exact path, and by the
+/// name a link may call them (see [`path_stem_matches`]). Built once per
+/// snapshot, so resolving a link costs a lookup, not a pass over every path.
+struct DocumentLookup {
+    doc_id_by_path: HashMap<String, String>,
+    /// Paths by the slug of their name with and without folders.
+    paths_by_slug: HashMap<String, Vec<String>>,
+}
+
+impl DocumentLookup {
+    fn new(documents: &[IndexedDocument]) -> Self {
+        let mut paths_by_slug: HashMap<String, Vec<String>> = HashMap::new();
+        for document in documents {
+            let path = &document.path;
+            let stem = strip_markdown_extension(path);
+            let basename = stem.rsplit('/').next().unwrap_or(stem);
+            let (stem_slug, basename_slug) = (slug_key(stem), slug_key(basename));
+            if stem_slug != basename_slug {
+                paths_by_slug.entry(stem_slug).or_default().push(path.clone());
+            }
+            paths_by_slug.entry(basename_slug).or_default().push(path.clone());
+        }
+        let doc_id_by_path = documents
+            .iter()
+            .map(|document| (document.path.clone(), document.doc_id.clone()))
+            .collect();
+        Self { doc_id_by_path, paths_by_slug }
+    }
+
+    /// The paths a link written as `name` can mean.
+    fn paths_named(&self, name: &str) -> &[String] {
+        self.paths_by_slug.get(&slug_key(name)).map_or(&[], Vec::as_slice)
+    }
+}
+
 fn resolve_document_target(
     source_path: &str,
     raw_target: &str,
-    doc_id_by_path: &HashMap<String, String>,
+    lookup: &DocumentLookup,
 ) -> String {
     let target = raw_target
         .split('#')
@@ -775,14 +807,14 @@ fn resolve_document_target(
         candidates.extend(spellings.iter().cloned());
         let named_extension = markdown_extension(&target);
         let name = strip_markdown_extension(&target);
-        let mut by_name: Vec<&String> = doc_id_by_path
-            .keys()
+        let mut by_name: Vec<&String> = lookup
+            .paths_named(name)
+            .iter()
             .filter(|path| {
                 named_extension.is_none_or(|named| {
                     markdown_extension(path).is_some_and(|extension| extension.eq_ignore_ascii_case(named))
                 })
             })
-            .filter(|path| path_stem_matches(path, name))
             .collect();
         by_name.sort_by_key(|path| (markdown_extension_rank(path), path.as_str()));
         candidates.extend(by_name.into_iter().cloned());
@@ -790,7 +822,7 @@ fn resolve_document_target(
 
     candidates
         .iter()
-        .find(|candidate| doc_id_by_path.contains_key(*candidate))
+        .find(|candidate| lookup.doc_id_by_path.contains_key(*candidate))
         .unwrap_or(&candidates[0])
         .clone()
 }
@@ -807,6 +839,9 @@ fn markdown_extension_rank(path: &str) -> usize {
         .unwrap_or(MARKDOWN_EXTENSIONS.len())
 }
 
+/// The rule [`DocumentLookup::paths_named`] indexes, written out per path; the
+/// test below holds the index to it.
+#[cfg(test)]
 fn path_stem_matches(path: &str, target: &str) -> bool {
     let path_without_extension = strip_markdown_extension(path);
     let basename = path_without_extension
@@ -1035,11 +1070,9 @@ fn hash_content(content: &str) -> String {
 mod tests {
     use super::*;
 
-    fn doc_map(paths: &[(&str, &str)]) -> HashMap<String, String> {
-        paths
-            .iter()
-            .map(|(path, doc_id)| ((*path).to_owned(), (*doc_id).to_owned()))
-            .collect()
+    fn doc_map(paths: &[(&str, &str)]) -> DocumentLookup {
+        let documents: Vec<IndexedDocument> = paths.iter().map(|(path, doc_id)| document(path, doc_id, "")).collect();
+        DocumentLookup::new(&documents)
     }
 
     fn document(path: &str, doc_id: &str, content: &str) -> IndexedDocument {
@@ -1444,5 +1477,36 @@ mod tests {
     fn a_file_name_search_ignores_every_markdown_extension() {
         assert_eq!(filename_match_boost("notes/alpha.md", &["md"]), 0.0);
         assert_eq!(filename_match_boost("notes/alpha.mdown", &["mdown"]), 0.0);
+    }
+
+    #[test]
+    fn the_name_index_finds_exactly_the_paths_the_per_path_rule_matches() {
+        let paths = [
+            "Plan.md", "notes/Plan.md", "notes/plan.mkd", "My Note.md", "my-note.md", "a/b/My_Note.md", "Ünï.md",
+            "2026 Q1/Review.md", "!!!.md", "x/!!!.md", "plan b.md", "plan-b/index.md",
+        ];
+        let documents: Vec<IndexedDocument> = paths.iter().map(|path| document(path, path, "")).collect();
+        let lookup = DocumentLookup::new(&documents);
+        for name in ["plan", "Plan", "my note", "MY-NOTE", "my_note", "a/b/my note", "ünï", "2026 q1/review", "???", "plan b", "plan-b/index", "nope"] {
+            let mut indexed: Vec<&str> = lookup.paths_named(name).iter().map(String::as_str).collect();
+            let mut expected: Vec<&str> = paths.iter().copied().filter(|path| path_stem_matches(path, name)).collect();
+            indexed.sort_unstable();
+            expected.sort_unstable();
+            assert_eq!(indexed, expected, "{name}");
+        }
+    }
+
+    /// Resolving a bare `[[name]]` link must not scan every path: at this size
+    /// that scan took half a minute in a debug build, the index under a second.
+    #[test]
+    fn a_large_workspace_of_linked_notes_indexes_quickly() {
+        let documents: Vec<IndexedDocument> = (0..3000)
+            .map(|n| document(&format!("folder{}/note{n}.md", n % 30), &format!("id{n}"), &format!("# Note {n}\n\nSee [[note{}]].", (n + 1) % 3000)))
+            .collect();
+        let started = std::time::Instant::now();
+        let snapshot = build_snapshot("w".to_owned(), documents, 0, 0);
+        assert_eq!(snapshot.graph_edges.len(), 3000);
+        assert!(snapshot.graph_edges.iter().all(|edge| edge.to_doc_id.is_some()), "every link resolves");
+        assert!(started.elapsed() < std::time::Duration::from_secs(8), "{:?}", started.elapsed());
     }
 }
