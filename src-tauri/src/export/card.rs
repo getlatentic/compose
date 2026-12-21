@@ -102,6 +102,24 @@ fn shows_mark() -> bool {
     true
 }
 
+/// The card colours on a page colour of the writer's choosing: dark ink on a
+/// light colour, light ink on a dark one, as the export dialog's swatches do.
+/// `None` unless `background` is `#rrggbb`.
+pub fn colors_on(background: &str) -> Option<CardColors> {
+    let is_hex = background.len() == 7 && background.starts_with('#') && background[1..].chars().all(|ch| ch.is_ascii_hexdigit());
+    if !is_hex {
+        return None;
+    }
+    let channel = |at: usize| {
+        let value = f64::from(u8::from_str_radix(&background[at..at + 2], 16).unwrap_or(0)) / 255.0;
+        if value <= 0.03928 { value / 12.92 } else { ((value + 0.055) / 1.055).powf(2.4) }
+    };
+    // Where black and white text reach the same contrast.
+    let light = 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5) > 0.179;
+    let [ink, muted] = if light { ["#1f1d1a", "#4a463f"] } else { ["#f2efea", "#c9c3b8"] };
+    Some(CardColors { background: background.to_lowercase(), ink: ink.to_owned(), muted: muted.to_owned(), rule: ink.to_owned() })
+}
+
 /// `#rrggbb` only: these go straight into the stylesheet.
 fn safe_color(value: &str, fallback: &'static str) -> String {
     let valid = value.len() == 7 && value.starts_with('#') && value[1..].chars().all(|ch| ch.is_ascii_hexdigit());
@@ -215,6 +233,15 @@ fn page(content: &CardContent) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn ink_follows_the_lightness_of_the_page_colour() {
+        let on = |color| super::colors_on(color).expect("a colour");
+        assert_eq!(on("#F2CF4B").ink, "#1f1d1a", "yellow is light");
+        assert_eq!(on("#F2CF4B").background, "#f2cf4b");
+        assert_eq!(on("#1c1b1a").ink, "#f2efea", "ink is dark");
+        assert!(super::colors_on("yellow").is_none() && super::colors_on("#fff").is_none() && super::colors_on("#12345g").is_none());
+    }
+
     use super::*;
 
     fn spec(layout: CardLayout, content: CardContent) -> CardSpec {

@@ -38,7 +38,7 @@ pub(crate) fn file_stem(title: &str) -> Option<String> {
 }
 
 /// The `attempt`th path to try for a note: `Title.md`, then `Title 2.md`, …
-fn candidate(stem: &str, attempt: usize) -> String {
+pub(crate) fn candidate(stem: &str, attempt: usize) -> String {
     if attempt <= 1 {
         format!("{stem}.md")
     } else {

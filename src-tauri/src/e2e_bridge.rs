@@ -113,7 +113,7 @@ bridge_commands![
 struct QuickNoteImages(PathBuf);
 
 /// `capture_save` without the window: files the note exactly as the shipped
-/// command does (both call `capture::save_note`), but there is no panel to close.
+/// command does (both call `capture::save_quick_note`), but there is no panel to close.
 #[tauri::command]
 fn capture_save(
     id: String,
@@ -122,7 +122,7 @@ fn capture_save(
     registry: State<'_, WorkspaceRegistry>,
     metadata: State<'_, MetadataStore>,
 ) -> Result<Option<CapturedNote>, String> {
-    crate::capture::save_note(&id, &text, &images.0, &registry, &metadata)
+    crate::capture::save_quick_note(&id, &text, &images.0, &registry, &metadata)
 }
 
 /// The quick-note panel is native; closing it is a no-op here.

@@ -8,18 +8,18 @@
 //! PDF bytes for a save dialog. Both drive the same `NSPrintOperation` so their
 //! page geometry (per-page margins, no empty trailing page) is identical.
 
-use tauri::AppHandle;
+use super::main_thread::MainThread;
 
 #[cfg(not(target_os = "macos"))]
-pub fn print_html(_app: &AppHandle, _html: &str) -> Result<bool, String> {
+pub fn print_html(_host: &MainThread, _html: &str) -> Result<bool, String> {
     Err("Printing is only supported on macOS in this build.".to_string())
 }
 
 #[cfg(target_os = "macos")]
-pub fn print_html(app: &AppHandle, html: &str) -> Result<bool, String> {
+pub fn print_html(host: &MainThread, html: &str) -> Result<bool, String> {
     use super::paged::{run, Output, PrintInfoConfig};
 
-    match run(app, html, PrintInfoConfig::ShowPanel)? {
+    match run(host, html, PrintInfoConfig::ShowPanel)? {
         Output::Printed(printed) => Ok(printed),
         Output::Pdf(_) => Err("Print returned the wrong output kind".into()),
     }

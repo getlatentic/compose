@@ -37,6 +37,17 @@ use tauri::{AppHandle, Emitter, State};
 
 pub const HARNESS_RUN_EVENT: &str = "harness_run";
 
+/// Where a run's events go: the app's event bus for the window, a terminal for
+/// the command line.
+pub type EventSink = Arc<dyn Fn(&ChatEvent) + Send + Sync>;
+
+/// A sink that puts each event on the app's event bus for the chat panel.
+pub fn app_sink(app: AppHandle) -> EventSink {
+    Arc::new(move |event| {
+        let _ = app.emit(HARNESS_RUN_EVENT, event);
+    })
+}
+
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct HarnessRunRequest {
@@ -294,6 +305,19 @@ pub fn run_harness_stream(
     review: State<'_, ReviewSessionStore>,
     app: AppHandle,
 ) -> Result<(), String> {
+    start_run(request, &registry, &runner, &metadata, &review, app_sink(app))
+}
+
+/// Begin a run and return once it is under way; its events arrive on `sink`
+/// until `Exited`. The window and the command line start runs the same way.
+pub fn start_run(
+    request: HarnessRunRequest,
+    registry: &WorkspaceRegistry,
+    runner: &RunnerState,
+    metadata: &MetadataStore,
+    review: &ReviewSessionStore,
+    sink: EventSink,
+) -> Result<(), String> {
     // Register the run as "pending" up front. From this moment
     // forward, `cancel_harness_run(run_id)` finds an entry and can
     // flip the cancellation token — even if we're still blocked
@@ -306,26 +330,20 @@ pub fn run_harness_stream(
     // slow) preparation phase. Doing this even when the user
     // ends up cancelling is fine — they'll get the matching
     // Exited{cancelled:true} a moment later.
-    let _ = app.emit(
-        HARNESS_RUN_EVENT,
-        &ChatEvent::Started {
-            run_id: run_id.clone(),
-        },
-    );
+    sink(&ChatEvent::Started {
+        run_id: run_id.clone(),
+    });
 
     // Defensive: bail if the user already pressed Stop in the
     // microsecond between starting and now. (Mostly relevant
     // when run preparation is itself fast and the second-IPC
     // window is real.)
     if cancel_token.load(Ordering::SeqCst) {
-        let _ = app.emit(
-            HARNESS_RUN_EVENT,
-            &ChatEvent::Exited {
-                run_id: run_id.clone(),
-                exit_code: None,
-                cancelled: true,
-            },
-        );
+        sink(&ChatEvent::Exited {
+            run_id: run_id.clone(),
+            exit_code: None,
+            cancelled: true,
+        });
         runner.unregister(&run_id);
         return Ok(());
     }
@@ -339,7 +357,7 @@ pub fn run_harness_stream(
     } else {
         request.harness_id.clone()
     };
-    run_via_harness(&harness_id, request, &registry, &runner, &metadata, &review, app)
+    run_via_harness(&harness_id, request, registry, runner, metadata, review, sink)
 }
 
 #[tauri::command(async)]
@@ -360,13 +378,13 @@ fn run_via_harness(
     runner: &RunnerState,
     metadata: &MetadataStore,
     review: &ReviewSessionStore,
-    app: AppHandle,
+    sink: EventSink,
 ) -> Result<(), String> {
     let run_id = request.run_id.clone();
 
     let Some(harness) = compose_harness_by_id(harness_id) else {
         let message = format!("Unknown harness: {harness_id}");
-        emit_error_and_exit(&app, &run_id, &message);
+        emit_error_and_exit(&sink, &run_id, &message);
         runner.unregister(&run_id);
         return Err(message);
     };
@@ -388,7 +406,7 @@ fn run_via_harness(
     ) {
         Ok(path) => path,
         Err(error) => {
-            emit_error_and_exit(&app, &run_id, &error);
+            emit_error_and_exit(&sink, &run_id, &error);
             runner.unregister(&run_id);
             return Err(error);
         }
@@ -423,7 +441,7 @@ fn run_via_harness(
         attachments: Vec::new(),
     };
 
-    let app_cb = app.clone();
+    let callback_sink = Arc::clone(&sink);
     let runner_inner = Arc::clone(&runner.inner);
     let run_id_cleanup = run_id.clone();
     let callback: RunCallback = Arc::new(move |event: RunEvent| {
@@ -446,7 +464,7 @@ fn run_via_harness(
         // come through empty (see `run_event_to_chat`). `None` = a future
         // `#[non_exhaustive]` RunEvent variant Compose doesn't model → skip.
         if let Some(chat) = run_event_to_chat(event) {
-            let _ = app_cb.emit(HARNESS_RUN_EVENT, &chat);
+            callback_sink(&chat);
         }
     });
 
@@ -461,7 +479,7 @@ fn run_via_harness(
             // `Harness::run` returns the typed `HarnessError`; stringify once
             // for the run-event channel + the command's `Result<_, String>`.
             let message = error.to_string();
-            emit_error_and_exit(&app, &run_id, &message);
+            emit_error_and_exit(&sink, &run_id, &message);
             runner.unregister(&run_id);
             Err(message)
         }
@@ -511,22 +529,16 @@ fn tuning_for(request: &HarnessRunRequest) -> RunTuning {
     }
 }
 
-fn emit_error_and_exit(app: &AppHandle, run_id: &str, message: &str) {
-    let _ = app.emit(
-        HARNESS_RUN_EVENT,
-        &ChatEvent::Error {
-            run_id: run_id.to_owned(),
-            message: message.to_owned(),
-        },
-    );
-    let _ = app.emit(
-        HARNESS_RUN_EVENT,
-        &ChatEvent::Exited {
-            run_id: run_id.to_owned(),
-            exit_code: None,
-            cancelled: false,
-        },
-    );
+fn emit_error_and_exit(sink: &EventSink, run_id: &str, message: &str) {
+    sink(&ChatEvent::Error {
+        run_id: run_id.to_owned(),
+        message: message.to_owned(),
+    });
+    sink(&ChatEvent::Exited {
+        run_id: run_id.to_owned(),
+        exit_code: None,
+        cancelled: false,
+    });
 }
 
 #[cfg(test)]

@@ -7,19 +7,19 @@
 //! core, mirrors the result into SQLite for durable search metadata, and
 //! caches the snapshot in memory for `workspace_search_index`.
 
+mod build;
+
+pub(crate) use build::{build_workspace_snapshot, read_only_snapshot, sync_inventory};
+
 use crate::db::{
-    self, MetadataStore, SearchBacklinkRecord, SearchFrontmatterRecord, SearchGraphEdgeRecord,
+    MetadataStore, SearchBacklinkRecord, SearchFrontmatterRecord, SearchGraphEdgeRecord,
     SearchIndexRecords, SearchTagRecord,
-};
-use crate::files::{
-    document_inventory_for_entries, ensure_vault_metadata, icloud, scan_markdown_files,
 };
 use crate::workspace::WorkspaceRegistry;
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
-use std::time::Instant;
 use tauri::State;
-use workspace_index::{build_snapshot, search_snapshot, title_from_markdown};
+use workspace_index::search_snapshot;
 
 // Re-export the index/search types so `crate::index::Foo` keeps resolving
 // from one place — they now live in the shared `workspace-index` crate.
@@ -66,88 +66,26 @@ pub fn workspace_rebuild_index(
     // crawl over a big vault takes real time — concurrent rebuilds multiply
     // the I/O and contend on the metadata store that history and saves need.
     let _slot = store.begin_build(&workspace_id)?;
-    let started = Instant::now();
-    let root = registry.workspace_root(&workspace_id)?;
-    let entries = scan_markdown_files(&root).map_err(file_error_message)?;
-    ensure_vault_metadata(&metadata, &workspace_id, &root).map_err(file_error_message)?;
-    let inventory = document_inventory_for_entries(&root, &entries);
-    if !inventory.skipped.is_empty() {
-        eprintln!(
-            "workspace index ({workspace_id}): inventory skipped {} unreadable file(s) (e.g. dataless iCloud notes)",
-            inventory.skipped.len()
-        );
-    }
-    metadata.sync_documents_retaining(&workspace_id, inventory.entries, &inventory.skipped)?;
-    let doc_ids = metadata.document_ids_by_path(&workspace_id)?;
-    let mut documents = Vec::with_capacity(entries.len());
-    let mut skipped = 0usize;
-
-    for entry in entries {
-        let absolute = root.join(&entry.relative_path);
-        // Never read a dataless iCloud placeholder: the read BLOCKS while the
-        // bytes download (it does not fail fast), turning the rebuild into a
-        // network crawl. Skip it, nudge the download, and let a later
-        // rebuild index it once local.
-        if icloud::is_dataless(&absolute) {
-            icloud::start_download(&absolute);
-            skipped += 1;
-            continue;
-        }
-        // A file too large to read whole is not searched: indexing it would
-        // hold all of its text.
-        if crate::files::too_large_to_hold(&absolute).is_some() {
-            skipped += 1;
-            continue;
-        }
-        // A single unreadable or non-UTF-8 file (a binary mis-named `.md`, a
-        // permission glitch), or a doc with no metadata row yet, must not sink
-        // the whole index — skip it and keep going. Aborting here left search
-        // silently disabled for an entire workspace over one bad file.
-        let Ok(content) = std::fs::read_to_string(&absolute) else {
-            skipped += 1;
-            continue;
-        };
-        let Some(doc_id) = doc_ids.get(&entry.relative_path).cloned() else {
-            skipped += 1;
-            continue;
-        };
-        // Title + content hash are computed here (rather than in the core)
-        // so the desktop snapshot keeps using the app's SHA-256 hash and
-        // the same title fallback it always has — no behavior change.
-        let title = title_from_markdown(&content)
-            .or_else(|| db::title_from_path(&entry.relative_path))
-            .unwrap_or_else(|| entry.relative_path.clone());
-        documents.push(IndexedDocument::new(
-            doc_id,
-            entry.relative_path.clone(),
-            title,
-            db::content_hash(&content),
-            content,
-        ));
-    }
-    if skipped > 0 {
-        eprintln!("workspace index ({workspace_id}): skipped {skipped} unreadable or unmapped file(s)");
-    }
-
-    let snapshot = build_snapshot(
-        workspace_id,
-        documents,
-        started.elapsed().as_millis(),
-        now_ms(),
-    );
+    let snapshot = build::build_workspace_snapshot(&registry, &metadata, workspace_id)?;
     // Cache the in-memory snapshot FIRST — search reads this, not the SQLite
     // mirror — so a mirror-write failure can't leave search disabled.
     store.insert(snapshot.clone())?;
+    mirror_snapshot(&metadata, &snapshot);
+    Ok(snapshot)
+}
+
+/// Write the snapshot's links, tags and front matter to the SQLite mirror. A
+/// failure is logged, not returned: search reads the in-memory snapshot.
+pub(crate) fn mirror_snapshot(metadata: &MetadataStore, snapshot: &WorkspaceIndexSnapshot) {
     if let Err(error) = metadata.replace_search_index_records(
         &snapshot.workspace_id,
-        metadata_records_for_snapshot(&snapshot),
+        metadata_records_for_snapshot(snapshot),
     ) {
         eprintln!(
             "workspace index ({}): search-metadata mirror write failed: {error}",
             snapshot.workspace_id
         );
     }
-    Ok(snapshot)
 }
 
 #[tauri::command(async)]

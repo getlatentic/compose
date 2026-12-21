@@ -15,15 +15,15 @@
 //! renderer, but the actual PDF output must be confirmed by driving the `.app`
 //! (see review-guide.md's "verify in the packaged app").
 
-use tauri::AppHandle;
+use super::main_thread::MainThread;
 
 #[cfg(not(target_os = "macos"))]
-pub fn html_to_pdf(_app: &AppHandle, _html: &str) -> Result<Vec<u8>, String> {
+pub fn html_to_pdf(_host: &MainThread, _html: &str) -> Result<Vec<u8>, String> {
     Err("PDF export is only supported on macOS in this build.".to_string())
 }
 
 #[cfg(target_os = "macos")]
-pub fn html_to_pdf(app: &AppHandle, html: &str) -> Result<Vec<u8>, String> {
+pub fn html_to_pdf(host: &MainThread, html: &str) -> Result<Vec<u8>, String> {
     use super::paged::{run, Output, PrintInfoConfig};
 
     // Save into a temp DIRECTORY at a path that does not yet exist, then read the
@@ -35,7 +35,7 @@ pub fn html_to_pdf(app: &AppHandle, html: &str) -> Result<Vec<u8>, String> {
         .map_err(|error| format!("could not create a temp dir for the PDF: {error}"))?;
     let path = dir.path().join("compose-export.pdf");
     let config = PrintInfoConfig::SaveToPdf { path: path.clone() };
-    match run(app, html, config) {
+    match run(host, html, config) {
         Ok(Output::Pdf(bytes)) => Ok(bytes),
         Ok(Output::Printed(_)) => Err("PDF export returned the wrong output kind".into()),
         Err(error) => {

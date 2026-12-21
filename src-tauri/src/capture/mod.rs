@@ -10,7 +10,7 @@ pub mod notes;
 #[cfg(target_os = "macos")]
 mod panel;
 mod shortcut;
-mod text;
+pub(crate) mod text;
 mod window;
 
 pub use shortcut::{RegisteredShortcuts, View};
@@ -138,7 +138,7 @@ pub fn capture_save(
     registry: State<'_, WorkspaceRegistry>,
     metadata: State<'_, MetadataStore>,
 ) -> Result<Option<CapturedNote>, String> {
-    let saved = save_note(&id, &text, &notes::images_dir(&app)?, &registry, &metadata)?;
+    let saved = save_quick_note(&id, &text, &notes::images_dir(&app)?, &registry, &metadata)?;
     if let Some(note) = &saved {
         let _ = app.emit(NOTE_CAPTURED_EVENT, note);
         window::close(&app);
@@ -146,9 +146,9 @@ pub fn capture_save(
     Ok(saved)
 }
 
-/// File quick note `id` in the workspace and drop the draft; the part of
-/// [`capture_save`] that is about the note, not the window.
-pub(crate) fn save_note(
+/// File quick note `id` as a note and delete the draft. `None` for blank text,
+/// which keeps the draft. `images_root` holds the images pasted into drafts.
+pub(crate) fn save_quick_note(
     id: &str,
     text: &str,
     images_root: &std::path::Path,
@@ -158,9 +158,15 @@ pub(crate) fn save_note(
     if text.trim().is_empty() {
         return Ok(None);
     }
-    let note = file_capture(text, &images::folder(images_root, id), registry, metadata)?;
+    let images = images::folder(images_root, id);
+    let note = file_capture(text, Some(&images), None, registry, metadata)?;
     metadata.delete_quick_note(id)?;
     Ok(Some(note))
+}
+
+/// The folder holding the images pasted into draft `id`.
+pub(crate) fn draft_images(images_root: &std::path::Path, id: &str) -> std::path::PathBuf {
+    images::folder(images_root, id)
 }
 
 /// Close without saving; the page keeps the draft for next time.
@@ -207,19 +213,27 @@ pub fn capture_set_shortcut(
     Ok(CaptureShortcuts::from_chosen(wanted))
 }
 
-fn file_capture(
+/// Save `text` as a note at the top of workspace `workspace_id`, or of the one
+/// open in Compose when `None`, moving the pasted `images` in with it.
+pub(crate) fn file_capture(
     text: &str,
-    images: &std::path::Path,
+    images: Option<&std::path::Path>,
+    workspace_id: Option<&str>,
     registry: &WorkspaceRegistry,
     metadata: &MetadataStore,
 ) -> Result<CapturedNote, String> {
     let list = registry.list()?;
-    let workspace = destination(&list)
-        .ok_or("Open a workspace in Compose first: captured notes are saved there.")?;
+    let workspace = match workspace_id {
+        Some(id) => list.workspaces.iter().find(|workspace| workspace.id == id).ok_or("that workspace is not registered")?,
+        None => destination(&list).ok_or("Open a workspace in Compose first: captured notes are saved there.")?,
+    };
     let root = registry.workspace_root(&workspace.id)?;
     ensure_vault_metadata(metadata, &workspace.id, &root).map_err(|error| error.to_string())?;
     // A captured note is saved at the workspace's top, so its images go there too.
-    let text = images::move_into(images, &root, text)?;
+    let text = match images {
+        Some(images) => images::move_into(images, &root, text)?,
+        None => text.to_owned(),
+    };
     let relative_path = create_note(
         registry,
         metadata,
@@ -291,7 +305,7 @@ mod tests {
     fn a_capture_becomes_a_note_named_after_its_first_line() {
         let (fixture, vaults) = fixture(1);
 
-        let note = file_capture("## Book idea\n\nA memoir told in recipes.\n\n", &no_images(), &fixture.registry, &fixture.metadata)
+        let note = file_capture("## Book idea\n\nA memoir told in recipes.\n\n", None, None, &fixture.registry, &fixture.metadata)
             .expect("capture");
 
         assert_eq!(note.relative_path, "Book idea.md");
@@ -302,8 +316,8 @@ mod tests {
     #[test]
     fn a_second_capture_with_the_same_title_does_not_replace_the_first() {
         let (fixture, vaults) = fixture(1);
-        file_capture("Call Ade", &no_images(), &fixture.registry, &fixture.metadata).expect("first");
-        let second = file_capture("Call Ade\nabout Friday", &no_images(), &fixture.registry, &fixture.metadata).expect("second");
+        file_capture("Call Ade", None, None, &fixture.registry, &fixture.metadata).expect("first");
+        let second = file_capture("Call Ade\nabout Friday", None, None, &fixture.registry, &fixture.metadata).expect("second");
 
         assert_eq!(second.relative_path, "Call Ade 2.md");
         assert_eq!(std::fs::read_to_string(vaults[0].join("Call Ade.md")).unwrap(), "Call Ade\n");
@@ -315,7 +329,7 @@ mod tests {
         let first = fixture.registry.list().unwrap().workspaces[0].id.clone();
         fixture.registry.switch(first.clone()).expect("switch");
 
-        let note = file_capture("idea", &no_images(), &fixture.registry, &fixture.metadata).expect("capture");
+        let note = file_capture("idea", None, None, &fixture.registry, &fixture.metadata).expect("capture");
 
         assert_eq!(note.workspace_id, first, "not simply the last one added");
     }
@@ -323,7 +337,7 @@ mod tests {
     #[test]
     fn with_no_workspace_there_is_nowhere_to_save() {
         let (fixture, _vaults) = fixture(0);
-        let refused = file_capture("idea", &no_images(), &fixture.registry, &fixture.metadata);
+        let refused = file_capture("idea", None, None, &fixture.registry, &fixture.metadata);
         assert!(refused.is_err());
     }
 
@@ -333,7 +347,7 @@ mod tests {
         let waiting = tempfile::tempdir().expect("images");
         images::save(waiting.path(), "images/pasted.png", b"png").expect("paste");
 
-        let note = file_capture("Sketch\n\n![pasted](images/pasted.png)", waiting.path(), &fixture.registry, &fixture.metadata)
+        let note = file_capture("Sketch\n\n![pasted](images/pasted.png)", Some(waiting.path()), None, &fixture.registry, &fixture.metadata)
             .expect("capture");
 
         assert_eq!(std::fs::read(vaults[0].join("images/pasted.png")).expect("image"), b"png");
@@ -341,8 +355,4 @@ mod tests {
         assert!(written.contains("![pasted](images/pasted.png)"));
     }
 
-    /// A quick note nothing was pasted into.
-    fn no_images() -> std::path::PathBuf {
-        std::env::temp_dir().join("compose-quick-note-with-no-images")
-    }
 }

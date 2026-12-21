@@ -325,14 +325,26 @@ pub fn workspace_rename_file(
     registry: State<'_, WorkspaceRegistry>,
     metadata: State<'_, MetadataStore>,
 ) -> Result<(), FileError> {
-    let root = registry.workspace_root(&workspace_id)?;
-    ensure_vault_metadata(&metadata, &workspace_id, &root)?;
+    rename_note(&registry, &metadata, &workspace_id, &from_relative, &to_relative)
+}
+
+/// Rename or move a note, keeping its version history under the new name.
+/// Shared by the app's command and the command line.
+pub(crate) fn rename_note(
+    registry: &WorkspaceRegistry,
+    metadata: &MetadataStore,
+    workspace_id: &str,
+    from_relative: &str,
+    to_relative: &str,
+) -> Result<(), FileError> {
+    let root = registry.workspace_root(workspace_id)?;
+    ensure_vault_metadata(metadata, workspace_id, &root)?;
     // The text as it stands goes into history under the old name. A file too
     // large to read whole has no history, and is renamed all the same.
-    match read_file(&registry, &workspace_id, &from_relative) {
+    match read_file(registry, workspace_id, from_relative) {
         Ok(existing) => metadata.record_document_written(
-            &workspace_id,
-            &from_relative,
+            workspace_id,
+            from_relative,
             &existing.content,
             existing.last_modified_ms,
             existing.content.len() as u64,
@@ -340,8 +352,8 @@ pub fn workspace_rename_file(
         Err(FileError::TooLarge { .. }) => {}
         Err(error) => return Err(error),
     }
-    rename_file(&registry, &workspace_id, &from_relative, &to_relative)?;
-    metadata.rename_document(&workspace_id, &from_relative, &to_relative)?;
+    rename_file(registry, workspace_id, from_relative, to_relative)?;
+    metadata.rename_document(workspace_id, from_relative, to_relative)?;
     Ok(())
 }
 
@@ -352,9 +364,20 @@ pub fn workspace_delete_file(
     registry: State<'_, WorkspaceRegistry>,
     metadata: State<'_, MetadataStore>,
 ) -> Result<(), FileError> {
-    let root = registry.workspace_root(&workspace_id)?;
-    ensure_vault_metadata(&metadata, &workspace_id, &root)?;
-    soft_delete(&registry, &metadata, &workspace_id, &relative_path)
+    trash_note(&registry, &metadata, &workspace_id, &relative_path)
+}
+
+/// Move a note to Compose's recoverable trash. Shared by the app's command and
+/// the command line.
+pub(crate) fn trash_note(
+    registry: &WorkspaceRegistry,
+    metadata: &MetadataStore,
+    workspace_id: &str,
+    relative_path: &str,
+) -> Result<(), FileError> {
+    let root = registry.workspace_root(workspace_id)?;
+    ensure_vault_metadata(metadata, workspace_id, &root)?;
+    soft_delete(registry, metadata, workspace_id, relative_path)
 }
 
 /// Move a folder (and everything under it) to the trash, as [`soft_delete`]
@@ -407,9 +430,20 @@ pub fn workspace_delete_folder(
     registry: State<'_, WorkspaceRegistry>,
     metadata: State<'_, MetadataStore>,
 ) -> Result<String, FileError> {
-    let root = registry.workspace_root(&workspace_id)?;
-    ensure_vault_metadata(&metadata, &workspace_id, &root)?;
-    delete_folder(&registry, &metadata, &workspace_id, &relative_path)
+    trash_folder(&registry, &metadata, &workspace_id, &relative_path)
+}
+
+/// [`delete_folder`] into the metadata store's trash. Shared by the app's
+/// command and the command line.
+pub(crate) fn trash_folder(
+    registry: &WorkspaceRegistry,
+    metadata: &MetadataStore,
+    workspace_id: &str,
+    relative_path: &str,
+) -> Result<String, FileError> {
+    let root = registry.workspace_root(workspace_id)?;
+    ensure_vault_metadata(metadata, workspace_id, &root)?;
+    delete_folder(registry, metadata, workspace_id, relative_path)
 }
 
 /// Recent restorable versions of a file (newest first). The live file's
@@ -422,16 +456,23 @@ pub fn workspace_list_versions(
     registry: State<'_, WorkspaceRegistry>,
     metadata: State<'_, MetadataStore>,
 ) -> Result<Vec<db::DocumentVersion>, FileError> {
-    let current_hash = read_file(&registry, &workspace_id, &relative_path)
+    list_versions(&registry, &metadata, &workspace_id, &relative_path, limit.unwrap_or(50))
+}
+
+/// The versions of a file, newest first, the one matching the file on disk
+/// flagged. Shared by the app's command and the command line.
+pub(crate) fn list_versions(
+    registry: &WorkspaceRegistry,
+    metadata: &MetadataStore,
+    workspace_id: &str,
+    relative_path: &str,
+    limit: u32,
+) -> Result<Vec<db::DocumentVersion>, FileError> {
+    let current_hash = read_file(registry, workspace_id, relative_path)
         .ok()
         .map(|file| db::content_hash(&file.content));
     metadata
-        .list_document_versions(
-            &workspace_id,
-            &relative_path,
-            current_hash.as_deref(),
-            limit.unwrap_or(50),
-        )
+        .list_document_versions(workspace_id, relative_path, current_hash.as_deref(), limit)
         .map_err(FileError::from)
 }
 
@@ -446,22 +487,48 @@ pub fn workspace_restore_version(
     registry: State<'_, WorkspaceRegistry>,
     metadata: State<'_, MetadataStore>,
 ) -> Result<WorkspaceWriteResult, FileError> {
-    let root = registry.workspace_root(&workspace_id)?;
-    ensure_vault_metadata(&metadata, &workspace_id, &root)?;
+    restore_version(&registry, &metadata, &workspace_id, &relative_path, &revision_id)
+}
+
+/// [`workspace_restore_version`]'s steps, shared with the command line.
+pub(crate) fn restore_version(
+    registry: &WorkspaceRegistry,
+    metadata: &MetadataStore,
+    workspace_id: &str,
+    relative_path: &str,
+    revision_id: &str,
+) -> Result<WorkspaceWriteResult, FileError> {
+    let root = registry.workspace_root(workspace_id)?;
+    ensure_vault_metadata(metadata, workspace_id, &root)?;
     // Capture the current on-disk content first so this restore can itself be
     // undone. Absent (deleted) or non-text files simply skip the capture.
-    if let Ok(current) = read_file(&registry, &workspace_id, &relative_path) {
+    if let Ok(current) = read_file(registry, workspace_id, relative_path) {
         metadata.record_document_written(
-            &workspace_id,
-            &relative_path,
+            workspace_id,
+            relative_path,
             &current.content,
             current.last_modified_ms,
             current.content.len() as u64,
         )?;
     }
-    let content = metadata.document_version_content(&workspace_id, &relative_path, &revision_id)?;
+    let content = metadata.document_version_content(workspace_id, relative_path, revision_id)?;
     // The user explicitly chose this version — overwrite unconditionally.
-    write_and_record(&registry, &metadata, &workspace_id, &relative_path, &content)
+    write_and_record(registry, metadata, workspace_id, relative_path, &content)
+}
+
+/// Replace a note's whole text and record it in history, as a save does. The
+/// command line's write; the app's save also carries edit ranges and a
+/// conflict check, which a whole-text write has no use for.
+pub(crate) fn write_note(
+    registry: &WorkspaceRegistry,
+    metadata: &MetadataStore,
+    workspace_id: &str,
+    relative_path: &str,
+    content: &str,
+) -> Result<WorkspaceWriteResult, FileError> {
+    let root = registry.workspace_root(workspace_id)?;
+    ensure_vault_metadata(metadata, workspace_id, &root)?;
+    write_and_record(registry, metadata, workspace_id, relative_path, content)
 }
 
 pub(crate) fn read_file(
