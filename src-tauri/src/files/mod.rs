@@ -431,16 +431,23 @@ pub fn workspace_list_versions(
     registry: State<'_, WorkspaceRegistry>,
     metadata: State<'_, MetadataStore>,
 ) -> Result<Vec<db::DocumentVersion>, FileError> {
-    let current_hash = read_file(&registry, &workspace_id, &relative_path)
+    list_versions(&registry, &metadata, &workspace_id, &relative_path, limit.unwrap_or(50))
+}
+
+/// The versions of a file, newest first, the one matching the file on disk
+/// flagged. Shared by the app's command and the command line.
+pub(crate) fn list_versions(
+    registry: &WorkspaceRegistry,
+    metadata: &MetadataStore,
+    workspace_id: &str,
+    relative_path: &str,
+    limit: u32,
+) -> Result<Vec<db::DocumentVersion>, FileError> {
+    let current_hash = read_file(registry, workspace_id, relative_path)
         .ok()
         .map(|file| db::content_hash(&file.content));
     metadata
-        .list_document_versions(
-            &workspace_id,
-            &relative_path,
-            current_hash.as_deref(),
-            limit.unwrap_or(50),
-        )
+        .list_document_versions(workspace_id, relative_path, current_hash.as_deref(), limit)
         .map_err(FileError::from)
 }
 
@@ -455,22 +462,48 @@ pub fn workspace_restore_version(
     registry: State<'_, WorkspaceRegistry>,
     metadata: State<'_, MetadataStore>,
 ) -> Result<WorkspaceWriteResult, FileError> {
-    let root = registry.workspace_root(&workspace_id)?;
-    ensure_vault_metadata(&metadata, &workspace_id, &root)?;
+    restore_version(&registry, &metadata, &workspace_id, &relative_path, &revision_id)
+}
+
+/// [`workspace_restore_version`]'s steps, shared with the command line.
+pub(crate) fn restore_version(
+    registry: &WorkspaceRegistry,
+    metadata: &MetadataStore,
+    workspace_id: &str,
+    relative_path: &str,
+    revision_id: &str,
+) -> Result<WorkspaceWriteResult, FileError> {
+    let root = registry.workspace_root(workspace_id)?;
+    ensure_vault_metadata(metadata, workspace_id, &root)?;
     // Capture the current on-disk content first so this restore can itself be
     // undone. Absent (deleted) or non-text files simply skip the capture.
-    if let Ok(current) = read_file(&registry, &workspace_id, &relative_path) {
+    if let Ok(current) = read_file(registry, workspace_id, relative_path) {
         metadata.record_document_written(
-            &workspace_id,
-            &relative_path,
+            workspace_id,
+            relative_path,
             &current.content,
             current.last_modified_ms,
             current.content.len() as u64,
         )?;
     }
-    let content = metadata.document_version_content(&workspace_id, &relative_path, &revision_id)?;
+    let content = metadata.document_version_content(workspace_id, relative_path, revision_id)?;
     // The user explicitly chose this version — overwrite unconditionally.
-    write_and_record(&registry, &metadata, &workspace_id, &relative_path, &content)
+    write_and_record(registry, metadata, workspace_id, relative_path, &content)
+}
+
+/// Replace a note's whole text and record it in history, as a save does. The
+/// command line's write; the app's save also carries edit ranges and a
+/// conflict check, which a whole-text write has no use for.
+pub(crate) fn write_note(
+    registry: &WorkspaceRegistry,
+    metadata: &MetadataStore,
+    workspace_id: &str,
+    relative_path: &str,
+    content: &str,
+) -> Result<WorkspaceWriteResult, FileError> {
+    let root = registry.workspace_root(workspace_id)?;
+    ensure_vault_metadata(metadata, workspace_id, &root)?;
+    write_and_record(registry, metadata, workspace_id, relative_path, content)
 }
 
 pub(crate) fn read_file(
