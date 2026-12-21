@@ -93,6 +93,53 @@ pub fn move_to_trash(trash_root: &Path, vault_id: &str, source: &Path) -> Result
     move_to_trash_as(trash_root, vault_id, source, &trashed_name_for(source))
 }
 
+/// Put a trashed entry back at `destination`, which must be free: nothing a
+/// user has made since the delete is replaced. `trashed_name` must be one path
+/// component, so a caller cannot reach outside the vault's trash.
+pub fn restore_from_trash(
+    trash_root: &Path,
+    vault_id: &str,
+    trashed_name: &str,
+    destination: &Path,
+) -> Result<(), FileError> {
+    let mut components = Path::new(trashed_name).components();
+    let single_name = matches!(
+        (components.next(), components.next()),
+        (Some(std::path::Component::Normal(_)), None)
+    );
+    if !single_name {
+        return Err(FileError::Message {
+            message: format!("{trashed_name} is not a trashed item"),
+        });
+    }
+    let source = trashed_path(trash_root, vault_id, trashed_name);
+    if !source.exists() {
+        return Err(FileError::NotFound {
+            message: "The deleted item is no longer in the trash.".to_owned(),
+        });
+    }
+    if let Some(parent) = destination.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    match super::rename_exclusive::rename_exclusive(&source, destination) {
+        Ok(()) => Ok(()),
+        Err(error) if error.raw_os_error() == Some(libc_exdev()) => {
+            if std::fs::symlink_metadata(destination).is_ok() {
+                return Err(taken(destination));
+            }
+            copy_across_devices(&source, destination)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Err(taken(destination)),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn taken(destination: &Path) -> FileError {
+    FileError::AlreadyExists {
+        message: format!("{} already exists", destination.display()),
+    }
+}
+
 /// Permanently remove a trashed file (the only place the trash is hard-deleted,
 /// driven by the retention sweep). A file that is already gone counts as
 /// success, so a stale entry never wedges the sweep.

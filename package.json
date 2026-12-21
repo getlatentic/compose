@@ -22,7 +22,9 @@
     "test:coverage": "vitest run --coverage --coverage.provider=v8 --coverage.include='src/**' --coverage.include='packages/*/src/**' --coverage.exclude='**/*.test.{ts,tsx}' --coverage.exclude='**/*.d.ts' --coverage.reporter=text-summary",
     "coverage:rust": "cd src-tauri && cargo llvm-cov --workspace --summary-only",
     "check": "pnpm build && pnpm lint:css && pnpm test && pnpm test:rust && pnpm lint:rust",
-    "test:browser": "vitest run --config vitest.browser.config.ts"
+    "test:browser": "vitest run --config vitest.browser.config.ts",
+    "build:e2e-bridge": "cargo build -p compose --features e2e-bridge --bin e2e-bridge",
+    "test:e2e": "vitest run --config vitest.e2e.config.ts"
   },
   "dependencies": {
     "@carbon/react": "^1.108.0",

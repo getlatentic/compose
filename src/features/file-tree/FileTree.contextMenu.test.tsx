@@ -61,6 +61,25 @@ describe("the tree's right-click menu", () => {
     expect(screen.queryByRole("menu")).toBeNull();
   });
 
+  it("on a folder offers Copy path, and copies the folder's path", () => {
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    renderTree();
+    fireEvent.contextMenu(screen.getByTitle("Projects").closest("div")!, { clientX: 40, clientY: 60 });
+
+    const [actions] = showNativeMenu.mock.calls[0] as unknown as [{ label: string; run: () => void }[]];
+    expect(actions.map((action) => action.label)).toEqual([
+      "New note here",
+      "New folder here",
+      "Duplicate",
+      "Copy path",
+      "Reveal in Finder",
+      "Delete folder",
+    ]);
+    actions.find((action) => action.label === "Copy path")!.run();
+    expect(writeText).toHaveBeenCalledWith("Projects");
+  });
+
   it("outside Compose opens the HTML menu instead", async () => {
     native = false;
     renderTree();

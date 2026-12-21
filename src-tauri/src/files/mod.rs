@@ -3,11 +3,13 @@ use crate::workspace::WorkspaceRegistry;
 use serde::Serialize;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager, Runtime, State};
 use walkdir::WalkDir;
 
 pub mod clone;
+pub mod restore_folder;
 pub(crate) mod duplicate;
+pub(crate) mod folder_contents;
 pub(crate) mod move_folder;
 mod rename_exclusive;
 pub mod diff;
@@ -133,9 +135,9 @@ pub(crate) fn inventory_entries(rows: Vec<(String, i64, i64)>) -> Vec<WorkspaceF
 }
 
 #[tauri::command(async)]
-pub fn workspace_scan(
+pub fn workspace_scan<R: Runtime>(
     workspace_id: String,
-    app: AppHandle,
+    app: AppHandle<R>,
     registry: State<'_, WorkspaceRegistry>,
     metadata: State<'_, MetadataStore>,
     watchers: State<'_, watcher::WatcherManager>,
@@ -363,7 +365,7 @@ fn delete_folder(
     metadata: &MetadataStore,
     workspace_id: &str,
     relative_path: &str,
-) -> Result<(), FileError> {
+) -> Result<String, FileError> {
     let absolute = registry.resolve_workspace_path(workspace_id, relative_path)?;
     if !absolute.is_dir() {
         return Err(FileError::NotFound {
@@ -377,11 +379,11 @@ fn delete_folder(
     for note in &notes {
         snapshot_before_delete(registry, metadata, workspace_id, note)?;
     }
-    trash_with_entry(metadata, workspace_id, relative_path, &absolute, tree_size(&absolute))?;
+    let trashed_name = trash_with_entry(metadata, workspace_id, relative_path, &absolute, tree_size(&absolute))?;
     for note in &notes {
         metadata.mark_document_deleted(workspace_id, note)?;
     }
-    Ok(())
+    Ok(trashed_name)
 }
 
 fn tree_size(path: &Path) -> i64 {
@@ -395,6 +397,8 @@ fn tree_size(path: &Path) -> i64 {
 }
 
 /// Move a folder and its contents to the trash — recoverable, like file delete.
+/// Returns the name the folder took in the trash, which
+/// [`restore_folder::workspace_restore_folder`] takes to put it back.
 /// The frontend prunes the tree/tabs/context/nav for every removed path.
 #[tauri::command(async)]
 pub fn workspace_delete_folder(
@@ -402,7 +406,7 @@ pub fn workspace_delete_folder(
     relative_path: String,
     registry: State<'_, WorkspaceRegistry>,
     metadata: State<'_, MetadataStore>,
-) -> Result<(), FileError> {
+) -> Result<String, FileError> {
     let root = registry.workspace_root(&workspace_id)?;
     ensure_vault_metadata(&metadata, &workspace_id, &root)?;
     delete_folder(&registry, &metadata, &workspace_id, &relative_path)
@@ -930,7 +934,7 @@ fn trash_with_entry(
     relative_path: &str,
     absolute: &Path,
     size_bytes: i64,
-) -> Result<(), FileError> {
+) -> Result<String, FileError> {
     let trash_root = metadata.trash_root()?;
     let trashed_name = trash::trashed_name_for(absolute);
     let entry_id = metadata.record_trash_entry(workspace_id, relative_path, &trashed_name, size_bytes, db::now_ms())?;
@@ -938,7 +942,7 @@ fn trash_with_entry(
         let _ = metadata.delete_trash_entry(&entry_id);
         return Err(error);
     }
-    Ok(())
+    Ok(trashed_name)
 }
 
 #[cfg(test)]

@@ -18,6 +18,7 @@ import { newNoteFolder, nextUntitledPath, updateWorkspace } from "./internals";
 import { persistComments, persistTabs } from "./persistence";
 import { pruneNavHistory, renameNavHistory } from "./navigation";
 import { saveBeforeRemoval } from "./saveBeforeRemoval";
+import { offerUndoDelete, offerUndoDeleteFolder } from "./undoDelete";
 
 /** Notes being created, keyed `${workspaceId}\n${path}`: a second "New note"
  *  before the first is on disk must not pick the same name. */
@@ -107,7 +108,7 @@ export const createFileOpsSlice = (
     const prefix = `${folderPath}/`;
     await saveBeforeRemoval(get, workspace.id, (path) => path.startsWith(prefix));
     try {
-      await deleteFolderIpc(workspace.id, folderPath);
+      const trashedName = await deleteFolderIpc(workspace.id, folderPath);
       set((state) => ({
         workspaces: updateWorkspace(state.workspaces, workspace.id, (item) =>
           removeWorkspaceFolder(item, folderPath),
@@ -127,6 +128,9 @@ export const createFileOpsSlice = (
       persistTabs(get().workspaces, workspace.id);
       persistComments(get().workspaces, workspace.id, showErrorToast);
       void get().rebuildWorkspaceIndex(workspace.id);
+      if (trashedName) {
+        offerUndoDeleteFolder(get, workspace.id, folderPath, trashedName);
+      }
     } catch (error) {
       showErrorToast(error instanceof Error ? error.message : "Could not delete folder");
     }
@@ -174,6 +178,7 @@ export const createFileOpsSlice = (
       persistTabs(get().workspaces, workspace.id);
       persistComments(get().workspaces, workspace.id, showErrorToast);
       void get().rebuildWorkspaceIndex(workspace.id);
+      offerUndoDelete(get, workspace.id, relativePath);
     } catch (error) {
       showErrorToast(error instanceof Error ? error.message : "Could not delete file");
     }
