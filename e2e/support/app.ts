@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Browser, BrowserContext, Page } from "playwright";
 import { Bridge } from "./bridge";
+import { exportPdfNatively } from "./native";
 import { nativeStub } from "./nativeStubs";
 import { TAURI_SHIM } from "./tauriShim";
 
@@ -24,6 +25,8 @@ export class ComposeApp {
   readonly unhandled: string[] = [];
   readonly calls: { cmd: string; args: unknown }[] = [];
   workspaceId = "";
+  /** What the Save dialog answers next: a path, or null for Cancel. */
+  savePath: string | null = null;
 
   private constructor(
     readonly page: Page,
@@ -61,6 +64,8 @@ export class ComposeApp {
   /** One IPC call: the stub for a native-only command, else the real Rust command. */
   private async route(cmd: string, args: Record<string, unknown>): Promise<{ ok: unknown } | { err: unknown }> {
     this.calls.push({ cmd, args });
+    if (cmd === "plugin:dialog|save") return { ok: this.savePath };
+    if (cmd === "document_export_pdf") return exportPdfNatively(join(this.root, "profile"), args);
     const stub = nativeStub(cmd);
     if (stub) return { ok: stub(args) };
     const reply = await this.bridge.call(cmd, args);
@@ -70,14 +75,19 @@ export class ComposeApp {
     return reply;
   }
 
-  /** Right-click a tree row and choose `label` from the native menu it opens. */
-  async chooseFromRowMenu(row: ReturnType<Page["locator"]>, label: string): Promise<void> {
-    await row.click({ button: "right" });
+  /** Choose `label` from the native menu the app has just opened. */
+  async chooseFromNativeMenu(label: string): Promise<void> {
     await this.page.waitForFunction(
       (wanted) => (window as unknown as E2eWindow).__e2e.menuLabels().includes(wanted),
       label,
     );
     await this.page.evaluate((wanted) => (window as unknown as E2eWindow).__e2e.chooseMenuItem(wanted), label);
+  }
+
+  /** Right-click a tree row and choose `label` from the native menu it opens. */
+  async chooseFromRowMenu(row: ReturnType<Page["locator"]>, label: string): Promise<void> {
+    await row.click({ button: "right" });
+    await this.chooseFromNativeMenu(label);
   }
 
   /** The tree row for a note or folder. */

@@ -20,6 +20,11 @@ name = "e2e-bridge"
 path = "src/bin/e2e_bridge.rs"
 required-features = ["e2e-bridge"]
 
+[[bin]]
+name = "e2e-native"
+path = "src/bin/e2e_native.rs"
+required-features = ["e2e-bridge"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
