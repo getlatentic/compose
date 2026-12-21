@@ -4,6 +4,7 @@
 //! starts Tauri. The commands share the app's Rust core (file scan, renderer,
 //! PDF engine) and need no window and no running app. See `docs/cli.md`.
 
+mod capture_commands;
 mod edit_commands;
 mod export_command;
 mod gather;
@@ -16,6 +17,7 @@ mod profile;
 mod read_commands;
 mod search_commands;
 mod utc;
+mod workspace_commands;
 mod write_commands;
 
 use clap::{Parser, Subcommand};
@@ -58,11 +60,19 @@ enum Command {
     Search(search_commands::SearchArgs),
     /// Rebuild a workspace's index and say what is in it.
     Index(search_commands::IndexArgs),
+    /// Capture text as a note, as the quick-note window does.
+    Capture(capture_commands::CaptureArgs),
+    /// The drafts waiting in the quick-note window.
+    #[command(name = "quick-notes", subcommand)]
+    QuickNotes(capture_commands::QuickNotesCommand),
+    /// The folders Compose treats as workspaces.
+    #[command(subcommand)]
+    Workspace(workspace_commands::WorkspaceCommand),
 }
 
-const SUBCOMMANDS: [&str; 14] = [
+const SUBCOMMANDS: [&str; 17] = [
     "export", "ls", "read", "new", "rename", "mv", "cp", "trash", "write", "mkdir", "versions", "restore",
-    "search", "index",
+    "search", "index", "capture", "quick-notes", "workspace",
 ];
 
 /// Whether this launch is the command line rather than the app: its first
@@ -99,6 +109,9 @@ pub fn run(args: Vec<String>) -> ExitCode {
         Command::Restore(args) => finish(with_profile(|profile| history_commands::restore(profile, &args))),
         Command::Search(args) => finish(with_profile(|profile| search_commands::search(profile, &args))),
         Command::Index(args) => finish(with_profile(|profile| search_commands::index(profile, &args))),
+        Command::Capture(args) => finish(with_profile(|profile| capture_commands::capture_from_args(profile, &args))),
+        Command::QuickNotes(command) => finish(with_profile(|profile| capture_commands::quick_notes(profile, &command))),
+        Command::Workspace(command) => finish(with_profile(|profile| workspace_commands::run(profile, &command))),
     }
 }
 
