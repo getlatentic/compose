@@ -1,12 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useToastStore } from "../../features/toast/toastStore";
-import { offerUndoDelete } from "./undoDelete";
+import { offerUndoDelete, offerUndoDeleteFolder } from "./undoDelete";
 
 const history = vi.hoisted(() => ({
   listVersions: vi.fn(),
   restoreVersion: vi.fn(),
 }));
 vi.mock("../../lib/ipc/historyClient", () => history);
+const files = vi.hoisted(() => ({ restoreFolder: vi.fn() }));
+vi.mock("../../lib/ipc/filesClient", () => files);
 
 function fakeStore(activeId = "ws") {
   const calls: string[] = [];
@@ -72,5 +74,37 @@ describe("offerUndoDelete", () => {
       expect(useToastStore.getState().toasts.some((t) => t.kind === "error")).toBe(true),
     );
     expect(history.restoreVersion).not.toHaveBeenCalled();
+  });
+});
+
+describe("offerUndoDeleteFolder", () => {
+  beforeEach(() => {
+    useToastStore.setState({ toasts: [] });
+    files.restoreFolder.mockReset();
+  });
+
+  it("moves the folder back out of the trash, then rescans", async () => {
+    files.restoreFolder.mockResolvedValue(undefined);
+    const { store } = fakeStore();
+    offerUndoDeleteFolder((() => store) as never, "ws", "Year/Talks", "uuid-Talks");
+    const [toast] = useToastStore.getState().toasts;
+    expect(toast.title).toBe("Folder deleted");
+    expect(toast.message).toBe("Talks");
+    toast.action?.run();
+
+    await vi.waitFor(() => expect(store.refreshWorkspaceTree).toHaveBeenCalledWith("ws"));
+    expect(files.restoreFolder).toHaveBeenCalledWith("ws", "Year/Talks", "uuid-Talks");
+  });
+
+  it("reports a refusal, such as the name being taken again, and does not rescan", async () => {
+    files.restoreFolder.mockRejectedValue(new Error("Talks already exists"));
+    const { store } = fakeStore();
+    offerUndoDeleteFolder((() => store) as never, "ws", "Talks", "uuid-Talks");
+    useToastStore.getState().toasts[0].action?.run();
+
+    await vi.waitFor(() =>
+      expect(useToastStore.getState().toasts.some((t) => t.message === "Talks already exists")).toBe(true),
+    );
+    expect(store.refreshWorkspaceTree).not.toHaveBeenCalled();
   });
 });

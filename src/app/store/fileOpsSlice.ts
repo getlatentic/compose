@@ -18,7 +18,7 @@ import { commitOutgoingFile } from "./editorHandoff";
 import { nextUntitledPath, updateWorkspace } from "./internals";
 import { persistComments, persistTabs } from "./persistence";
 import { pruneNavHistory } from "./navigation";
-import { offerUndoDelete } from "./undoDelete";
+import { offerUndoDelete, offerUndoDeleteFolder } from "./undoDelete";
 
 /** Notes being created, keyed `${workspaceId}\n${path}`: a second "New note"
  *  before the first is on disk must not pick the same name. */
@@ -106,7 +106,7 @@ export const createFileOpsSlice = (
       return;
     }
     try {
-      await deleteFolderIpc(workspace.id, folderPath);
+      const trashedName = await deleteFolderIpc(workspace.id, folderPath);
       const prefix = `${folderPath}/`;
       set((state) => ({
         workspaces: updateWorkspace(state.workspaces, workspace.id, (item) =>
@@ -127,6 +127,9 @@ export const createFileOpsSlice = (
       persistTabs(get().workspaces, workspace.id);
       persistComments(get().workspaces, workspace.id, showErrorToast);
       void get().rebuildWorkspaceIndex(workspace.id);
+      if (trashedName) {
+        offerUndoDeleteFolder(get, workspace.id, folderPath, trashedName);
+      }
     } catch (error) {
       showErrorToast(error instanceof Error ? error.message : "Could not delete folder");
     }
