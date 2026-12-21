@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { caretToDocEnd, caretToLineEnd, diskAfterSave, visibleOrderedMarkers } from "../support/editor";
+import { caretToLineEnd, diskAfterSave, visibleOrderedMarkers } from "../support/editor";
 import { useCompose } from "../support/session";
 
 const launch = useCompose();
@@ -69,14 +69,21 @@ describe("typing in a list", () => {
   });
 
   // Same cause as the Tab test above (live-markdown PR #55, not on main).
-  it.fails("Enter inside a quote in a list item keeps the quote going", async () => {
-    const app = await launch({ files: { "Quote.md": "- item\n  > quoted\n" } });
+  async function enterAfterQuote(source: string, line: number): Promise<string> {
+    const app = await launch({ files: { "Quote.md": source } });
     await app.page.waitForSelector(".cm-content");
-    await caretToDocEnd(app.page);
+    await caretToLineEnd(app.page, line);
     await app.page.keyboard.press("Enter");
     await app.page.keyboard.type("more");
+    return diskAfterSave(app, "Quote.md");
+  }
 
-    const disk = await diskAfterSave(app, "Quote.md");
-    expect(disk).toBe("- item\n  > quoted\n  > more\n");
+  it("Enter in a quote under an item's text keeps the quote going", async () => {
+    expect(await enterAfterQuote("- item\n  > quoted\n", 2)).toBe("- item\n  > quoted\n  > more\n");
+  });
+
+  // Fails on live-markdown 0.7.1, which starts a new item outside the quote.
+  it.fails("Enter in an item whose text is a quote keeps the quote going", async () => {
+    expect(await enterAfterQuote("- > quoted\n", 1)).toBe("- > quoted\n  > more\n");
   });
 });
