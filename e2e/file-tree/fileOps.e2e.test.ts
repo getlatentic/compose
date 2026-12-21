@@ -134,4 +134,57 @@ describe("deleting", () => {
     });
     expect(await app.read("Draft.md")).toContain("unsaved words");
   });
+
+  it("Undo on the toast brings back a note with its unsaved edits, in the tree and on disk", async () => {
+    const app = await launch({ files: { "Draft.md": "start\n", "Keep.md": "k\n" } });
+    await app.page.waitForSelector(".cm-content");
+    await caretToDocEnd(app.page);
+    await app.page.keyboard.type("unsaved words");
+
+    await confirmDelete(app, "Draft.md", "Delete");
+    await expect.poll(() => app.exists("Draft.md")).toBe(false);
+    await app.page.getByRole("button", { name: "Undo" }).click();
+
+    await expect.poll(() => app.exists("Draft.md")).toBe(true);
+    expect(await app.read("Draft.md")).toContain("unsaved words");
+    await expect.poll(() => app.row("Draft.md").count()).toBe(1);
+    expect(await app.read("Keep.md")).toBe("k\n");
+  });
+
+  it("an untouched note is restorable too, and no Undo is offered before a delete", async () => {
+    const app = await launch({ files: { "Alpha.md": "# Alpha\n" } });
+    await app.page.waitForSelector(".cm-content");
+    expect(await app.page.getByRole("button", { name: "Undo" }).count()).toBe(0);
+
+    await confirmDelete(app, "Alpha.md", "Delete");
+    await app.page.getByRole("button", { name: "Undo" }).click();
+
+    await expect.poll(() => app.exists("Alpha.md")).toBe(true);
+    expect(await app.read("Alpha.md")).toBe("# Alpha\n");
+  });
+
+  it("Undo on the toast brings a folder back with its nested notes", async () => {
+    const app = await launch({ files: { "Docs/B.md": "b\n", "Docs/deep/C.md": "c\n", "Keep.md": "k\n" } });
+    await app.page.waitForSelector(".cm-content");
+    await confirmDelete(app, "Docs", "Delete folder");
+    await expect.poll(() => app.list()).toEqual(["Keep.md"]);
+    await app.page.getByRole("button", { name: "Undo" }).click();
+
+    await expect.poll(() => app.exists("Docs/deep/C.md")).toBe(true);
+    expect(await app.read("Docs/B.md")).toBe("b\n");
+    await expect.poll(() => app.row("Docs").count()).toBe(1);
+  });
+
+  it("Undo of a folder delete leaves a folder made since untouched and says why", async () => {
+    const app = await launch({ files: { "Docs/B.md": "b\n", "Keep.md": "k\n" } });
+    await app.page.waitForSelector(".cm-content");
+    await confirmDelete(app, "Docs", "Delete folder");
+    await expect.poll(() => app.list()).toEqual(["Keep.md"]);
+    await app.write("Docs/New.md", "new\n");
+    await app.page.getByRole("button", { name: "Undo" }).click();
+
+    await app.page.getByText("Could not undo").waitFor();
+    expect(await app.read("Docs/New.md")).toBe("new\n");
+    expect(await app.exists("Docs/B.md")).toBe(false);
+  });
 });
