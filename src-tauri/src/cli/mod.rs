@@ -7,12 +7,15 @@
 mod edit_commands;
 mod export_command;
 mod gather;
+mod history_commands;
 mod main_loop;
 mod note_order;
 #[cfg(test)]
 mod parity_tests;
 mod profile;
 mod read_commands;
+mod utc;
+mod write_commands;
 
 use clap::{Parser, Subcommand};
 use std::process::ExitCode;
@@ -42,9 +45,19 @@ enum Command {
     Cp(edit_commands::CopyArgs),
     /// Move notes or folders to Compose's recoverable trash.
     Trash(edit_commands::TrashArgs),
+    /// Replace a note's text with standard input.
+    Write(write_commands::WriteArgs),
+    /// Create a folder.
+    Mkdir(write_commands::MkdirArgs),
+    /// List a note's saved versions.
+    Versions(history_commands::VersionsArgs),
+    /// Bring back a saved version of a note.
+    Restore(history_commands::RestoreArgs),
 }
 
-const SUBCOMMANDS: [&str; 8] = ["export", "ls", "read", "new", "rename", "mv", "cp", "trash"];
+const SUBCOMMANDS: [&str; 12] = [
+    "export", "ls", "read", "new", "rename", "mv", "cp", "trash", "write", "mkdir", "versions", "restore",
+];
 
 /// Whether this launch is the command line rather than the app: its first
 /// argument names a command, or asks for help or the version. The app is
@@ -74,6 +87,10 @@ pub fn run(args: Vec<String>) -> ExitCode {
         Command::Mv(args) => finish(with_profile(|profile| edit_commands::move_into(profile, &args))),
         Command::Cp(args) => finish(with_profile(|profile| edit_commands::copy(profile, &args))),
         Command::Trash(args) => finish(with_profile(|profile| edit_commands::trash(profile, &args))),
+        Command::Write(args) => finish(with_profile(|profile| write_commands::write_from_stdin(profile, &args))),
+        Command::Mkdir(args) => finish(with_profile(|profile| write_commands::mkdir(profile, &args))),
+        Command::Versions(args) => finish(with_profile(|profile| history_commands::versions(profile, &args))),
+        Command::Restore(args) => finish(with_profile(|profile| history_commands::restore(profile, &args))),
     }
 }
 

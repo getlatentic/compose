@@ -55,17 +55,23 @@ impl Profile {
     }
 }
 
-/// `path` made absolute with symlinks resolved; a path that does not exist yet
-/// is resolved through its folder.
+/// `path` made absolute with symlinks resolved. The part of it that does not
+/// exist yet (a folder about to be made, a rename's destination) is resolved
+/// through the nearest folder that does.
 fn resolve(path: &Path) -> Result<PathBuf, String> {
-    if let Ok(found) = std::fs::canonicalize(path) {
-        return Ok(found);
-    }
     let absolute = std::path::absolute(path).map_err(|error| format!("{}: {error}", path.display()))?;
-    let name = absolute.file_name().ok_or_else(|| format!("{} has no name", path.display()))?;
-    let folder = absolute.parent().ok_or_else(|| format!("{} has no folder", path.display()))?;
-    let folder = std::fs::canonicalize(folder).map_err(|error| format!("{}: {error}", folder.display()))?;
-    Ok(folder.join(name))
+    let mut missing = Vec::new();
+    let mut existing = absolute.as_path();
+    loop {
+        if let Ok(found) = std::fs::canonicalize(existing) {
+            return Ok(missing.iter().rev().fold(found, |resolved, name| resolved.join(name)));
+        }
+        let (Some(name), Some(parent)) = (existing.file_name(), existing.parent()) else {
+            return Err(format!("{} does not exist", path.display()));
+        };
+        missing.push(name);
+        existing = parent;
+    }
 }
 
 #[cfg(test)]
