@@ -7,7 +7,7 @@ const FALLBACK_NAME: &str = "Quick note";
 
 /// A capture's title: its first line that says something, without the Markdown
 /// that dresses it (a heading's `#`s, a list, task or quote marker).
-pub(super) fn title(text: &str) -> Option<String> {
+pub(crate) fn title(text: &str) -> Option<String> {
     text.lines()
         .map(without_markup)
         .find(|line| !line.is_empty())

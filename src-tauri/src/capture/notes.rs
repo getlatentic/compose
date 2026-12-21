@@ -15,8 +15,13 @@ const IMAGES_FOLDER: &str = "quick-notes";
 pub(super) fn images_dir(app: &AppHandle) -> Result<PathBuf, String> {
     app.path()
         .app_data_dir()
-        .map(|dir| dir.join(IMAGES_FOLDER))
+        .map(|dir| images_root(&dir))
         .map_err(|error| format!("no data folder for quick notes: {error}"))
+}
+
+/// Where the images of unsaved quick notes are kept, under the app's data folder.
+pub(crate) fn images_root(data_dir: &std::path::Path) -> PathBuf {
+    data_dir.join(IMAGES_FOLDER)
 }
 
 #[tauri::command(async)]
@@ -33,8 +38,13 @@ pub fn quick_note_keep(id: String, body: String, metadata: State<'_, MetadataSto
 /// Delete a quick note without saving it, and the images pasted into it.
 #[tauri::command(async)]
 pub fn quick_note_delete(id: String, app: AppHandle, metadata: State<'_, MetadataStore>) -> Result<(), String> {
-    metadata.delete_quick_note(&id)?;
-    images::discard(&images::folder(&images_dir(&app)?, &id));
+    discard_quick_note(&id, &images_dir(&app)?, &metadata)
+}
+
+/// Delete quick note `id` and the images pasted into it.
+pub(crate) fn discard_quick_note(id: &str, images_root: &std::path::Path, metadata: &MetadataStore) -> Result<(), String> {
+    metadata.delete_quick_note(id)?;
+    images::discard(&images::folder(images_root, id));
     Ok(())
 }
 

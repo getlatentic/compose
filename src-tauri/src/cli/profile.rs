@@ -8,6 +8,8 @@ use crate::db::MetadataStore;
 use crate::workspace::WorkspaceRegistry;
 
 pub struct Profile {
+    /// Compose's data folder; the app keeps unsaved quick-note images under it.
+    pub dir: PathBuf,
     pub registry: WorkspaceRegistry,
     pub metadata: MetadataStore,
 }
@@ -29,7 +31,7 @@ impl Profile {
     }
 
     pub fn open(dir: &Path) -> Result<Self, String> {
-        let profile = Self { registry: WorkspaceRegistry::default(), metadata: MetadataStore::default() };
+        let profile = Self { dir: dir.to_owned(), registry: WorkspaceRegistry::default(), metadata: MetadataStore::default() };
         profile.registry.init_from_dir(dir)?;
         profile.metadata.init_from_dir(dir)?;
         Ok(profile)
