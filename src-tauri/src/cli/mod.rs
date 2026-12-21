@@ -4,7 +4,12 @@
 //! starts Tauri. The commands share the app's Rust core (file scan, renderer,
 //! PDF engine) and need no window and no running app. See `docs/cli.md`.
 
+mod app_running;
+mod ask_command;
 mod capture_commands;
+mod chat_commands;
+mod chat_prompt;
+mod comment_commands;
 mod edit_commands;
 mod export_command;
 mod gather;
@@ -67,6 +72,14 @@ enum Command {
     /// The drafts waiting in the quick-note window.
     #[command(name = "quick-notes", subcommand)]
     QuickNotes(capture_commands::QuickNotesCommand),
+    /// Ask an agent about a workspace's notes (read-only), and keep the chat.
+    Ask(ask_command::AskArgs),
+    /// The conversations the app keeps for a workspace.
+    #[command(subcommand)]
+    Chat(chat_commands::ChatCommand),
+    /// The comment threads on a workspace's notes.
+    #[command(subcommand)]
+    Comments(comment_commands::CommentsCommand),
     /// Make the starter notes folder (or one you name) and register it as a workspace.
     Init(init_command::InitArgs),
     /// The folders Compose treats as workspaces.
@@ -74,9 +87,9 @@ enum Command {
     Workspace(workspace_commands::WorkspaceCommand),
 }
 
-const SUBCOMMANDS: [&str; 18] = [
+const SUBCOMMANDS: [&str; 21] = [
     "export", "ls", "read", "new", "rename", "mv", "cp", "trash", "write", "mkdir", "versions", "restore",
-    "search", "index", "capture", "quick-notes", "workspace", "init",
+    "search", "index", "capture", "quick-notes", "workspace", "init", "ask", "chat", "comments",
 ];
 
 /// Whether this launch is the command line rather than the app: its first
@@ -115,6 +128,9 @@ pub fn run(args: Vec<String>) -> ExitCode {
         Command::Index(args) => finish(with_profile(|profile| search_commands::index(profile, &args))),
         Command::Capture(args) => finish(with_profile(|profile| capture_commands::capture_from_args(profile, &args))),
         Command::QuickNotes(command) => finish(with_profile(|profile| capture_commands::quick_notes(profile, &command))),
+        Command::Ask(args) => finish(with_profile(|profile| ask_command::ask(profile, &args))),
+        Command::Chat(command) => finish(with_profile(|profile| chat_commands::run(profile, &command))),
+        Command::Comments(command) => finish(with_profile(|profile| comment_commands::run(profile, &command))),
         Command::Init(args) => finish(with_profile(|profile| init_command::init(profile, &args))),
         Command::Workspace(command) => finish(with_profile(|profile| workspace_commands::run(profile, &command))),
     }
