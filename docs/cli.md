@@ -32,13 +32,20 @@ follow-up; today run the binary by path.
 
 ### Standalone first, the app only where the app owns the state
 
+A command may be standalone even when the state is in a database the app also
+opens: conversations and comments are rows in the metadata store, and an agent
+run is a library call. `ask` starts the agent in the command's own process and
+needs no socket. What the app keeps only in memory is the exception: it holds a
+workspace's comments and saves the whole set, so `comments add|resolve|reopen|rm`
+refuse while the app is running (listing is always allowed).
+
 - **Standalone** (no window, no running app): anything that is a file or a
   rendering of a file. These take plain folder and file paths, not workspace
   ids, and use the same scan, new-note naming and renderer as the app.
-- **Through the running app** (phase 2): anything whose state lives in the app
-  process: agent runs, chat, review of an agent's edits, credentials in the
-  keychain. These use a local socket the app owns. If no app is running the
-  command says so; it does not start a hidden one.
+- **Through the running app** (phase 2): state that lives only in the app
+  process: review of an agent's edits, credentials in the keychain, the agents
+  the window has verified. These use a local socket the app owns. If no app is
+  running the command says so; it does not start a hidden one.
 
 ### The PDF engine has no window
 
@@ -77,6 +84,13 @@ thread and the process exits with its status. The output is the same
 | `compose workspace ls [--json]` | The registered workspaces; `*` marks the one open in Compose. |
 | `compose workspace add <folder>` | Registers a folder, as the app's Open Folder does, and makes it the open workspace. |
 | `compose workspace rm <folder\|id>` | Unregisters a workspace. Its notes are untouched. |
+| `compose ask <question…> \| --stdin [-f note…] [-c id] [-a agent] [-m model] [--timeout s] [-w folder]` | Puts a question to an agent about a workspace and streams the answer to standard output (tool activity goes to standard error). The run is read-only, the app's Ask mode with no edit guard: the agent gets `read`, `glob`, `grep` and `list`. `-f` attaches notes (inlined up to 4,000 characters, else named), `-c` continues a conversation and replays its last 12 messages as the app does. The chat is saved in the app's history. The agent is `claude`, `codex`, `bob` or a custom agent's `custom:…` id; the app's chosen agent, model and custom instructions live in the window's own settings, so they are not carried over. Stops after `--timeout` seconds (900). |
+| `compose chat ls [--all] [--json] [-w folder]` | The workspace's conversations, newest first; `--all` includes archived. |
+| `compose chat show <id> [--json]` | Prints a conversation. An id prefix is enough while it is unique. |
+| `compose chat rename <id> <title>`, `chat archive <id> [--undo]`, `chat duplicate <id>`, `chat rm <id>` | As the history list's menu; `rm` goes to Compose's recoverable trash. |
+| `compose comments ls [note] [--all] [--json]` | The comment threads on a note or the whole workspace; resolved ones with `--all`. |
+| `compose comments add <note> --text <passage> [--occurrence n] <comment…>` | Comments on a passage, anchored by its UTF-8 byte range with 80 bytes of context each side, as the app does. |
+| `compose comments resolve <id>`, `reopen <id>`, `rm <id>` | Change a thread. |
 | `compose restore <note> <revision>` | Writes a version back; the text it replaces is saved first, so a restore can be undone. |
 
 `rename`, `mv`, `cp`, `trash`, `write`, `mkdir`, `versions`, `restore`, `capture` and `quick-notes` call the same functions as the app's commands
@@ -125,9 +139,10 @@ in `lib.rs` but missing from this page. Status:
 | now | `capture`, `quick-notes` | `capture_save`, `quick_notes`, `quick_note_keep`, `quick_note_delete`, `quick_note_keep_image`, `quick_note_folder` |
 | now | `export -f png`, `export -f jpg` | `document_export_image` |
 | now | `workspace ls`, `workspace add`, `workspace rm` | `workspace_list`, `workspace_add`, `workspace_remove`, `workspace_status` |
-| app | `chat`, `ask` | `run_harness_stream`, `cancel_harness_run`, `spill_chat_input` |
-| app | `chat ls`, `chat show`, `chat rm` | `conversation_archive`, `conversation_delete`, `conversation_duplicate`, `conversation_list`, `conversation_load`, `conversation_load_active`, `conversation_new`, `conversation_rename`, `conversation_save` |
-| app | `comments` | `metadata_load_comments`, `metadata_save_comments`, `metadata_load_llm_thread`, `metadata_record_llm_thread`, `metadata_append_llm_message` |
+| now | `ask` | `run_harness_stream`, `cancel_harness_run`, `spill_chat_input` (a long question comes in on `--stdin`) |
+| now | `chat ls`, `chat show`, `chat rename`, `chat archive`, `chat duplicate`, `chat rm` (`ask` makes and continues conversations) | `conversation_archive`, `conversation_delete`, `conversation_duplicate`, `conversation_list`, `conversation_load`, `conversation_load_active`, `conversation_new`, `conversation_rename`, `conversation_save` |
+| now | `comments ls`, `comments add`, `comments resolve`, `comments reopen`, `comments rm` | `metadata_load_comments`, `metadata_save_comments` |
+| no | | `metadata_load_llm_thread`, `metadata_record_llm_thread`, `metadata_append_llm_message`: the per-note record of what was sent to an agent, written by the chat panel as it sends; `ask` keeps the conversation instead. |
 | app | `review diff`, `review accept`, `review reject` | `workspace_review_diff`, `workspace_snapshot_diff`, `workspace_apply_review_change`, `workspace_review_cleanup` |
 | app | `agents ls`, `agents login`, `agents models` | `harness_list`, `harness_discover`, `harness_readiness`, `harness_login`, `harness_verify_runtime`, `harness_list_models`, `harness_credential_status`, `harness_model_management`, `harness_installed_models`, `harness_pull_model`, `harness_cancel_pull`, `harness_delete_model`, `ollama_start`, `ollama_installed`, `system_readiness` |
 | app | `agents add`, `agents rm` (custom agents) | `harness_list_custom`, `harness_add_custom`, `harness_update_custom`, `harness_remove_custom` |
