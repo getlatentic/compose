@@ -39,6 +39,7 @@ describe("offerUndoDelete", () => {
     const [toast] = useToastStore.getState().toasts;
     expect(toast.message).toBe("Plan.md");
     expect(toast.action?.label).toBe("Undo");
+    expect(toast.timeoutMs).toBe(10_000);
   });
 
   it("restores the newest version, rescans, then opens the note", async () => {
@@ -90,6 +91,7 @@ describe("offerUndoDeleteFolder", () => {
     const [toast] = useToastStore.getState().toasts;
     expect(toast.title).toBe("Folder deleted");
     expect(toast.message).toBe("Talks");
+    expect(toast.timeoutMs).toBe(10_000);
     toast.action?.run();
 
     await vi.waitFor(() => expect(store.refreshWorkspaceTree).toHaveBeenCalledWith("ws"));

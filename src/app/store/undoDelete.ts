@@ -3,6 +3,9 @@ import { restoreFolder } from "../../lib/ipc/filesClient";
 import { listVersions, restoreVersion } from "../../lib/ipc/historyClient";
 import type { WorkspaceState, WorkspaceStoreGet } from "./types";
 
+/** Long enough to notice the toast and reach for Undo. */
+const UNDO_TOAST_MS = 10_000;
+
 type UndoStore = Pick<WorkspaceState, "refreshWorkspaceTree" | "selectFile" | "activeWorkspace">;
 
 /**
@@ -16,6 +19,7 @@ export function offerUndoDelete(get: WorkspaceStoreGet, workspaceId: string, rel
     kind: "info",
     title: "Note deleted",
     message: name,
+    timeoutMs: UNDO_TOAST_MS,
     action: { label: "Undo", run: () => void undoDelete(get, workspaceId, relativePath) },
   });
 }
@@ -32,6 +36,7 @@ export function offerUndoDeleteFolder(
     kind: "info",
     title: "Folder deleted",
     message: folderPath.slice(folderPath.lastIndexOf("/") + 1),
+    timeoutMs: UNDO_TOAST_MS,
     action: { label: "Undo", run: () => void undoFolderDelete(get, workspaceId, folderPath, trashedName) },
   });
 }
