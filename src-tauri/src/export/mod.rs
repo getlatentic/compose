@@ -15,6 +15,7 @@
 mod card;
 pub mod card_commands;
 mod fonts;
+pub(crate) mod main_thread;
 mod html;
 mod mermaid;
 #[cfg(target_os = "macos")]
@@ -85,7 +86,7 @@ pub fn document_export_pdf(
     let destination = check_destination(&destination_path, "PDF")?;
     let source = resolve_for(&app, &document)?;
     let document_html = document_html(&source, &content, mermaid_svgs, &typefaces.unwrap_or_default());
-    let pdf_bytes = pdf::html_to_pdf(&app, &document_html)?;
+    let pdf_bytes = pdf::html_to_pdf(&main_thread::MainThread::of_app(&app), &document_html)?;
     crate::files::write_file_atomic(destination, &pdf_bytes)
         .map_err(|error| format!("Could not save the PDF: {error}"))?;
     Ok(ExportArtifact {
@@ -150,7 +151,7 @@ pub fn document_print(
 ) -> Result<bool, String> {
     let source = resolve_for(&app, &document)?;
     let document_html = document_html(&source, &content, mermaid_svgs, &typefaces.unwrap_or_default());
-    print::print_html(&app, &document_html)
+    print::print_html(&main_thread::MainThread::of_app(&app), &document_html)
 }
 
 /// [`resolve_document`] against the app's own registries.

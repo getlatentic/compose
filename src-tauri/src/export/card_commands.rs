@@ -53,7 +53,7 @@ pub fn card_share(
 }
 
 fn render_card(spec: &card::CardSpec, app: &AppHandle, format: snapshot::ImageFormat) -> Result<Vec<u8>, String> {
-    snapshot::render(app, &card_document(spec, app), spec.size.pixels(), format)
+    snapshot::render(&super::main_thread::MainThread::of_app(app), &card_document(spec, app), spec.size.pixels(), format)
 }
 
 /// The card's HTML with the note's own images inlined beside it, when the
