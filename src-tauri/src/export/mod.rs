@@ -12,7 +12,9 @@
 //! outside any workspace, through the external-files registry; the destination
 //! is a user-chosen save location outside the vault.
 
-mod card;
+pub(crate) mod card;
+pub(crate) mod card_content;
+pub(crate) mod card_image;
 pub mod card_commands;
 mod fonts;
 pub(crate) mod main_thread;
@@ -24,7 +26,7 @@ mod paged;
 mod pdf;
 mod print;
 mod share;
-mod snapshot;
+pub(crate) mod snapshot;
 mod typeface;
 
 use crate::document_kind::DocumentKind;
