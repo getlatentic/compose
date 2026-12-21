@@ -14,6 +14,7 @@ mod note_order;
 mod parity_tests;
 mod profile;
 mod read_commands;
+mod search_commands;
 mod utc;
 mod write_commands;
 
@@ -53,10 +54,15 @@ enum Command {
     Versions(history_commands::VersionsArgs),
     /// Bring back a saved version of a note.
     Restore(history_commands::RestoreArgs),
+    /// Search the text of a workspace's notes.
+    Search(search_commands::SearchArgs),
+    /// Rebuild a workspace's index and say what is in it.
+    Index(search_commands::IndexArgs),
 }
 
-const SUBCOMMANDS: [&str; 12] = [
+const SUBCOMMANDS: [&str; 14] = [
     "export", "ls", "read", "new", "rename", "mv", "cp", "trash", "write", "mkdir", "versions", "restore",
+    "search", "index",
 ];
 
 /// Whether this launch is the command line rather than the app: its first
@@ -91,6 +97,8 @@ pub fn run(args: Vec<String>) -> ExitCode {
         Command::Mkdir(args) => finish(with_profile(|profile| write_commands::mkdir(profile, &args))),
         Command::Versions(args) => finish(with_profile(|profile| history_commands::versions(profile, &args))),
         Command::Restore(args) => finish(with_profile(|profile| history_commands::restore(profile, &args))),
+        Command::Search(args) => finish(with_profile(|profile| search_commands::search(profile, &args))),
+        Command::Index(args) => finish(with_profile(|profile| search_commands::index(profile, &args))),
     }
 }
 
