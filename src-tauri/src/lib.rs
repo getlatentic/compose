@@ -23,6 +23,7 @@ mod default_handler;
 mod image_file;
 mod document_kind;
 pub mod events;
+pub mod cli;
 pub mod export;
 pub mod external;
 pub mod files;

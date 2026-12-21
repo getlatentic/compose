@@ -28,7 +28,9 @@ mod snapshot;
 mod typeface;
 
 use crate::document_kind::DocumentKind;
-use typeface::ExportTypefaces;
+pub(crate) use html::{render_collection, Section};
+pub(crate) use pdf::html_to_pdf;
+pub(crate) use typeface::ExportTypefaces;
 use crate::external::ExternalFilesRegistry;
 use crate::workspace::WorkspaceRegistry;
 use serde::{Deserialize, Serialize};

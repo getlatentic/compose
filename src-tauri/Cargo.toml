@@ -21,6 +21,8 @@ agent-harness = { version = "0.6.0-alpha.2", features = [
 ] }
 paged-document = { path = "../crates/paged-document" }
 workspace-index = { path = "../crates/workspace-index" }
+# The `compose` command line: arguments parsed into the same Rust core the app runs.
+clap = { version = "4", features = ["derive"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-updater = "2"
@@ -70,6 +72,8 @@ libc = "0.2"
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { version = "3", features = ["apple-native"] }
 objc2 = "0.6"
+# Runs work on the main thread for the command line, which has no Tauri event loop.
+dispatch2 = "0.3"
 objc2-foundation = { version = "0.3", features = [
   "NSArray",
   "NSEnumerator",

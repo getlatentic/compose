@@ -1,0 +1,123 @@
+//! The `compose` command line.
+//!
+//! One binary: the app's own executable answers to a subcommand before it
+//! starts Tauri. The commands share the app's Rust core (file scan, renderer,
+//! PDF engine) and need no window and no running app. See `docs/cli.md`.
+
+mod export_command;
+mod gather;
+mod main_loop;
+mod note_order;
+mod read_commands;
+
+use clap::{Parser, Subcommand};
+use std::process::ExitCode;
+
+#[derive(Debug, Parser)]
+#[command(name = "compose", version, about = "Compose from the command line")]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// Combine notes into one PDF (or HTML) file.
+    Export(export_command::ExportArgs),
+    /// List the notes in a folder, in file-tree order.
+    Ls(read_commands::LsArgs),
+    /// Print a note's Markdown.
+    Read(read_commands::ReadArgs),
+    /// Create a note named after its title.
+    New(read_commands::NewArgs),
+}
+
+const SUBCOMMANDS: [&str; 4] = ["export", "ls", "read", "new"];
+
+/// Whether this launch is the command line rather than the app: its first
+/// argument names a command, or asks for help or the version. The app is
+/// started with no arguments (or ones macOS adds, which start with `-`).
+pub fn is_cli_launch(args: &[String]) -> bool {
+    args.get(1).is_some_and(|first| {
+        SUBCOMMANDS.contains(&first.as_str()) || matches!(first.as_str(), "help" | "--help" | "-h" | "--version" | "-V")
+    })
+}
+
+/// Run the command named by `args` and return how it ended.
+pub fn run(args: Vec<String>) -> ExitCode {
+    let cli = match Cli::try_parse_from(args) {
+        Ok(cli) => cli,
+        Err(error) => {
+            let _ = error.print();
+            return ExitCode::from(if error.use_stderr() { 2 } else { 0 });
+        }
+    };
+    match cli.command {
+        Command::Export(args) if args.needs_main_loop() => export_on_main_loop(args),
+        Command::Export(args) => finish(export_command::run(&args, &no_main_thread()).map(|path| path.display().to_string())),
+        Command::Ls(args) => finish(read_commands::ls(&args)),
+        Command::Read(args) => finish(read_commands::read(&args)),
+        Command::New(args) => finish(read_commands::new_note(&args)),
+    }
+}
+
+fn export_on_main_loop(args: export_command::ExportArgs) -> ! {
+    main_loop::run_on_main_loop(move |host| finish_status(export_command::run(&args, &host).map(|path| path.display().to_string())))
+}
+
+fn no_main_thread() -> crate::export::main_thread::MainThread {
+    crate::export::main_thread::MainThread::new(|_| Err("this command has no main thread".to_owned()))
+}
+
+fn finish(result: Result<String, String>) -> ExitCode {
+    ExitCode::from(finish_status(result) as u8)
+}
+
+fn finish_status(result: Result<String, String>) -> i32 {
+    match result {
+        Ok(output) => {
+            if !output.is_empty() {
+                println!("{output}");
+            }
+            0
+        }
+        Err(message) => {
+            eprintln!("compose: {message}");
+            1
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(list: &[&str]) -> Vec<String> {
+        list.iter().map(|arg| (*arg).to_owned()).collect()
+    }
+
+    #[test]
+    fn a_command_name_or_help_is_the_command_line() {
+        assert!(is_cli_launch(&args(&["compose", "export", "notes"])));
+        assert!(is_cli_launch(&args(&["compose", "--help"])));
+        assert!(is_cli_launch(&args(&["compose", "--version"])));
+    }
+
+    #[test]
+    fn a_plain_or_system_launch_is_the_app() {
+        assert!(!is_cli_launch(&args(&["compose"])));
+        assert!(!is_cli_launch(&args(&["compose", "-psn_0_12345"])));
+        assert!(!is_cli_launch(&args(&["compose", "/Users/me/notes/plan.md"])));
+        assert!(!is_cli_launch(&args(&["compose", "--quick-note"])));
+    }
+
+    #[test]
+    fn every_subcommand_is_listed_for_the_launch_check() {
+        use clap::CommandFactory;
+        let defined: Vec<String> = Cli::command().get_subcommands().map(|sub| sub.get_name().to_owned()).collect();
+        for name in SUBCOMMANDS {
+            assert!(defined.iter().any(|d| d == name), "{name}");
+        }
+        assert_eq!(defined.len(), SUBCOMMANDS.len());
+    }
+}
