@@ -7,6 +7,9 @@ use tauri::{AppHandle, Manager, State};
 use walkdir::WalkDir;
 
 pub mod clone;
+pub(crate) mod duplicate;
+pub(crate) mod move_folder;
+mod rename_exclusive;
 pub mod diff;
 pub(crate) mod new_note;
 pub(crate) mod icloud;
@@ -607,18 +610,29 @@ pub(crate) fn rename_file(
             message: format!("{from_relative} does not exist"),
         });
     }
-    // On a case-insensitive disk `Note.md` exists when `note.md` does: it is
-    // the same file, and a rename only changes its letter case.
-    if to.exists() && !same_file(&from, &to) {
-        return Err(FileError::AlreadyExists {
-            message: format!("{to_relative} already exists"),
-        });
-    }
     if let Some(parent) = to.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    std::fs::rename(&from, &to)?;
-    Ok(())
+    // On a case-insensitive disk `Note.md` exists when `note.md` does: it is
+    // the same file, and a rename only changes its letter case. The exclusive
+    // rename refuses that, so a same-file target takes the plain rename.
+    let renamed = if same_file(&from, &to) {
+        std::fs::rename(&from, &to)
+    } else {
+        rename_exclusive::rename_exclusive(&from, &to)
+    };
+    renamed.map_err(|error| already_exists_as(error, to_relative))
+}
+
+/// An `AlreadyExists` I/O error as the error the front end names a taken path by.
+pub(crate) fn already_exists_as(error: std::io::Error, relative: &str) -> FileError {
+    if error.kind() == std::io::ErrorKind::AlreadyExists {
+        FileError::AlreadyExists {
+            message: format!("{relative} already exists"),
+        }
+    } else {
+        error.into()
+    }
 }
 
 fn same_file(a: &Path, b: &Path) -> bool {

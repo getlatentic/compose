@@ -28,7 +28,7 @@ vi.mock("./persistence", async (importOriginal) => {
   return { ...original, persistTabs: persistence.persistTabs };
 });
 
-const { loadBufferIfMissing } = await import("./filesSlice");
+const { loadBufferIfMissing } = await import("./bufferLoader");
 
 const LOOSE = "/Users/me/Downloads/gone.md";
 

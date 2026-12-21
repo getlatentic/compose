@@ -66,8 +66,8 @@ export function ActiveFileProperties() {
     // Re-serialize with the LIVE body (read at commit time, not closed over) so
     // a frontmatter edit never clobbers concurrent body edits.
     const state = useWorkspaceStore.getState();
-    const { body } = parseFrontmatter(activeContent(activeWorkspace(state)));
-    state.updateActiveContent(serializeMarkdown({ frontmatter: next, body }));
+    const parsed = parseFrontmatter(activeContent(activeWorkspace(state)));
+    state.updateActiveContent(serializeMarkdown({ ...parsed, frontmatter: next }));
   };
   return <PropertiesPanel frontmatter={frontmatter} onCommitFrontmatter={commit} />;
 }

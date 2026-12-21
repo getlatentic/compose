@@ -3,8 +3,12 @@
 // them. The frame is the window's material (`_glass.scss`), so the panels
 // read as cards set into it.
 
-$gutter: 6px;
-$panel-radius: 10px;
+$gutter: 4px;
+$panel-radius: 8px;
+// macOS rounds a window without a toolbar at 16pt. A panel corner that meets
+// the window's corner keeps the gutter even around it by sharing its centre.
+$window-radius: 16px;
+$outer-radius: $window-radius - $gutter;
 
 // The three panes' footers (sidebar count, note status, chat model line)
 // share one height so their text sits on one line across the window.
@@ -27,7 +31,6 @@ $panel-radius: 10px;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto;
   overflow: hidden;
-  background: var(--frame-bg);
 }
 
 .editor-region,
@@ -174,5 +177,16 @@ body.pane-resizing {
   .chat-region {
     border-radius: $panel-radius;
     box-shadow: var(--shadow-panel);
+  }
+
+  .workspace > :last-child {
+    border-start-end-radius: $outer-radius;
+    border-end-end-radius: $outer-radius;
+  }
+
+  .workspace--sidebar-collapsed > :first-child,
+  .workspace--focus > :first-child {
+    border-start-start-radius: $outer-radius;
+    border-end-start-radius: $outer-radius;
   }
 }

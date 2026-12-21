@@ -64,11 +64,14 @@
   border-radius: 3px;
 }
 
+// One line at a fixed height whatever it holds: the row changes as tabs
+// switch ("Add this file" comes and goes), and a taller composer would
+// re-pin the transcript under it. Chips shrink to an ellipsis instead.
 .chat-context-row {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 0.25rem;
+  min-inline-size: 0;
 }
 
 // Context is supporting information, not the main event — so the chips stay
@@ -79,8 +82,11 @@
   align-items: center;
   gap: 0.25rem;
   align-self: center;
-  max-inline-size: 100%;
+  flex: 0 1 auto;
+  min-inline-size: 0;
   padding: 0.125rem 0.375rem;
+  // Transparent, so a chip is exactly as tall as the dashed "Add this file".
+  border: 1px solid transparent;
   background: transparent;
   border-radius: 6px;
   font-size: 0.6875rem;
@@ -154,6 +160,8 @@
 // disabled while a response streams, so context only changes when the chat is idle.
 .chat-context-add {
   display: inline-flex;
+  flex: none;
+  white-space: nowrap;
   align-items: center;
   gap: 0.25rem;
   align-self: center;
