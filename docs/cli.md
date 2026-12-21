@@ -63,10 +63,14 @@ thread and the process exits with its status. The output is the same
 | `compose mv <path> <folder>` | Moves a note or folder into a folder of the same workspace. |
 | `compose cp <path>` | Copies beside the original as `<name> copy`, like Duplicate in the tree. Prints the copy's path. |
 | `compose trash <paths…>` | Moves notes or folders to Compose's recoverable trash. |
+| `compose write <note>` | Replaces a note's whole text with standard input, creating the note and its folders if missing; the save lands in version history. |
+| `compose mkdir <folder>` | Creates a folder (and parents) inside a workspace; refuses one that exists. |
+| `compose versions <note> [-l n] [--json]` | Lists saved versions, newest first: revision id, UTC time, size, and which one matches the file now. |
+| `compose restore <note> <revision>` | Writes a version back; the text it replaces is saved first, so a restore can be undone. |
 
-`rename`, `mv`, `cp` and `trash` call the same functions as the app's commands
+`rename`, `mv`, `cp`, `trash`, `write`, `mkdir`, `versions` and `restore` call the same functions as the app's commands
 (`rename_note`, `move_folder_and_documents`, `duplicate`, `trash_note`,
-`trash_folder`), against the app's own profile (`~/Library/Application
+`trash_folder`, `write_note`, `create_folder`, `list_versions`, `restore_version`), against the app's own profile (`~/Library/Application
 Support/<bundle id>`): version history follows a renamed note, and a trashed
 note is restorable from the app. The path must be inside a workspace
 registered in the app; otherwise the command refuses and says to add the
@@ -96,11 +100,11 @@ in `lib.rs` but missing from this page. Status:
 | now | `read` (redirect to a file) | `document_export_markdown`, `workspace_read_file`, `external_read_file` |
 | now | `ls` | `workspace_scan`, `workspace_scan_folders`, `workspace_files_snapshot` |
 | now | `new` | `workspace_create_file` |
-| next | `write` | `workspace_write_file`, `workspace_write_binary_file`, `external_write_file` |
-| next | `mkdir` | `workspace_create_folder` |
+| now | `write` | `workspace_write_file`, `workspace_write_binary_file`, `external_write_file` |
+| now | `mkdir` | `workspace_create_folder` |
 | now | `rename`, `mv`, `cp` | `workspace_rename_file`, `workspace_move_folder`, `workspace_duplicate` |
 | now | `trash` (Compose's recoverable trash, never a hard delete) | `workspace_delete_file`, `workspace_delete_folder` |
-| next | `versions`, `restore` | `workspace_list_versions`, `workspace_restore_version` |
+| now | `versions`, `restore` | `workspace_list_versions`, `workspace_restore_version` |
 | next | `search`, `index` | `workspace_search_index`, `workspace_index_snapshot`, `workspace_rebuild_index` |
 | next | `init` | `workspace_create_starter` |
 | next | `capture`, `quick-notes` | `capture_save`, `quick_notes`, `quick_note_keep`, `quick_note_delete`, `quick_note_keep_image`, `quick_note_folder` |
