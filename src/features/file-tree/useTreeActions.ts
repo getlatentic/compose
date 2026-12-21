@@ -1,8 +1,10 @@
 import { useCallback } from "react";
 
 import { useWorkspaceStore } from "../../app/workspaceStore";
+import { countOtherFiles } from "../../lib/ipc/filesClient";
 import { useConfirm } from "../dialogs/ConfirmProvider";
 import { useTextPrompt } from "../dialogs/TextPromptProvider";
+import { deleteFolderMessage } from "./deleteFolderMessage";
 
 interface TreeActionsInput {
   readonly workspaceRoot: string;
@@ -86,17 +88,15 @@ export function useTreeActions({ workspaceRoot, toggleFolder, onSelectFile }: Tr
       void (async () => {
         const state = useWorkspaceStore.getState();
         const ws = state.workspaces.find((item) => item.id === state.activeWorkspaceId);
-        const count = ws
+        const notes = ws
           ? ws.files.filter(
               (entry) => entry.relativePath === path || entry.relativePath.startsWith(`${path}/`),
             ).length
           : 0;
+        const otherFiles = ws ? await countOtherFiles(ws.id, path).catch(() => 0) : 0;
         const confirmed = await confirm({
           title: "Delete folder",
-          message:
-            count > 0
-              ? `Delete "${path}" and its ${count} note${count === 1 ? "" : "s"}? They move to trash.`
-              : `Delete the empty folder "${path}"?`,
+          message: deleteFolderMessage(path, notes, otherFiles),
           confirmLabel: "Delete",
           danger: true,
         });
