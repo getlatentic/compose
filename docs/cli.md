@@ -68,11 +68,18 @@ thread and the process exits with its status. The output is the same
 | `compose versions <note> [-l n] [--json]` | Lists saved versions, newest first: revision id, UTC time, size, and which one matches the file now. |
 | `compose search <folder> <query> [-l n] [--json]` | Searches the text, titles and paths of a workspace's notes with the app's own search; a folder inside the workspace limits the hits to it. Read-only: nothing is written to the app's metadata store. |
 | `compose index <folder>` | Rebuilds the workspace index as the app does, writes its links, tags and front matter to the metadata store, and prints the counts. |
+| `compose capture <text…> \| --stdin [-w folder]` | Files text as a note at the top of a workspace, named after its first line like the quick-note window (numbered when the name is taken). The workspace is the one open in Compose, or the one `-w` names. Prints the note's path. |
+| `compose quick-notes ls [--json]` | Lists the drafts waiting in the quick-note window, newest first. |
+| `compose quick-notes save <id> [-w folder]` | Files a draft as a note (its pasted images move into the workspace) and deletes the draft. An id prefix is enough while it is unique; a blank draft is kept. |
+| `compose quick-notes rm <id>` | Deletes a draft and its images without filing it. |
+| `compose workspace ls [--json]` | The registered workspaces; `*` marks the one open in Compose. |
+| `compose workspace add <folder>` | Registers a folder, as the app's Open Folder does, and makes it the open workspace. |
+| `compose workspace rm <folder\|id>` | Unregisters a workspace. Its notes are untouched. |
 | `compose restore <note> <revision>` | Writes a version back; the text it replaces is saved first, so a restore can be undone. |
 
-`rename`, `mv`, `cp`, `trash`, `write`, `mkdir`, `versions` and `restore` call the same functions as the app's commands
+`rename`, `mv`, `cp`, `trash`, `write`, `mkdir`, `versions`, `restore`, `capture` and `quick-notes` call the same functions as the app's commands
 (`rename_note`, `move_folder_and_documents`, `duplicate`, `trash_note`,
-`trash_folder`, `write_note`, `create_folder`, `list_versions`, `restore_version`), against the app's own profile (`~/Library/Application
+`trash_folder`, `write_note`, `create_folder`, `list_versions`, `restore_version`, `save_quick_note`, `file_capture`), against the app's own profile (`~/Library/Application
 Support/<bundle id>`): version history follows a renamed note, and a trashed
 note is restorable from the app. The path must be inside a workspace
 registered in the app; otherwise the command refuses and says to add the
@@ -113,9 +120,9 @@ in `lib.rs` but missing from this page. Status:
 | now | `versions`, `restore` | `workspace_list_versions`, `workspace_restore_version` |
 | now | `search`, `index` | `workspace_search_index`, `workspace_index_snapshot`, `workspace_rebuild_index` |
 | next | `init` | `workspace_create_starter` |
-| next | `capture`, `quick-notes` | `capture_save`, `quick_notes`, `quick_note_keep`, `quick_note_delete`, `quick_note_keep_image`, `quick_note_folder` |
+| now | `capture`, `quick-notes` | `capture_save`, `quick_notes`, `quick_note_keep`, `quick_note_delete`, `quick_note_keep_image`, `quick_note_folder` |
 | next | `export -f image` | `document_export_image` |
-| next | `workspace ls`, `workspace add`, `workspace rm` | `workspace_list`, `workspace_add`, `workspace_remove`, `workspace_status` |
+| now | `workspace ls`, `workspace add`, `workspace rm` | `workspace_list`, `workspace_add`, `workspace_remove`, `workspace_status` |
 | app | `chat`, `ask` | `run_harness_stream`, `cancel_harness_run`, `spill_chat_input` |
 | app | `chat ls`, `chat show`, `chat rm` | `conversation_archive`, `conversation_delete`, `conversation_duplicate`, `conversation_list`, `conversation_load`, `conversation_load_active`, `conversation_new`, `conversation_rename`, `conversation_save` |
 | app | `comments` | `metadata_load_comments`, `metadata_save_comments`, `metadata_load_llm_thread`, `metadata_record_llm_thread`, `metadata_append_llm_message` |
