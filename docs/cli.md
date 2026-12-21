@@ -66,6 +66,8 @@ thread and the process exits with its status. The output is the same
 | `compose write <note>` | Replaces a note's whole text with standard input, creating the note and its folders if missing; the save lands in version history. |
 | `compose mkdir <folder>` | Creates a folder (and parents) inside a workspace; refuses one that exists. |
 | `compose versions <note> [-l n] [--json]` | Lists saved versions, newest first: revision id, UTC time, size, and which one matches the file now. |
+| `compose search <folder> <query> [-l n] [--json]` | Searches the text, titles and paths of a workspace's notes with the app's own search; a folder inside the workspace limits the hits to it. Read-only: nothing is written to the app's metadata store. |
+| `compose index <folder>` | Rebuilds the workspace index as the app does, writes its links, tags and front matter to the metadata store, and prints the counts. |
 | `compose restore <note> <revision>` | Writes a version back; the text it replaces is saved first, so a restore can be undone. |
 
 `rename`, `mv`, `cp`, `trash`, `write`, `mkdir`, `versions` and `restore` call the same functions as the app's commands
@@ -78,6 +80,10 @@ folder there first. All paths are checked before the first `trash` change.
 These commands read the workspace list and write to the metadata database
 while the app may be running; SQLite runs in WAL mode with a 5 s busy timeout,
 and the app's file watcher picks the change up.
+
+The index lives in memory, so each `search` reads every note: 5,000 notes
+(20 MB) take 1.3 s in a debug build. `index` also syncs the document inventory
+(about 5 s for the same folder), which is the app's own rebuild.
 
 Known limits of `export`: mermaid diagrams are drawn by the front end, so they
 export as source code blocks; the typeface is the default (Latin Modern), not
@@ -105,7 +111,7 @@ in `lib.rs` but missing from this page. Status:
 | now | `rename`, `mv`, `cp` | `workspace_rename_file`, `workspace_move_folder`, `workspace_duplicate` |
 | now | `trash` (Compose's recoverable trash, never a hard delete) | `workspace_delete_file`, `workspace_delete_folder` |
 | now | `versions`, `restore` | `workspace_list_versions`, `workspace_restore_version` |
-| next | `search`, `index` | `workspace_search_index`, `workspace_index_snapshot`, `workspace_rebuild_index` |
+| now | `search`, `index` | `workspace_search_index`, `workspace_index_snapshot`, `workspace_rebuild_index` |
 | next | `init` | `workspace_create_starter` |
 | next | `capture`, `quick-notes` | `capture_save`, `quick_notes`, `quick_note_keep`, `quick_note_delete`, `quick_note_keep_image`, `quick_note_folder` |
 | next | `export -f image` | `document_export_image` |
