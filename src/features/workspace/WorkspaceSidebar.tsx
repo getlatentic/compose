@@ -88,7 +88,7 @@ export function WorkspaceSidebar() {
     async (relativePath: string) => {
       const confirmed = await confirm({
         title: "Delete file",
-        message: `Delete ${relativePath}? This cannot be undone.`,
+        message: `Delete ${relativePath}? It moves to trash.`,
         confirmLabel: "Delete",
         danger: true,
       });
