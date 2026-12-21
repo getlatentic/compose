@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use super::gather::{gather_notes, NoteFile};
+use super::image_export::{self, CardArgs};
 use crate::export::main_thread::MainThread;
 use crate::export::{html_to_pdf, render_collection, ExportTypefaces, Section};
 
@@ -10,6 +11,10 @@ use crate::export::{html_to_pdf, render_collection, ExportTypefaces, Section};
 pub enum Format {
     Pdf,
     Html,
+    /// One note as an image card.
+    Png,
+    /// One note as an image card.
+    Jpg,
 }
 
 /// What the writer asked to export.
@@ -28,28 +33,51 @@ pub struct ExportArgs {
     /// The document's title. Defaults to the first input's name.
     #[arg(short, long)]
     pub title: Option<String>,
+    #[command(flatten)]
+    pub card: CardArgs,
 }
 
 impl ExportArgs {
     pub fn needs_main_loop(&self) -> bool {
-        self.format == Format::Pdf
+        self.format != Format::Html
     }
 }
 
-/// Combine and write; returns the path written. `host` is only used for PDF.
+/// Combine and write; returns the path written. `host` is used for PDF and images.
 pub fn run(args: &ExportArgs, host: &MainThread) -> Result<PathBuf, String> {
-    let notes = gather_notes(&args.inputs)?;
     let name = default_name(&args.inputs[0]);
-    let title = args.title.clone().unwrap_or_else(|| name.clone());
-    let html = combined_html(&notes, &title)?;
     let output = args.output.clone().unwrap_or_else(|| PathBuf::from(format!("{name}.{}", extension(args.format))));
-    let bytes = match args.format {
-        Format::Pdf => html_to_pdf(host, &html)?,
-        Format::Html => html.into_bytes(),
+    let bytes = match image_export::image_format(args.format) {
+        Some(image) => card_bytes(args, image, host)?,
+        None => document_bytes(args, &name, host)?,
     };
     crate::files::write_file_atomic(&output, &bytes)
         .map_err(|error| format!("could not write {}: {error}", output.display()))?;
     Ok(output)
+}
+
+fn document_bytes(args: &ExportArgs, name: &str, host: &MainThread) -> Result<Vec<u8>, String> {
+    if args.card.is_set() {
+        return Err("--card, --size, --quote, --background and --no-mark are for -f png or -f jpg".to_owned());
+    }
+    let notes = gather_notes(&args.inputs)?;
+    let title = args.title.clone().unwrap_or_else(|| name.to_owned());
+    let html = combined_html(&notes, &title)?;
+    match args.format {
+        Format::Html => Ok(html.into_bytes()),
+        _ => html_to_pdf(host, &html),
+    }
+}
+
+fn card_bytes(args: &ExportArgs, image: crate::export::snapshot::ImageFormat, host: &MainThread) -> Result<Vec<u8>, String> {
+    let [input] = args.inputs.as_slice() else {
+        return Err("an image card is drawn from one note; give one file".to_owned());
+    };
+    if input.is_dir() {
+        return Err("an image card is drawn from one note; give one file, not a folder".to_owned());
+    }
+    let notes = gather_notes(std::slice::from_ref(input))?;
+    image_export::render(&notes[0].path, args.title.as_deref(), &args.card, image, host)
 }
 
 fn combined_html(notes: &[NoteFile], title: &str) -> Result<String, String> {
@@ -73,6 +101,8 @@ fn extension(format: Format) -> &'static str {
     match format {
         Format::Pdf => "pdf",
         Format::Html => "html",
+        Format::Png => "png",
+        Format::Jpg => "jpg",
     }
 }
 
@@ -91,7 +121,7 @@ mod tests {
     use tempfile::tempdir;
 
     fn args(inputs: Vec<PathBuf>, output: PathBuf, format: Format) -> ExportArgs {
-        ExportArgs { inputs, output: Some(output), format, title: None }
+        ExportArgs { inputs, output: Some(output), format, title: None, card: CardArgs::default() }
     }
 
     #[test]
@@ -109,6 +139,28 @@ mod tests {
         let html = fs::read_to_string(&out).unwrap();
         let at = |needle: &str| html.find(needle).unwrap_or_else(|| panic!("{needle} missing"));
         assert!(at("<h1>c</h1>") < at("Own Title") && at("Own Title") < at("<h1>b</h1>"), "{html}");
+    }
+
+    #[test]
+    fn image_options_with_a_document_format_are_refused() {
+        let dir = tempdir().unwrap();
+        fs::write(dir.path().join("a.md"), "x").unwrap();
+        let mut asked = args(vec![dir.path().join("a.md")], dir.path().join("o.html"), Format::Html);
+        asked.card.no_mark = true;
+        assert!(run(&asked, &MainThread::new(|_| Ok(()))).is_err());
+        assert!(!dir.path().join("o.html").exists());
+    }
+
+    #[test]
+    fn a_card_is_drawn_from_one_note_not_a_folder_or_several() {
+        let dir = tempdir().unwrap();
+        fs::write(dir.path().join("a.md"), "x").unwrap();
+        fs::write(dir.path().join("b.md"), "y").unwrap();
+        let host = MainThread::new(|_| Ok(()));
+        let out = dir.path().join("o.png");
+        assert!(run(&args(vec![dir.path().to_path_buf()], out.clone(), Format::Png), &host).is_err());
+        assert!(run(&args(vec![dir.path().join("a.md"), dir.path().join("b.md")], out.clone(), Format::Png), &host).is_err());
+        assert!(!out.exists());
     }
 
     #[test]

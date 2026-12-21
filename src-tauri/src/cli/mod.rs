@@ -9,6 +9,8 @@ mod edit_commands;
 mod export_command;
 mod gather;
 mod history_commands;
+mod init_command;
+mod image_export;
 mod main_loop;
 mod note_order;
 #[cfg(test)]
@@ -32,7 +34,7 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Combine notes into one PDF (or HTML) file.
+    /// Combine notes into one PDF or HTML file, or draw one note as an image card.
     Export(export_command::ExportArgs),
     /// List the notes in a folder, in file-tree order.
     Ls(read_commands::LsArgs),
@@ -65,14 +67,16 @@ enum Command {
     /// The drafts waiting in the quick-note window.
     #[command(name = "quick-notes", subcommand)]
     QuickNotes(capture_commands::QuickNotesCommand),
+    /// Make the starter notes folder (or one you name) and register it as a workspace.
+    Init(init_command::InitArgs),
     /// The folders Compose treats as workspaces.
     #[command(subcommand)]
     Workspace(workspace_commands::WorkspaceCommand),
 }
 
-const SUBCOMMANDS: [&str; 17] = [
+const SUBCOMMANDS: [&str; 18] = [
     "export", "ls", "read", "new", "rename", "mv", "cp", "trash", "write", "mkdir", "versions", "restore",
-    "search", "index", "capture", "quick-notes", "workspace",
+    "search", "index", "capture", "quick-notes", "workspace", "init",
 ];
 
 /// Whether this launch is the command line rather than the app: its first
@@ -111,6 +115,7 @@ pub fn run(args: Vec<String>) -> ExitCode {
         Command::Index(args) => finish(with_profile(|profile| search_commands::index(profile, &args))),
         Command::Capture(args) => finish(with_profile(|profile| capture_commands::capture_from_args(profile, &args))),
         Command::QuickNotes(command) => finish(with_profile(|profile| capture_commands::quick_notes(profile, &command))),
+        Command::Init(args) => finish(with_profile(|profile| init_command::init(profile, &args))),
         Command::Workspace(command) => finish(with_profile(|profile| workspace_commands::run(profile, &command))),
     }
 }
