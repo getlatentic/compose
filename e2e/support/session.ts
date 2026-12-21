@@ -1,7 +1,7 @@
 import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, inject } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, inject } from "vitest";
 import { webkit, type Browser } from "playwright";
 import { ComposeApp, type LaunchOptions } from "./app";
 
@@ -27,6 +27,7 @@ function webkitExecutable(): string | undefined {
 export function useCompose() {
   let browser: Browser;
   const apps: ComposeApp[] = [];
+  const thisTest: ComposeApp[] = [];
 
   beforeAll(async () => {
     const expected = webkit.executablePath();
@@ -34,6 +35,17 @@ export function useCompose() {
       headless: true,
       executablePath: existsSync(expected) ? undefined : webkitExecutable(),
     });
+  });
+
+  // A command nobody serves, or an error the app reported to its own log, means
+  // a flow ran on a stand-in the suite does not know about, or hit a bug the
+  // assertions did not look at.
+  afterEach(() => {
+    for (const app of thisTest.splice(0)) {
+      expect(app.unhandled, "IPC commands neither the bridge nor a stub answered").toEqual([]);
+      const reported = app.calls.filter((call) => call.cmd === "report_client_error");
+      expect(reported, "errors the app reported to its error log").toEqual([]);
+    }
   });
 
   afterAll(async () => {
@@ -45,6 +57,7 @@ export function useCompose() {
     const baseUrl = options?.entry === "capture.html" ? inject("captureUrl") : inject("baseUrl");
     const app = await ComposeApp.launch(browser, baseUrl, options);
     apps.push(app);
+    thisTest.push(app);
     return app;
   };
 }
