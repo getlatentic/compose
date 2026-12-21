@@ -1,4 +1,3 @@
-import { expect } from "vitest";
 import type { Page } from "playwright";
 import type { ComposeApp } from "./app";
 
@@ -32,19 +31,6 @@ export async function caretToDocEnd(page: Page): Promise<void> {
 /** The markers the user sees beside list items, in order ("1.", "2.", …). */
 export async function visibleOrderedMarkers(page: Page): Promise<string[]> {
   return (await page.locator(".cm-ordered-marker").allInnerTexts()).map((text) => text.trim());
-}
-
-/** Save with ⌘S and wait until `relative` on disk satisfies `check`; returns its text. */
-export async function savedNote(app: ComposeApp, relative: string, check: (text: string) => boolean): Promise<string> {
-  await app.page.keyboard.press(`${MOD}+s`);
-  let last = "";
-  await expect
-    .poll(async () => {
-      last = await app.read(relative).catch(() => "");
-      return check(last);
-    }, { timeout: 10_000, message: () => `${relative} on disk was:\n${last}` })
-    .toBe(true);
-  return last;
 }
 
 /** Save and return what is on disk once it has stopped changing. */

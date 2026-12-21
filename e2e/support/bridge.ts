@@ -33,7 +33,7 @@ export class Bridge {
     const lines = createInterface({ input: this.child.stdout });
     this.ready = new Promise<void>((resolve) => {
       lines.on("line", (line) => {
-        const message = JSON.parse(line) as { id?: number; ready?: boolean } & Partial<Reply>;
+        const message = JSON.parse(line) as { id?: number; ready?: boolean; ok?: unknown; err?: unknown };
         if (message.ready) {
           resolve();
           return;
