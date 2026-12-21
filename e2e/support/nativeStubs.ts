@@ -39,6 +39,7 @@ const idle: Record<string, Stub> = {
   "plugin:window|set_theme": () => null,
   quick_note_folder: () => "/nonexistent/quick-note-images",
   "plugin:aptabase|track_event": () => null,
+  "plugin:updater|check": () => null,
   "plugin:opener|open_path": () => null,
   "plugin:opener|reveal_item_in_dir": () => null,
 };
