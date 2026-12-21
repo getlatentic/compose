@@ -55,7 +55,9 @@ thread and the process exits with its status. The output is the same
 
 | Command | What it does |
 | --- | --- |
-| `compose export <inputs…> [-o out.pdf] [-f pdf\|html] [-t title]` | Joins notes into one document. A folder stands for every note inside it in **file-tree order** (sub-folders first, then notes, each by name ignoring case; hidden and tool folders skipped, as in the app). Several inputs join in the order given. Each note starts on a new page and carries its title: the note's own first `# heading`, else its file name. |
+| `compose export <inputs…> [-o out.pdf] [-f pdf\|html\|png\|jpg] [-t title]` | Joins notes into one document. A folder stands for every note inside it in **file-tree order** (sub-folders first, then notes, each by name ignoring case; hidden and tool folders skipped, as in the app). Several inputs join in the order given. Each note starts on a new page and carries its title: the note's own first `# heading`, else its file name. |
+| `compose export <note> -f png\|jpg [--card cover\|quote\|page] [--size landscape\|portrait\|square\|story\|wide] [--quote text] [--background #rrggbb] [--no-mark]` | Draws one note as an image card, the app's image dialog: same card HTML, same snapshot. The words come from the note as the dialog picks them (front matter `category`, `title`, `author`, `description`, `date`, else its first heading or file name; the quote is the first paragraph unless `--quote` is given); `-t` overrides the title. The colour is a `#rrggbb` page colour with dark or light ink chosen by lightness, yellow by default. Not offered: a note's own background image and the app's chosen typeface. |
+| `compose init [folder]` | Makes the starter folder `~/Compose/notes/My Notes` (or the folder named) and registers it as a workspace, as the app's first run does. Safe to repeat. |
 | `compose ls <folder> [--json]` | The notes in a folder, in file-tree order. |
 | `compose read <note>` | Prints a note's Markdown. |
 | `compose new <folder> <title> [--stdin]` | Creates a note named after its title (numbered when the name is taken, never overwriting). |
@@ -119,9 +121,9 @@ in `lib.rs` but missing from this page. Status:
 | now | `trash` (Compose's recoverable trash, never a hard delete) | `workspace_delete_file`, `workspace_delete_folder` |
 | now | `versions`, `restore` | `workspace_list_versions`, `workspace_restore_version` |
 | now | `search`, `index` | `workspace_search_index`, `workspace_index_snapshot`, `workspace_rebuild_index` |
-| next | `init` | `workspace_create_starter` |
+| now | `init` | `workspace_create_starter` |
 | now | `capture`, `quick-notes` | `capture_save`, `quick_notes`, `quick_note_keep`, `quick_note_delete`, `quick_note_keep_image`, `quick_note_folder` |
-| next | `export -f image` | `document_export_image` |
+| now | `export -f png`, `export -f jpg` | `document_export_image` |
 | now | `workspace ls`, `workspace add`, `workspace rm` | `workspace_list`, `workspace_add`, `workspace_remove`, `workspace_status` |
 | app | `chat`, `ask` | `run_harness_stream`, `cancel_harness_run`, `spill_chat_input` |
 | app | `chat ls`, `chat show`, `chat rm` | `conversation_archive`, `conversation_delete`, `conversation_duplicate`, `conversation_list`, `conversation_load`, `conversation_load_active`, `conversation_new`, `conversation_rename`, `conversation_save` |
