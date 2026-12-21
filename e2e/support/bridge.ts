@@ -44,7 +44,10 @@ export class Bridge {
         entry.resolve("err" in message ? { err: message.err } : { ok: message.ok });
       });
     });
-    this.child.stderr.on("data", (chunk: Buffer) => process.stderr.write(`[bridge] ${chunk}`));
+    // The bridge has no window to hand the file watcher, so every scan says so. Expected.
+    createInterface({ input: this.child.stderr }).on("line", (line) => {
+      if (!line.includes("watcher manager not initialized")) process.stderr.write(`[bridge] ${line}\n`);
+    });
     this.child.on("exit", (code) => {
       this.failure = new Error(`e2e-bridge exited with code ${code}`);
       for (const entry of this.pending.values()) entry.reject(this.failure);

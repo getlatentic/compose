@@ -6,6 +6,10 @@ import { Bridge } from "./bridge";
 import { nativeStub } from "./nativeStubs";
 import { TAURI_SHIM } from "./tauriShim";
 
+interface E2eWindow {
+  __e2e: { menuLabels(): string[]; chooseMenuItem(label: string): void };
+}
+
 export interface LaunchOptions {
   /** Notes to create in the throwaway workspace, by relative path. */
   files?: Record<string, string>;
@@ -66,6 +70,30 @@ export class ComposeApp {
     return reply;
   }
 
+  /** Right-click a tree row and choose `label` from the native menu it opens. */
+  async chooseFromRowMenu(row: ReturnType<Page["locator"]>, label: string): Promise<void> {
+    await row.click({ button: "right" });
+    await this.page.waitForFunction(
+      (wanted) => (window as unknown as E2eWindow).__e2e.menuLabels().includes(wanted),
+      label,
+    );
+    await this.page.evaluate((wanted) => (window as unknown as E2eWindow).__e2e.chooseMenuItem(wanted), label);
+  }
+
+  /** The tree row for a note or folder. */
+  row(name: string) {
+    return this.page.getByRole("navigation", { name: "Files" }).getByRole("button", { name, exact: true });
+  }
+
+  /** Trashed copies of notes, under the private profile (never in the workspace). */
+  async trashed(): Promise<string[]> {
+    const trash = join(this.root, "profile", "data", "trash");
+    const vaults = await readdir(trash).catch(() => [] as string[]);
+    const names: string[] = [];
+    for (const vault of vaults) names.push(...(await readdir(join(trash, vault))));
+    return names.sort();
+  }
+
   /** Whether `relative` exists in the workspace on disk. */
   async exists(relative: string): Promise<boolean> {
     return stat(join(this.workspaceDir, relative)).then(() => true, () => false);
@@ -90,4 +118,9 @@ export class ComposeApp {
     this.bridge.close();
     await rm(this.root, { recursive: true, force: true });
   }
+}
+
+/** Dialog helpers shared by the file-tree flows. */
+export function modal(page: Page) {
+  return page.locator(".cds--modal.is-visible");
 }
