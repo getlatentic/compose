@@ -8,6 +8,8 @@ mod export_command;
 mod gather;
 mod main_loop;
 mod note_order;
+#[cfg(test)]
+mod parity_tests;
 mod read_commands;
 
 use clap::{Parser, Subcommand};
