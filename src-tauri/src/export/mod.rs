@@ -12,9 +12,12 @@
 //! outside any workspace, through the external-files registry; the destination
 //! is a user-chosen save location outside the vault.
 
-mod card;
+pub(crate) mod card;
+pub(crate) mod card_content;
+pub(crate) mod card_image;
 pub mod card_commands;
 mod fonts;
+pub(crate) mod main_thread;
 mod html;
 mod mermaid;
 #[cfg(target_os = "macos")]
@@ -23,11 +26,13 @@ mod paged;
 mod pdf;
 mod print;
 mod share;
-mod snapshot;
+pub(crate) mod snapshot;
 mod typeface;
 
 use crate::document_kind::DocumentKind;
-use typeface::ExportTypefaces;
+pub(crate) use html::{render_collection, Section};
+pub(crate) use pdf::html_to_pdf;
+pub(crate) use typeface::ExportTypefaces;
 use crate::external::ExternalFilesRegistry;
 use crate::workspace::WorkspaceRegistry;
 use serde::{Deserialize, Serialize};
@@ -85,7 +90,7 @@ pub fn document_export_pdf(
     let destination = check_destination(&destination_path, "PDF")?;
     let source = resolve_for(&app, &document)?;
     let document_html = document_html(&source, &content, mermaid_svgs, &typefaces.unwrap_or_default());
-    let pdf_bytes = pdf::html_to_pdf(&app, &document_html)?;
+    let pdf_bytes = pdf::html_to_pdf(&main_thread::MainThread::of_app(&app), &document_html)?;
     crate::files::write_file_atomic(destination, &pdf_bytes)
         .map_err(|error| format!("Could not save the PDF: {error}"))?;
     Ok(ExportArtifact {
@@ -150,7 +155,7 @@ pub fn document_print(
 ) -> Result<bool, String> {
     let source = resolve_for(&app, &document)?;
     let document_html = document_html(&source, &content, mermaid_svgs, &typefaces.unwrap_or_default());
-    print::print_html(&app, &document_html)
+    print::print_html(&main_thread::MainThread::of_app(&app), &document_html)
 }
 
 /// [`resolve_document`] against the app's own registries.

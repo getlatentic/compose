@@ -19,6 +19,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
+mod collection;
 mod images;
 mod math;
 mod preprocess;
@@ -27,6 +28,7 @@ mod tests;
 
 use super::mermaid::{MermaidRenderer, MERMAID_LANG};
 use super::typeface::ExportTypefaces;
+pub(crate) use collection::{render_collection, Section};
 pub(in crate::export) use images::inline_local_images;
 use math::render_math_to_mathml;
 use preprocess::preprocess_markdown;
@@ -213,6 +215,7 @@ th, td { border: 1px solid #d8d8d8; padding: 0.45em 0.7em; text-align: left; ver
 th { background: #f3f3f3; font-weight: 600; }
 img { max-width: 100%; height: auto; }
 hr { border: none; border-top: 1px solid #e2e2e2; margin: 1.6em 0; }
+section.note + section.note { break-before: page; }
 ul.contains-task-list { list-style: none; padding-left: 1em; }
 .task-list-item input { margin-right: 0.5em; }
 math { font-size: 1.05em; }

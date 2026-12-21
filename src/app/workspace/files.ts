@@ -249,3 +249,22 @@ export function dismissBufferConflict(
     },
   };
 }
+
+/** The workspace with new notes and folders in its lists, each once: the
+ *  watcher may have added some of them already. */
+export function addTreeEntries(
+  workspace: Workspace,
+  added: { files: readonly WorkspaceFileEntry[]; folders: readonly string[] },
+): Workspace {
+  const known = new Set(workspace.files.map((entry) => entry.relativePath));
+  const files = added.files.filter((entry) => !known.has(entry.relativePath));
+  const folders = added.folders.filter((folder) => !workspace.folders.includes(folder));
+  if (files.length === 0 && folders.length === 0) {
+    return workspace;
+  }
+  return {
+    ...workspace,
+    files: [...workspace.files, ...files].sort((a, b) => a.relativePath.localeCompare(b.relativePath)),
+    folders: [...workspace.folders, ...folders].sort((a, b) => a.localeCompare(b)),
+  };
+}

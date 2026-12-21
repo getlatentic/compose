@@ -35,7 +35,7 @@
 //! ## Threading
 //!
 //! `WKWebView`, `NSWindow`, and `NSPrintOperation` are main-thread-only, so the
-//! load and the run happen inside `AppHandle::run_on_main_thread`. The async run
+//! load and the run happen inside `MainThread::run`. The async run
 //! returns immediately and reports the outcome via a delegate callback; the
 //! worker thread (the async command) only waits on a channel for that result.
 
@@ -65,8 +65,8 @@ mod imp {
     use std::ptr::null_mut;
     use std::sync::mpsc::{channel, Sender};
     use std::time::{Duration, Instant};
-    use tauri::{AppHandle, Manager};
 
+    use super::super::main_thread::MainThread;
     use super::super::offscreen::{self, rect, Page, Readiness};
     use super::{PAGE_HEIGHT, PAGE_MARGIN, PAGE_WIDTH};
 
@@ -134,7 +134,7 @@ mod imp {
                 // job drops the `Retained<RunDelegate>` it holds.
                 let job_id = self.ivars().job_id;
                 let tx = self.ivars().tx.borrow_mut().take();
-                let _ = self.ivars().app.run_on_main_thread(move || {
+                let _ = self.ivars().app.run(move || {
                     let outcome = finish_job(job_id, success);
                     if let Some(tx) = tx {
                         let _ = tx.send(outcome);
@@ -148,7 +148,7 @@ mod imp {
         job_id: u64,
         /// Hops the completion back to the main thread — the print op may call
         /// back on a thread it spawned, and the job map is main-thread-only.
-        app: AppHandle,
+        app: MainThread,
         tx: RefCell<Option<Sender<Result<Output, String>>>>,
     }
 
@@ -156,7 +156,7 @@ mod imp {
         fn new(
             mtm: MainThreadMarker,
             job_id: u64,
-            app: AppHandle,
+            app: MainThread,
             tx: Sender<Result<Output, String>>,
         ) -> Retained<Self> {
             let this = Self::alloc(mtm).set_ivars(RunDelegateIvars {
@@ -195,7 +195,7 @@ mod imp {
     /// Render `html` offscreen and run an `NSPrintOperation` over it per
     /// `config`, blocking the calling (worker) thread until the run completes
     /// or the load times out.
-    pub fn run(app: &AppHandle, html: &str, config: PrintInfoConfig) -> Result<Output, String> {
+    pub fn run(app: &MainThread, html: &str, config: PrintInfoConfig) -> Result<Output, String> {
         let page = offscreen::open(app, html.to_owned(), PAPER)?;
         if let Err(error) = offscreen::wait_until_ready(app, page, Readiness::Loaded, Instant::now() + LOAD_TIMEOUT) {
             offscreen::close(app, page);
@@ -222,13 +222,6 @@ mod imp {
         }
     }
 
-    /// The visible main window, which the print sheet attaches to so it
-    /// appears on screen rather than on the offscreen page. Main thread only.
-    fn main_window(app: &AppHandle) -> Option<Retained<NSWindow>> {
-        let ptr = app.get_webview_window("main")?.ns_window().ok()?;
-        unsafe { Retained::retain(ptr.cast::<NSWindow>()) }
-    }
-
     /// On the main thread: configure the operation and launch it
     /// asynchronously; the delegate reports the outcome and retires the job.
     fn launch(
@@ -236,14 +229,14 @@ mod imp {
         page_id: u64,
         page: &Page,
         config: PrintInfoConfig,
-        app: AppHandle,
+        app: MainThread,
         tx: Sender<Result<Output, String>>,
     ) {
         let save_path = match &config {
             PrintInfoConfig::SaveToPdf { path } => Some(path.clone()),
             PrintInfoConfig::ShowPanel => None,
         };
-        let main_window = main_window(&app);
+        let main_window = app.sheet_window();
         let delegate = RunDelegate::new(mtm, page_id, app, tx);
         JOBS.with(|jobs| jobs.borrow_mut().insert(page_id, Job { config, _delegate: delegate.clone() }));
         let modal_window: &NSWindow = main_window.as_deref().unwrap_or(&page.window);

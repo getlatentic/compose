@@ -225,13 +225,60 @@ export async function deleteFile(workspaceId: string, relativePath: string): Pro
   await invokeFile<null>("workspace_delete_file", { workspaceId, relativePath });
 }
 
-/** Move a folder and its contents to the trash (recoverable). No-op in the
- *  browser preview. */
-export async function deleteFolder(workspaceId: string, relativePath: string): Promise<void> {
+/** What a duplicate made: the copy's path, and the notes and folders it adds
+ *  to the tree. */
+export interface DuplicatedItem {
+  relativePath: string;
+  files: WorkspaceFileEntry[];
+  folders: string[];
+}
+
+/** Copy a note, or a folder with everything in it, beside itself as
+ *  `<name> copy`. Null in the browser preview, which has no real filesystem. */
+export async function duplicatePath(workspaceId: string, relativePath: string): Promise<DuplicatedItem | null> {
   if (!isTauriRuntime()) {
-    return;
+    return null;
   }
-  await invokeFile<null>("workspace_delete_folder", { workspaceId, relativePath });
+  return invokeFile<DuplicatedItem>("workspace_duplicate", { workspaceId, relativePath });
+}
+
+/** Move a folder, with everything in it, to `toRelative`. Refused when that
+ *  name is taken or lies inside the folder. False in the browser preview. */
+export async function moveFolder(workspaceId: string, fromRelative: string, toRelative: string): Promise<boolean> {
+  if (!isTauriRuntime()) {
+    return false;
+  }
+  await invokeFile<void>("workspace_move_folder", { workspaceId, fromRelative, toRelative });
+  return true;
+}
+
+/** Move a folder and its contents to the trash (recoverable). Returns the name
+ *  it took there, which {@link restoreFolder} takes to put it back; null in the
+ *  browser preview. */
+export async function deleteFolder(workspaceId: string, relativePath: string): Promise<string | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+  return invokeFile<string>("workspace_delete_folder", { workspaceId, relativePath });
+}
+
+/** Put a trashed folder back at `relativePath`. Refused when that name is
+ *  taken again, so nothing made since the delete is replaced. */
+export async function restoreFolder(
+  workspaceId: string,
+  relativePath: string,
+  trashedName: string,
+): Promise<void> {
+  await invokeFile<null>("workspace_restore_folder", { workspaceId, relativePath, trashedName });
+}
+
+/** How many files under a folder are not notes: what its delete takes along
+ *  besides the notes the tree lists. Zero in the browser preview. */
+export async function countOtherFiles(workspaceId: string, relativePath: string): Promise<number> {
+  if (!isTauriRuntime()) {
+    return 0;
+  }
+  return invokeFile<number>("workspace_count_other_files", { workspaceId, relativePath });
 }
 
 export function _resetFallbackForTests() {

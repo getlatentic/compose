@@ -143,6 +143,10 @@ export interface WorkspaceState {
   createFolder: (relativePath: string) => Promise<void>;
   /** Move a folder + its contents to trash and prune all state under it. */
   deleteFolder: (folderPath: string) => Promise<void>;
+  /** Copy a note, or a folder with everything in it, beside itself as `<name> copy`. */
+  duplicatePath: (relativePath: string) => Promise<void>;
+  /** Move a folder, with everything in it, into `intoFolder` ("" is the workspace's top). */
+  moveFolder: (folderPath: string, intoFolder: string) => Promise<void>;
   /**
    * Directory a plain "New note" lands in — set by selecting a folder (or a
    * file → its parent) in the tree. `""` = workspace root. Both the sidebar
@@ -203,6 +207,8 @@ export interface WorkspaceState {
   rebuildWorkspaceIndex: (workspaceId?: string) => Promise<void>;
   removeWorkspace: (workspaceId: string) => void;
   renameActiveFile: (toRelativePath: string) => Promise<void>;
+  /** Rename or move one file of the active workspace by its path. */
+  renameFile: (fromRelativePath: string, toRelativePath: string) => Promise<void>;
   saveActiveFile: (options?: { implicit?: boolean }) => Promise<void>;
   /** Flush the active editor and write every dirty buffer (all workspaces, incl.
    *  background tabs) — the flush-on-quit that keeps closing the app from

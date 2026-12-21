@@ -21,9 +21,10 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
-use tauri::AppHandle;
 
 use block2::RcBlock;
+
+use super::main_thread::MainThread;
 
 /// Far enough offscreen that the host window never flickers into view.
 const OFFSCREEN_ORIGIN: f64 = -100_000.0;
@@ -64,10 +65,10 @@ fn next_id() -> u64 {
 
 /// Start drawing `html` in a page `size` points large; returns its id once
 /// the page exists. Blocks the calling (worker) thread.
-pub fn open(app: &AppHandle, html: String, size: CGSize) -> Result<u64, String> {
+pub fn open(app: &MainThread, html: String, size: CGSize) -> Result<u64, String> {
     let id = next_id();
     let (tx, rx) = channel();
-    app.run_on_main_thread(move || {
+    app.run(move || {
         let Some(mtm) = MainThreadMarker::new() else {
             let _ = tx.send(Err("the page was not opened on the main thread".to_owned()));
             return;
@@ -100,7 +101,7 @@ fn new_page(mtm: MainThreadMarker, html: &str, size: CGSize) -> Page {
 
 /// Wait until the page is `readiness` ready, or fail at `deadline` (the page
 /// stays open; the caller closes it).
-pub fn wait_until_ready(app: &AppHandle, id: u64, readiness: Readiness, deadline: Instant) -> Result<(), String> {
+pub fn wait_until_ready(app: &MainThread, id: u64, readiness: Readiness, deadline: Instant) -> Result<(), String> {
     loop {
         if is_ready(app, id, readiness) {
             return Ok(());
@@ -112,9 +113,9 @@ pub fn wait_until_ready(app: &AppHandle, id: u64, readiness: Readiness, deadline
     }
 }
 
-fn is_ready(app: &AppHandle, id: u64, readiness: Readiness) -> bool {
+fn is_ready(app: &MainThread, id: u64, readiness: Readiness) -> bool {
     let (tx, rx) = channel();
-    let asked = app.run_on_main_thread(move || {
+    let asked = app.run(move || {
         let webview = PAGES.with(|pages| pages.borrow().get(&id).map(|page| Retained::clone(&page.webview)));
         let Some(webview) = webview.filter(|webview| !unsafe { webview.isLoading() }) else {
             let _ = tx.send(false);
@@ -144,11 +145,11 @@ fn ask_marked_ready(webview: &WKWebView, tx: std::sync::mpsc::Sender<bool>) {
 /// Run `work` on the main thread with the open page, or with `None` when it
 /// has been closed.
 pub fn with_page(
-    app: &AppHandle,
+    app: &MainThread,
     id: u64,
     work: impl FnOnce(MainThreadMarker, Option<&Page>) + Send + 'static,
 ) -> Result<(), String> {
-    app.run_on_main_thread(move || {
+    app.run(move || {
         let Some(mtm) = MainThreadMarker::new() else {
             return;
         };
@@ -160,8 +161,8 @@ pub fn with_page(
 }
 
 /// Release the page and its window. Call from any thread.
-pub fn close(app: &AppHandle, id: u64) {
-    if app.run_on_main_thread(move || close_on_main_thread(id)).is_err() {
+pub fn close(app: &MainThread, id: u64) {
+    if app.run(move || close_on_main_thread(id)).is_err() {
         eprintln!("offscreen page {id} could not be closed: the main thread is gone");
     }
 }

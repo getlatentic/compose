@@ -116,7 +116,7 @@ impl ReviewSessionStore {
 
     /// Drop a run's review state — the clone sandbox (removing it from disk)
     /// and the snapshot baseline. Idempotent; a run only ever set one.
-    fn close(&self, run_id: &str) {
+    pub fn close(&self, run_id: &str) {
         if let Ok(mut guard) = self.sessions.lock() {
             guard.remove(run_id);
         }

@@ -30,7 +30,7 @@ impl ImageFormat {
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn render(_app: &tauri::AppHandle, _html: &str, _size: (u32, u32), _format: ImageFormat) -> Result<Vec<u8>, String> {
+pub fn render(_app: &super::main_thread::MainThread, _html: &str, _size: (u32, u32), _format: ImageFormat) -> Result<Vec<u8>, String> {
     Err("Image export is only supported on macOS in this build.".to_string())
 }
 
@@ -52,8 +52,8 @@ mod imp {
     use std::ptr::null_mut;
     use std::sync::mpsc::{channel, Sender};
     use std::time::{Duration, Instant};
-    use tauri::AppHandle;
 
+    use super::super::main_thread::MainThread;
     use super::super::offscreen::{self, rect, Page, Readiness};
     use super::ImageFormat;
 
@@ -68,7 +68,7 @@ mod imp {
 
     /// Draw `html` at `size` CSS pixels and return it encoded as `format`,
     /// exactly `size` pixels. Blocks the calling (worker) thread.
-    pub fn render(app: &AppHandle, html: &str, size: (u32, u32), format: ImageFormat) -> Result<Vec<u8>, String> {
+    pub fn render(app: &MainThread, html: &str, size: (u32, u32), format: ImageFormat) -> Result<Vec<u8>, String> {
         let deadline = Instant::now() + TIMEOUT;
         let page = offscreen::open(app, html.to_owned(), points(size))?;
         let result = draw(app, page, size, format, deadline);
@@ -76,7 +76,7 @@ mod imp {
         result
     }
 
-    fn draw(app: &AppHandle, page: u64, size: (u32, u32), format: ImageFormat, deadline: Instant) -> Result<Vec<u8>, String> {
+    fn draw(app: &MainThread, page: u64, size: (u32, u32), format: ImageFormat, deadline: Instant) -> Result<Vec<u8>, String> {
         offscreen::wait_until_ready(app, page, Readiness::MarkedReady, deadline)?;
         let (tx, rx) = channel();
         offscreen::with_page(app, page, move |mtm, page| match page {

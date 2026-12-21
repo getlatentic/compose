@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use tauri::{AppHandle, Manager};
 
-use super::{card, check_destination, html, resolve_for, share, snapshot, ExportArtifact, ExportFormat};
+use super::{card, card_image, check_destination, resolve_for, share, snapshot, ExportArtifact, ExportFormat};
 
 /// The card's HTML, for the export dialog's live preview: the same document
 /// [`document_export_image`] draws.
@@ -53,18 +53,18 @@ pub fn card_share(
 }
 
 fn render_card(spec: &card::CardSpec, app: &AppHandle, format: snapshot::ImageFormat) -> Result<Vec<u8>, String> {
-    snapshot::render(app, &card_document(spec, app), spec.size.pixels(), format)
+    card_image::render(&super::main_thread::MainThread::of_app(app), spec, backgrounds_dir(app).as_deref(), note_dir(spec, app).as_deref(), format)
 }
 
 /// The card's HTML with the note's own images inlined beside it, when the
 /// card says which note it is and Compose may read it.
 fn card_document(spec: &card::CardSpec, app: &AppHandle) -> String {
-    let html = card::card_html(spec, backgrounds_dir(app).as_deref());
-    let source = spec.document.as_ref().and_then(|document| resolve_for(app, document).ok());
-    match source.as_deref().and_then(Path::parent) {
-        Some(dir) => html::inline_local_images(&html, dir),
-        None => html,
-    }
+    card_image::document(spec, backgrounds_dir(app).as_deref(), note_dir(spec, app).as_deref())
+}
+
+fn note_dir(spec: &card::CardSpec, app: &AppHandle) -> Option<PathBuf> {
+    let source = spec.document.as_ref().and_then(|document| resolve_for(app, document).ok())?;
+    source.parent().map(Path::to_path_buf)
 }
 
 /// Write `png` into the cache folder for the share sheet, replacing the last
