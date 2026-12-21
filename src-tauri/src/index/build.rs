@@ -30,9 +30,23 @@ pub(crate) fn build_workspace_snapshot(
     workspace_id: String,
 ) -> Result<WorkspaceIndexSnapshot, String> {
     let started = Instant::now();
-    let root = registry.workspace_root(&workspace_id)?;
+    let (root, entries) = sync_inventory(registry, metadata, &workspace_id)?;
+    let doc_ids = metadata.document_ids_by_path(&workspace_id)?;
+    let documents = read_documents(&root, entries, &doc_ids, MissingId::Skip, &workspace_id);
+    Ok(build_snapshot(workspace_id, documents, started.elapsed().as_millis(), now_ms()))
+}
+
+/// Scan the workspace and bring the document inventory in the metadata store
+/// up to date: every note on disk has a document id afterwards. Returns the
+/// root and the notes found.
+pub(crate) fn sync_inventory(
+    registry: &WorkspaceRegistry,
+    metadata: &MetadataStore,
+    workspace_id: &str,
+) -> Result<(std::path::PathBuf, Vec<WorkspaceFileEntry>), String> {
+    let root = registry.workspace_root(workspace_id)?;
     let entries = scan_markdown_files(&root).map_err(file_error_message)?;
-    ensure_vault_metadata(metadata, &workspace_id, &root).map_err(file_error_message)?;
+    ensure_vault_metadata(metadata, workspace_id, &root).map_err(file_error_message)?;
     let inventory = document_inventory_for_entries(&root, &entries);
     if !inventory.skipped.is_empty() {
         eprintln!(
@@ -40,10 +54,8 @@ pub(crate) fn build_workspace_snapshot(
             inventory.skipped.len()
         );
     }
-    metadata.sync_documents_retaining(&workspace_id, inventory.entries, &inventory.skipped)?;
-    let doc_ids = metadata.document_ids_by_path(&workspace_id)?;
-    let documents = read_documents(&root, entries, &doc_ids, MissingId::Skip, &workspace_id);
-    Ok(build_snapshot(workspace_id, documents, started.elapsed().as_millis(), now_ms()))
+    metadata.sync_documents_retaining(workspace_id, inventory.entries, &inventory.skipped)?;
+    Ok((root, entries))
 }
 
 /// The same snapshot for a caller that only reads it (search): nothing is

@@ -9,7 +9,7 @@
 
 mod build;
 
-pub(crate) use build::{build_workspace_snapshot, read_only_snapshot};
+pub(crate) use build::{build_workspace_snapshot, read_only_snapshot, sync_inventory};
 
 use crate::db::{
     MetadataStore, SearchBacklinkRecord, SearchFrontmatterRecord, SearchGraphEdgeRecord,
