@@ -59,6 +59,21 @@ thread and the process exits with its status. The output is the same
 | `compose ls <folder> [--json]` | The notes in a folder, in file-tree order. |
 | `compose read <note>` | Prints a note's Markdown. |
 | `compose new <folder> <title> [--stdin]` | Creates a note named after its title (numbered when the name is taken, never overwriting). |
+| `compose rename <path> <name>` | Renames a note (extension kept) or a folder in place. |
+| `compose mv <path> <folder>` | Moves a note or folder into a folder of the same workspace. |
+| `compose cp <path>` | Copies beside the original as `<name> copy`, like Duplicate in the tree. Prints the copy's path. |
+| `compose trash <paths…>` | Moves notes or folders to Compose's recoverable trash. |
+
+`rename`, `mv`, `cp` and `trash` call the same functions as the app's commands
+(`rename_note`, `move_folder_and_documents`, `duplicate`, `trash_note`,
+`trash_folder`), against the app's own profile (`~/Library/Application
+Support/<bundle id>`): version history follows a renamed note, and a trashed
+note is restorable from the app. The path must be inside a workspace
+registered in the app; otherwise the command refuses and says to add the
+folder there first. All paths are checked before the first `trash` change.
+These commands read the workspace list and write to the metadata database
+while the app may be running; SQLite runs in WAL mode with a 5 s busy timeout,
+and the app's file watcher picks the change up.
 
 Known limits of `export`: mermaid diagrams are drawn by the front end, so they
 export as source code blocks; the typeface is the default (Latin Modern), not
@@ -83,8 +98,8 @@ in `lib.rs` but missing from this page. Status:
 | now | `new` | `workspace_create_file` |
 | next | `write` | `workspace_write_file`, `workspace_write_binary_file`, `external_write_file` |
 | next | `mkdir` | `workspace_create_folder` |
-| next | `rename`, `mv`, `cp` | `workspace_rename_file`, `workspace_move_folder`, `workspace_duplicate` |
-| next | `trash` (to the Trash, never a hard delete) | `workspace_delete_file`, `workspace_delete_folder` |
+| now | `rename`, `mv`, `cp` | `workspace_rename_file`, `workspace_move_folder`, `workspace_duplicate` |
+| now | `trash` (Compose's recoverable trash, never a hard delete) | `workspace_delete_file`, `workspace_delete_folder` |
 | next | `versions`, `restore` | `workspace_list_versions`, `workspace_restore_version` |
 | next | `search`, `index` | `workspace_search_index`, `workspace_index_snapshot`, `workspace_rebuild_index` |
 | next | `init` | `workspace_create_starter` |
