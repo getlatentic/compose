@@ -22,6 +22,7 @@ use harness::CLAUDE_HARNESS_ID;
 use crate::db::MetadataStore;
 use crate::harness::chat_event::{run_event_to_chat, ChatEvent};
 use crate::harness::compose_tools::{self, ToolHost, ToolScope};
+use crate::harness::connectors;
 use crate::harness::read_only;
 use crate::harness::registry::{compose_harness_by_id, compose_harness_for_run};
 use crate::harness::{ApprovalMode, ChatMode};
@@ -552,10 +553,11 @@ fn tuning_for(request: &HarnessRunRequest) -> RunTuning {
     }
 }
 
-/// The request's tuning under Compose's own rules: a question only reads, and
-/// Claude may call the tools Compose serves it.
+/// The request's tuning under Compose's own rules: none of the user's
+/// connectors, a question only reads, and Claude may call Compose's tools.
 fn run_tuning(request: &HarnessRunRequest, harness_id: &str, mode: RunMode, serves_tools: bool) -> RunTuning {
     let mut tuning = tuning_for(request);
+    connectors::hide(harness_id, &connectors::codex_config(), &mut tuning.extra_args);
     if mode == RunMode::Ask {
         read_only::restrict(harness_id, &mut tuning.extra_args);
     }
@@ -663,7 +665,8 @@ mod tests {
         assert!(asked.ends_with("--allowedTools Read,Glob,Grep,WebSearch,WebFetch,mcp__compose"), "{asked}");
 
         let edit = run_tuning(&request, CLAUDE_HARNESS_ID, RunMode::Edit, false).extra_args;
-        assert_eq!(edit, request.extra_args);
+        assert_eq!(edit, ["--permission-mode", "bypassPermissions", "--strict-mcp-config"]);
+        assert!(asked.contains("--strict-mcp-config"), "{asked}");
     }
 
     #[test]

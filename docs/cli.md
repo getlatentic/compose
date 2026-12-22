@@ -83,9 +83,8 @@ it print a path, an example), and tests keep the two in step. Exit codes: 0
 done, 1 failed, 2 not a command or its arguments, 3 what was named is not there
 or means more than one thing.
 
-The in-app chat agents are not given the `compose` command: their edit runs
-auto-accept file edits only, and a command writing to a real path would skip the
-review of their changes. They are offered tools instead
+The in-app chat agents are not given the `compose` command: a command writing to
+a real path would skip the review of their changes. They are offered tools instead
 (`src-tauri/src/harness/compose_tools/`), named `compose`: `note_ls`,
 `note_read`, `note_versions`, `workspace_search`, `chat_ls`, `chat_show`,
 `comment_ls` and `export_pdf`. All are scoped to the chat's workspace and take
@@ -94,6 +93,11 @@ over an existing file, and is offered in read-only chats too. Claude Code,
 Ollama, OpenRouter and custom OpenAI-compatible agents get them; Codex and ACP
 agents cannot be offered host tools by the harness library. `compose ask` offers
 the same set.
+
+A chat also gets none of the user's own connectors: Claude runs with
+`--strict-mcp-config`; Codex runs with its apps, plugins and configured MCP
+servers switched off. A read-only chat (Ask) is further held to reading:
+Claude gets reading tools only, Codex its read-only sandbox.
 
 ## Parity inventory
 
