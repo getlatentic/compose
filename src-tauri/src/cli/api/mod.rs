@@ -27,6 +27,28 @@ pub enum ApiCommand {
     },
 }
 
+/// The methods a person has a shorter command for.
+const SHORT: [(&str, &str); 6] = [
+    ("note.ls", "ls"),
+    ("note.read", "read"),
+    ("note.new", "new"),
+    ("note.export", "export"),
+    ("workspace.search", "search"),
+    ("chat.ask", "ask"),
+];
+
+/// The method's example as a person would type it.
+pub fn terminal_words(method: &Method, command: &clap::Command) -> Vec<String> {
+    let mut words = vec!["compose".to_owned()];
+    match SHORT.iter().find(|(name, _)| *name == method.name) {
+        Some((_, short)) => words.push((*short).to_owned()),
+        None => words.extend(method.name.split('.').map(str::to_owned)),
+    }
+    let given: Map<String, Value> = serde_json::from_str(method.example).expect("every example is a JSON object");
+    words.extend(params::typed(command, &given));
+    words
+}
+
 /// The command a method runs.
 fn command_of(method: &Method) -> clap::Command {
     let (resource, verb) = method.name.split_once('.').expect("a method is resource.verb");
@@ -73,7 +95,7 @@ pub fn describe(name: &str) -> Result<String, String> {
         "method": method.name,
         "does": about(&command),
         "changes_things": method.effect == methods::Effect::Write,
-        "params": params::schema(&command),
+        "params": params::schema(&command, method.needs),
         "example": { "call": format!("compose api call {} '{}'", method.name, method.example), "params": example },
     });
     serde_json::to_string_pretty(&described).map_err(|error| error.to_string())
@@ -83,6 +105,9 @@ pub fn describe(name: &str) -> Result<String, String> {
 pub fn command_line(name: &str, params: &str) -> Result<Vec<String>, String> {
     let method = known(name)?;
     let given: Map<String, Value> = serde_json::from_str(params).map_err(|error| format!("parameters must be a JSON object: {error}"))?;
+    if let Some(missing) = method.needs.iter().find(|need| !given.contains_key(**need)) {
+        return Err(format!("{name} needs the parameter {missing:?}"));
+    }
     let command = command_of(method);
     let (resource, verb) = method.name.split_once('.').expect("a method is resource.verb");
     let mut line = vec!["compose".to_owned(), resource.to_owned(), verb.to_owned()];
