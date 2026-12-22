@@ -10,6 +10,7 @@ use comrak::nodes::{AstNode, ListType, NodeValue};
 use spans::{clean, width, wrap, Span, Style, BREAK};
 
 const CYAN: u8 = 36;
+const MAGENTA: u8 = 35;
 const YELLOW: u8 = 33;
 /// Containers never squeeze their content narrower than this.
 const MIN_WIDTH: usize = 20;
@@ -78,16 +79,21 @@ impl Renderer {
         wrap(spans, columns).iter().map(|line| line.paint(self.colour)).collect()
     }
 
+    /// The top two levels are underlined by the terminal, which sits against
+    /// the words; a row of line characters leaves a gap. With no styles to tell
+    /// a heading from a paragraph it keeps its `#`s.
     fn heading<'a>(&self, node: &'a AstNode<'a>, level: u8, columns: usize) -> Vec<String> {
-        let style = Style { bold: true, colour: (level <= 2).then_some(CYAN), underline: level == 3, ..Style::default() };
-        let lines = wrap(&self.inline(node, style), columns);
-        let longest = lines.iter().map(|line| line.width).max().unwrap_or(0);
-        let mut out: Vec<String> = lines.iter().map(|line| line.paint(self.colour)).collect();
-        if level <= 2 {
-            let rule = if level == 1 { "═" } else { "─" };
-            out.push(Style { colour: Some(CYAN), ..Style::default() }.paint(&rule.repeat(longest), self.colour));
+        let colour = match level {
+            1 => Some(MAGENTA),
+            2 => Some(CYAN),
+            _ => None,
+        };
+        let style = Style { bold: true, underline: level <= 2, colour, ..Style::default() };
+        let mut spans = self.inline(node, style);
+        if !self.colour {
+            spans.insert(0, Span { text: format!("{} ", "#".repeat(level.into())), style });
         }
-        out
+        self.wrapped(&spans, columns)
     }
 
     fn quote<'a>(&self, node: &'a AstNode<'a>, columns: usize) -> Vec<String> {
@@ -194,8 +200,15 @@ mod tests {
 
     #[test]
     fn headings_paragraphs_and_marks_read_without_their_syntax() {
-        assert_eq!(plain("# Title\n\nSome **bold** and *soft* `code`."), "Title\n═════\n\nSome bold and soft code.");
-        assert_eq!(plain("## Two\n### Three"), "Two\n───\n\nThree");
+        assert_eq!(plain("# Title\n\nSome **bold** and *soft* `code`."), "# Title\n\nSome bold and soft code.");
+    }
+
+    #[test]
+    fn a_heading_takes_one_line_and_the_top_two_are_underlined_by_the_terminal() {
+        assert_eq!(render("# One", 40, true), "\x1b[1;4;35mOne\x1b[0m");
+        assert_eq!(render("## Two", 40, true), "\x1b[1;4;36mTwo\x1b[0m");
+        assert_eq!(render("### Three", 40, true), "\x1b[1mThree\x1b[0m");
+        assert_eq!(plain("## Two\n### Three"), "## Two\n\n### Three");
     }
 
     #[test]
