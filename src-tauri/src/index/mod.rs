@@ -5,11 +5,17 @@
 //! the browser can run the exact same code compiled to WASM. This module
 //! is the platform shell: it scans the real folder off disk, calls the
 //! core, mirrors the result into SQLite for durable search metadata, and
-//! caches the snapshot in memory for `workspace_search_index`.
+//! caches the snapshot in memory for `workspace_search_index`. A process
+//! without that snapshot searches through [`search_workspace`], which keeps a
+//! cache on disk.
 
 mod build;
+mod disk_search;
+mod grams;
+mod note_cache;
 
-pub(crate) use build::{build_workspace_snapshot, read_only_snapshot, sync_inventory};
+pub(crate) use build::{build_workspace_snapshot, sync_inventory};
+pub(crate) use disk_search::search_workspace;
 
 use crate::db::{
     MetadataStore, SearchBacklinkRecord, SearchFrontmatterRecord, SearchGraphEdgeRecord,

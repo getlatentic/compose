@@ -109,9 +109,12 @@ These commands read the workspace list and write to the metadata database
 while the app may be running; SQLite runs in WAL mode with a 5 s busy timeout,
 and the app's file watcher picks the change up.
 
-The index lives in memory, so each `search` reads every note: 5,000 notes
-(20 MB) take 1.3 s in a debug build. `index` also syncs the document inventory
-(about 5 s for the same folder), which is the app's own rebuild.
+`search` keeps a cache in Compose's data folder (`vaults/<id>/search.db`, about
+the size of the notes; safe to delete). Each call lists the folder and reads only
+the notes that changed. The first search of a workspace builds the cache: about
+1 s of CPU for 2,000 notes (16 MB) and 6 s for 10,000 (78 MB) in a release
+build, after which a search takes 35 ms and 90 ms. `index` reads every note and
+syncs the document inventory, which is the app's own rebuild.
 
 Known limits of `export`: mermaid diagrams are drawn by the front end, so they
 export as source code blocks; the typeface is the default (Latin Modern), not
