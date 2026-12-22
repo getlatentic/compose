@@ -21,26 +21,36 @@ pub struct Method {
     pub returns: Returns,
     /// Parameters that make a working call, as `api call` takes them.
     pub example: &'static str,
+    /// Parameters a caller must give that a person may leave out, the command
+    /// then reading standard input.
+    pub needs: &'static [&'static str],
+}
+
+impl Method {
+    const fn needing(mut self, needs: &'static [&'static str]) -> Self {
+        self.needs = needs;
+        self
+    }
 }
 
 const fn read(name: &'static str, example: &'static str) -> Method {
-    Method { name, effect: Effect::Read, returns: Returns::Text, example }
+    Method { name, effect: Effect::Read, returns: Returns::Text, example, needs: &[] }
 }
 
 const fn write(name: &'static str, example: &'static str) -> Method {
-    Method { name, effect: Effect::Write, returns: Returns::Text, example }
+    Method { name, effect: Effect::Write, returns: Returns::Text, example, needs: &[] }
 }
 
 const fn makes(name: &'static str, example: &'static str) -> Method {
-    Method { name, effect: Effect::Write, returns: Returns::Path, example }
+    Method { name, effect: Effect::Write, returns: Returns::Path, example, needs: &[] }
 }
 
 pub const METHODS: &[Method] = &[
     read("note.ls", r#"{"folder":"Notes"}"#),
     read("note.read", r#"{"note":"Notes/plan.md"}"#),
     makes("note.new", r#"{"folder":"Notes","title":"Trip plan","text":"Pack on Friday."}"#),
-    makes("note.write", r#"{"note":"Notes/plan.md","text":"New text"}"#),
-    makes("note.capture", r#"{"text":["Ring the bank"]}"#),
+    makes("note.write", r#"{"note":"Notes/plan.md","text":"New text"}"#).needing(&["text"]),
+    makes("note.capture", r#"{"text":["Ring the bank"]}"#).needing(&["text"]),
     makes("note.rename", r#"{"path":"Notes/plan.md","name":"Plan B"}"#),
     makes("note.move", r#"{"path":"Notes/plan.md","folder":"Notes/archive"}"#),
     makes("note.copy", r#"{"path":"Notes/plan.md"}"#),
@@ -55,7 +65,7 @@ pub const METHODS: &[Method] = &[
     makes("workspace.init", "{}"),
     read("workspace.search", r#"{"folder":"Notes","query":"budget"}"#),
     write("workspace.index", r#"{"folder":"Notes"}"#),
-    write("chat.ask", r#"{"question":["What did I decide about Lagos?"]}"#),
+    write("chat.ask", r#"{"question":["What did I decide about Lagos?"]}"#).needing(&["question"]),
     read("chat.ls", "{}"),
     read("chat.show", r#"{"id":"3f2a"}"#),
     write("chat.rename", r#"{"id":"3f2a","title":"Trip"}"#),

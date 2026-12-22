@@ -5,7 +5,7 @@ use clap::{Arg, ArgAction, Command};
 use serde_json::{json, Map, Value};
 
 fn params(command: &Command) -> impl Iterator<Item = &Arg> {
-    command.get_arguments().filter(|arg| !["help", "version", "json"].contains(&arg.get_id().as_str()))
+    command.get_arguments().filter(|arg| !["help", "version", "json", "stdin"].contains(&arg.get_id().as_str()))
 }
 
 /// A parameter's JSON name: its flag without the dashes, or its own name.
@@ -25,16 +25,20 @@ fn kind(arg: &Arg) -> Value {
     }
 }
 
-/// The JSON Schema of `command`'s parameters.
-pub fn schema(command: &Command) -> Value {
+/// The JSON Schema of `command`'s parameters, `needs` required as well.
+pub fn schema(command: &Command, needs: &[&str]) -> Value {
     let mut properties = Map::new();
     let mut required = Vec::new();
     for arg in params(command) {
         let mut property = kind(arg);
+        let needed = needs.contains(&name(arg));
         if let Some(help) = arg.get_help() {
-            property["description"] = json!(help.to_string());
+            let help = help.to_string();
+            // A needed parameter has no default to speak of.
+            let help = if needed { help.split(". Default:").next().unwrap_or_default() } else { &help };
+            property["description"] = json!(help);
         }
-        if arg.is_required_set() {
+        if arg.is_required_set() || needed {
             required.push(name(arg).to_owned());
         }
         properties.insert(name(arg).to_owned(), property);
@@ -81,4 +85,21 @@ pub fn argv(command: &Command, given: &Map<String, Value>) -> Result<Vec<String>
         flags.extend(positional.into_iter().flat_map(|(_, values)| values));
     }
     Ok(flags)
+}
+
+/// The words a person types to pass `given`: the values in order, then the flags.
+pub fn typed(command: &Command, given: &Map<String, Value>) -> Vec<String> {
+    let mut positional: Vec<(usize, Vec<String>)> = Vec::new();
+    let mut flags = Vec::new();
+    for arg in params(command) {
+        let Some(value) = given.get(name(arg)) else { continue };
+        let values = || words(name(arg), value).unwrap_or_default();
+        match (arg.get_long(), arg.get_action()) {
+            (Some(long), ArgAction::SetTrue) => flags.extend(value.as_bool().unwrap_or(false).then(|| format!("--{long}"))),
+            (Some(long), _) => flags.extend(values().into_iter().flat_map(|v| [format!("--{long}"), v])),
+            (None, _) => positional.push((arg.get_index().unwrap_or(0), values())),
+        }
+    }
+    positional.sort_by_key(|(index, _)| *index);
+    positional.into_iter().flat_map(|(_, values)| values).chain(flags).collect()
 }

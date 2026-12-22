@@ -58,3 +58,36 @@ fn output_is_always_json() {
     assert_eq!(as_json(find("chat.ls").unwrap(), "[]".into()), "[]");
     assert_eq!(as_json(find("note.read").unwrap(), "[1]".into()), r#"{"text":"[1]"}"#);
 }
+
+#[test]
+fn no_method_offers_standard_input() {
+    for method in METHODS {
+        let described = describe(method.name).unwrap();
+        assert!(!described.contains("stdin") && !described.contains("standard input\""), "{described}");
+    }
+    assert!(command_line("note.new", r#"{"folder":"a","title":"b","stdin":true}"#).unwrap_err().contains("stdin"));
+}
+
+#[test]
+fn text_the_command_line_would_read_from_a_pipe_has_to_be_given() {
+    for (name, params, missing) in [("note.write", r#"{"note":"a.md"}"#, "text"), ("note.capture", "{}", "text"), ("chat.ask", "{}", "question")] {
+        let described: serde_json::Value = serde_json::from_str(&describe(name).unwrap()).unwrap();
+        assert!(described["params"]["required"].as_array().unwrap().contains(&serde_json::json!(missing)), "{name}");
+        assert!(command_line(name, params).unwrap_err().contains(missing), "{name}");
+    }
+}
+
+/// `help` shows the command a person would type; it has to mean what the API
+/// example means.
+#[test]
+fn every_terminal_example_parses_to_the_same_command() {
+    let parsed = |line: Vec<String>| format!("{:?}", crate::cli::canonical(Cli::try_parse_from(&line).unwrap_or_else(|error| panic!("{line:?}: {error}")).command));
+    for method in METHODS {
+        let mut typed = terminal_words(method, &command_of(method));
+        if command_of(method).get_arguments().any(|arg| arg.get_id() == "json") {
+            typed.push("--json".to_owned());
+        }
+        let called = command_line(method.name, method.example).unwrap();
+        assert_eq!(parsed(typed), parsed(called), "{}", method.name);
+    }
+}

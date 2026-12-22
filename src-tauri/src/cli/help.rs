@@ -64,13 +64,27 @@ pub fn show(words: &[String], all: bool) -> Result<String, String> {
 /// The command tree, each method's page ending in an example that works.
 pub fn command() -> clap::Command {
     let mut root = Cli::command();
+    let mut built = Cli::command();
+    built.build();
     for method in api::METHODS {
         let (resource, verb) = method.name.split_once('.').expect("a method is resource.verb");
-        let example = format!("Example:\n  compose api call {} '{}'", method.name, method.example);
+        let found = built.find_subcommand(resource).and_then(|group| group.find_subcommand(verb));
+        let words = api::terminal_words(method, found.expect("every method names a command"));
+        let example = format!("Example:\n  {}", words.iter().map(|word| quoted(word)).collect::<Vec<_>>().join(" "));
         root = root.mut_subcommand(resource, |group| group.mut_subcommand(verb, |verb| verb.after_help(example)));
     }
     root.build();
     root
+}
+
+/// `word` as a shell takes it literally.
+fn quoted(word: &str) -> String {
+    let plain = !word.is_empty() && word.chars().all(|c| c.is_alphanumeric() || "-_./:".contains(c));
+    if plain {
+        word.to_owned()
+    } else {
+        format!("'{}'", word.replace('\'', r"'\''"))
+    }
 }
 
 fn everything() -> String {
@@ -103,7 +117,10 @@ mod tests {
     #[test]
     fn a_command_has_its_own_page_with_an_example_and_topics_answer() {
         let page = help(&["note", "read"]).unwrap();
-        assert!(page.contains("--raw") && page.contains("compose api call note.read"), "{page}");
+        assert!(page.contains("--raw") && page.contains("Example:\n  compose read Notes/plan.md"), "{page}");
+        assert!(!page.contains("api call"), "{page}");
+        let write = help(&["note", "write"]).unwrap();
+        assert!(write.contains(r#"compose note write Notes/plan.md --text 'New text'"#), "{write}");
         assert!(page.len() < 900, "{} bytes", page.len());
         assert!(help(&["exit"]).unwrap().contains("3 what was named"));
         assert!(help(&["comments"]).unwrap().contains("resolve"), "an old name still answers");
