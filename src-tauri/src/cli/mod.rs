@@ -9,13 +9,13 @@ mod api;
 mod app_running;
 mod ask_command;
 mod capture_commands;
-mod chat_commands;
+pub(crate) mod chat_commands;
 mod chat_prompt;
-mod comment_commands;
+pub(crate) mod comment_commands;
 mod edit_commands;
 mod exit;
-mod export_command;
-mod gather;
+pub(crate) mod export_command;
+pub(crate) mod gather;
 mod groups;
 mod help;
 mod history_commands;
@@ -27,10 +27,10 @@ mod note_order;
 pub mod on_path;
 #[cfg(test)]
 mod parity_tests;
-mod profile;
+pub(crate) mod profile;
 mod read_commands;
 mod review_commands;
-mod search_commands;
+pub(crate) mod search_commands;
 mod skill;
 mod utc;
 mod view;
@@ -218,6 +218,8 @@ fn dispatch(command: Command, method: Option<&'static api::Method>) -> ExitCode 
         None => result,
     };
     let result = match canonical(command) {
+        // So the agent can be offered PDF export.
+        Command::Ask(args) if cfg!(target_os = "macos") => ask_on_main_loop(args, shape),
         Command::Export(args) if args.needs_main_loop() => export_on_main_loop(args, shape),
         Command::Export(args) => export_command::run(&args, &no_main_thread()).map(|path| path.display().to_string()),
         Command::Ls(args) => read_commands::ls(&args),
@@ -252,7 +254,7 @@ fn in_profile(profile: &profile::Profile, command: Command) -> Result<String, St
         Command::Index(args) => search_commands::index(profile, &args),
         Command::Capture(args) => capture_commands::capture_from_args(profile, &args),
         Command::Draft(command) => capture_commands::quick_notes(profile, &command),
-        Command::Ask(args) => ask_command::ask(profile, &args),
+        Command::Ask(args) => ask_command::ask(profile, &args, None),
         Command::Chat(command) => chat_commands::run(profile, &command),
         Command::Comment(command) => comment_commands::run(profile, &command),
         Command::Agent(command) => agents_commands::run(profile, &command),
@@ -268,6 +270,12 @@ fn with_profile(command: impl FnOnce(&profile::Profile) -> Result<String, String
 
 fn export_on_main_loop(args: export_command::ExportArgs, shape: impl Fn(Result<String, String>) -> Result<String, String> + Send + 'static) -> ! {
     main_loop::run_on_main_loop(move |host| finish_status(shape(export_command::run(&args, &host).map(|path| path.display().to_string()))))
+}
+
+fn ask_on_main_loop(args: ask_command::AskArgs, shape: impl Fn(Result<String, String>) -> Result<String, String> + Send + 'static) -> ! {
+    main_loop::run_on_main_loop(move |host| {
+        finish_status(shape(with_profile(|profile| ask_command::ask(profile, &args, Some(host)))))
+    })
 }
 
 fn no_main_thread() -> crate::export::main_thread::MainThread {

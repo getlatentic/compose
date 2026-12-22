@@ -1,4 +1,5 @@
 pub mod chat_event;
+pub mod compose_tools;
 pub mod commands;
 pub mod credentials;
 pub mod custom;

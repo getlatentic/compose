@@ -75,7 +75,7 @@ pub enum ChatCommand {
 
 pub fn run(profile: &Profile, command: &ChatCommand) -> Result<String, String> {
     match command {
-        ChatCommand::Ask(args) => crate::cli::ask_command::ask(profile, args),
+        ChatCommand::Ask(args) => crate::cli::ask_command::ask(profile, args, None),
         ChatCommand::Ls { all, json, scope } => ls(profile, scope, *all, *json),
         ChatCommand::Show { id, json, scope } => show(profile, scope, id, *json),
         ChatCommand::Rename { id, title, scope } => rename(profile, scope, id, title),

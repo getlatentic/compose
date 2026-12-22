@@ -18,15 +18,17 @@
 //!   * Bridging the neutral `RunEvent` stream to Tauri's `app.emit`
 //!     via `run_event_to_chat` (→ Compose's `ChatEvent`).
 
+use harness::CLAUDE_HARNESS_ID;
 use crate::db::MetadataStore;
 use crate::harness::chat_event::{run_event_to_chat, ChatEvent};
-use crate::harness::registry::compose_harness_by_id;
+use crate::harness::compose_tools::{self, ToolHost, ToolScope};
+use crate::harness::registry::{compose_harness_by_id, compose_harness_for_run};
 use crate::harness::{ApprovalMode, ChatMode};
 use crate::review::{prepare_edit_guard, EditGuard, ReviewSessionStore, SandboxFile};
 use crate::workspace::WorkspaceRegistry;
 use crate::harness::orphan_runs;
 use harness::{
-    ReasoningEffort, RunCallback, RunControl, RunEvent, RunMode, RunRequest, RunTuning, ToolAccess,
+    ReasoningEffort, RunCallback, RunControl, RunEvent, RunMode, RunRequest, RunTuning, ToolAccess, ToolServer,
 };
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
@@ -126,6 +128,7 @@ fn default_harness_id() -> String {
 
 #[derive(Default)]
 pub struct RunnerState {
+    tool_host: std::sync::OnceLock<ToolHost>,
     inner: Arc<Mutex<RunnerInner>>,
 }
 
@@ -230,6 +233,20 @@ impl RunnerState {
                 }
             }
         }
+    }
+
+    /// Say what runs may reach of Compose (once, at boot). Until set, runs are
+    /// offered no Compose tools.
+    pub fn set_tool_host(&self, host: ToolHost) {
+        let _ = self.tool_host.set(host);
+    }
+
+    /// The Compose tools for a run working in `view`.
+    fn tool_server(&self, workspace_id: &str, registry: &WorkspaceRegistry, view: &std::path::Path) -> Option<ToolServer> {
+        let host = self.tool_host.get()?.clone();
+        let root = registry.workspace_root(workspace_id).ok()?;
+        let scope = ToolScope { host, workspace_id: workspace_id.to_owned(), root, view: view.to_path_buf() };
+        Some(compose_tools::server(scope))
     }
 
     /// Point pid bookkeeping at the app data dir (once, at boot). Until set,
@@ -382,13 +399,6 @@ fn run_via_harness(
 ) -> Result<(), String> {
     let run_id = request.run_id.clone();
 
-    let Some(harness) = compose_harness_by_id(harness_id) else {
-        let message = format!("Unknown harness: {harness_id}");
-        emit_error_and_exit(&sink, &run_id, &message);
-        runner.unregister(&run_id);
-        return Err(message);
-    };
-
     // Resolve the working directory through the edit-review gate: for `clone`
     // this builds a sandbox (and records a baseline) and returns its path so
     // the harness edits the copy, not the user's files; for `snapshot` it
@@ -412,6 +422,18 @@ fn run_via_harness(
         }
     };
 
+    let tools = runner.tool_server(&request.workspace_id, registry, &cwd);
+    let harness = match &tools {
+        Some(tools) => compose_harness_for_run(harness_id, tools),
+        None => compose_harness_by_id(harness_id),
+    };
+    let Some(harness) = harness else {
+        let message = format!("Unknown harness: {harness_id}");
+        emit_error_and_exit(&sink, &run_id, &message);
+        runner.unregister(&run_id);
+        return Err(message);
+    };
+
     // bob's chat modes collapse to the harness-neutral Ask/Edit: the
     // edit-capable modes map to Edit (so CLI harnesses get their
     // write-permission flags), everything else to Ask.
@@ -425,7 +447,10 @@ fn run_via_harness(
     // max-turns; codex: model + effort) and ignores the rest. An empty
     // model string is treated as "unset" so a cleared field falls back
     // to the CLI default rather than passing `--model ""`.
-    let tuning = tuning_for(&request);
+    let mut tuning = tuning_for(&request);
+    if tools.is_some() && harness_id == CLAUDE_HARNESS_ID {
+        compose_tools::allow_in_claude(&mut tuning.extra_args);
+    }
 
     let run_request = RunRequest {
         run_id: run_id.clone(),

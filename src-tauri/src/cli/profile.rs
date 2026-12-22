@@ -78,7 +78,7 @@ fn resolve(path: &Path) -> Result<PathBuf, String> {
 }
 
 #[cfg(test)]
-pub(super) mod fixture {
+pub(crate) mod fixture {
     use super::*;
     use tempfile::{tempdir, TempDir};
 

@@ -17,9 +17,11 @@ use super::chat_commands::{find, workspace_id, Scope};
 use super::chat_prompt::{prompt_with_context, AttachedFile, Turn};
 use super::profile::Profile;
 use super::review_commands::{list_direct_run, review_clone_run, Applying};
+use crate::export::main_thread::MainThread;
 use crate::db::conversations::ConversationMessageRecord;
 use crate::harness::chat_event::ChatEvent;
 use crate::harness::run_mode::{ApprovalMode, ChatMode};
+use crate::harness::compose_tools::ToolHost;
 use crate::harness::runner::{start_run, EventSink, HarnessRunRequest, RunnerState};
 use crate::review::{EditGuard, ReviewSessionStore};
 
@@ -63,7 +65,7 @@ struct Answer {
     text: String,
 }
 
-pub fn ask(profile: &Profile, args: &AskArgs) -> Result<String, String> {
+pub fn ask(profile: &Profile, args: &AskArgs, main_thread: Option<MainThread>) -> Result<String, String> {
     let question = question_text(args)?;
     let workspace = workspace_id(profile, &args.scope)?;
     let files = attached_files(profile, &args.files, &workspace)?;
@@ -98,7 +100,8 @@ pub fn ask(profile: &Profile, args: &AskArgs) -> Result<String, String> {
     };
     let run_id = request.run_id.clone();
     let reviews = ReviewSessionStore::default();
-    let answer = run_to_the_end(profile, &reviews, request, Duration::from_secs(args.timeout))?;
+    let tools = ToolHost { profile_dir: profile.dir.clone(), main_thread };
+    let answer = run_to_the_end(profile, &reviews, tools, request, Duration::from_secs(args.timeout))?;
     let edits = finish_edits(profile, &reviews, &run_id, args)?;
 
     let mut messages = prior;
@@ -186,9 +189,10 @@ fn record(role: &str, content: &str) -> ConversationMessageRecord {
 }
 
 /// Start the run on the app's runner.
-fn run_to_the_end(profile: &Profile, review: &ReviewSessionStore, request: HarnessRunRequest, limit: Duration) -> Result<Answer, String> {
+fn run_to_the_end(profile: &Profile, review: &ReviewSessionStore, tools: ToolHost, request: HarnessRunRequest, limit: Duration) -> Result<Answer, String> {
     let run_id = request.run_id.clone();
     let runner = RunnerState::default();
+    runner.set_tool_host(tools);
     collect_answer(
         |sink| start_run(request, &profile.registry, &runner, &profile.metadata, review, sink),
         || {

@@ -181,7 +181,7 @@ fn every_spec() -> Vec<CredentialSpec> {
         .collect();
     specs.extend(
         super::custom::custom_agent_store()
-            .build_harnesses(Secrets::Skip)
+            .build_harnesses(Secrets::Skip, None)
             .iter()
             .map(|harness| harness.credential()),
     );

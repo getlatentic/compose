@@ -83,67 +83,17 @@ it print a path, an example), and tests keep the two in step. Exit codes: 0
 done, 1 failed, 2 not a command or its arguments, 3 what was named is not there
 or means more than one thing.
 
-The in-app chat agents are not given `compose`. Their edit runs auto-accept file
-edits only, and a command writing to a real path would skip the review of their
-changes. The `changes_things` flag is what a read-only subset would be chosen by.
-
-| Command | What it does |
-| --- | --- |
-| `compose export <inputs…> [-o out.pdf] [-f pdf\|html\|png\|jpg] [-t title]` | Joins notes into one document. A folder stands for every note inside it in **file-tree order** (sub-folders first, then notes, each by name ignoring case; hidden and tool folders skipped, as in the app). Several inputs join in the order given. Each note starts on a new page and carries its title: the note's own first `# heading`, else its file name. |
-| `compose export <note> -f png\|jpg [--card cover\|quote\|page] [--size landscape\|portrait\|square\|story\|wide] [--quote text] [--background #rrggbb] [--no-mark]` | Draws one note as an image card, the app's image dialog: same card HTML, same snapshot. The words come from the note as the dialog picks them (front matter `category`, `title`, `author`, `description`, `date`, else its first heading or file name; the quote is the first paragraph unless `--quote` is given); `-t` overrides the title. The colour is a `#rrggbb` page colour with dark or light ink chosen by lightness, yellow by default. Not offered: a note's own background image and the app's chosen typeface. |
-| `compose init [folder]` | Makes the starter folder `~/Compose/notes/My Notes` (or the folder named) and registers it as a workspace, as the app's first run does. Safe to repeat. |
-| `compose ls <folder> [--json]` | The notes in a folder, in file-tree order. |
-| `compose install-command [--remove]` | Links `/usr/local/bin/compose` to the program inside the app (Settings → General → Command line does the same), asking for an administrator password if the folder needs one. It refuses to replace a `compose` that is not Compose's. A Homebrew install links it through the cask. Typed by name, `compose` alone prints help rather than opening the app. |
-| `compose read <note> [--raw] [--no-pager]` | In a terminal the note is rendered (headings, lists, tables, emphasis, links with their address (web and mail links are clickable in terminals that support hyperlinks, words and address alike), images as their alt text and path), wrapped to the window up to 100 columns as it is when the command runs (code lines are left to the terminal to wrap; a table too wide to keep words whole is listed row by row), and shown through `$PAGER`, or `less -FR` when it is unset. Piped or redirected, the output is the Markdown source. `--raw` shows the source in the terminal too. `NO_COLOR` keeps the layout without colour; a `dumb` terminal gets neither colour nor paging. |
-| `compose new <folder> <title> [--text t \| --stdin]` | Creates a note named after its title (numbered when the name is taken, never overwriting). |
-| `compose rename <path> <name>` | Renames a note (extension kept) or a folder in place. |
-| `compose mv <path> <folder>` | Moves a note or folder into a folder of the same workspace. |
-| `compose cp <path>` | Copies beside the original as `<name> copy`, like Duplicate in the tree. Prints the copy's path. |
-| `compose trash <paths…>` | Moves notes or folders to Compose's recoverable trash. |
-| `compose write <note> [--text t]` | Replaces a note's whole text with `--text`, else standard input, creating the note and its folders if missing; the save lands in version history. |
-| `compose mkdir <folder>` | Creates a folder (and parents) inside a workspace; refuses one that exists. |
-| `compose versions <note> [-l n] [--json]` | Lists saved versions, newest first: revision id, UTC time, size, and which one matches the file now. |
-| `compose search <folder> <query> [-l n] [--json]` | Searches the text, titles and paths of a workspace's notes with the app's own search; a folder inside the workspace limits the hits to it. Read-only: nothing is written to the app's metadata store. |
-| `compose index <folder>` | Rebuilds the workspace index as the app does, writes its links, tags and front matter to the metadata store, and prints the counts. |
-| `compose capture <text…> \| --stdin [-w folder]` | Files text as a note at the top of a workspace, named after its first line like the quick-note window (numbered when the name is taken). The workspace is the one open in Compose, or the one `-w` names. Prints the note's path. |
-| `compose quick-notes ls [--json]` | Lists the drafts waiting in the quick-note window, newest first. |
-| `compose quick-notes save <id> [-w folder]` | Files a draft as a note (its pasted images move into the workspace) and deletes the draft. An id prefix is enough while it is unique; a blank draft is kept. |
-| `compose quick-notes rm <id>` | Deletes a draft and its images without filing it. |
-| `compose workspace ls [--json]` | The registered workspaces; `*` marks the one open in Compose. |
-| `compose workspace add <folder>` | Registers a folder, as the app's Open Folder does, and makes it the open workspace. |
-| `compose workspace rm <folder\|id>` | Unregisters a workspace. Its notes are untouched. |
-| `compose ask <question…> \| --stdin [-f note…] [-c id] [-a agent] [-m model] [--timeout s] [-w folder]` | Puts a question to an agent about a workspace and streams the answer to standard output (tool activity goes to standard error). Without --edit or --direct the run is read-only, the app's Ask mode with no edit guard: the agent gets `read`, `glob`, `grep` and `list`. `-f` attaches notes (inlined up to 4,000 characters, else named), `-c` continues a conversation and replays its last 12 messages as the app does. The chat is saved in the app's history. The agent is `claude`, `codex`, `bob` or a custom agent's `custom:…` id; the app's chosen agent, model and custom instructions live in the window's own settings, so they are not carried over. Stops after `--timeout` seconds (900). |
-| `compose ask --edit [--apply] <question…>` | Lets the agent edit notes. The run works on a copy of the workspace (the app's "review changes" mode); afterwards each change is shown as a diff and applied or left out: at a terminal you are asked per change (`y`, `n`, `a` for all, `q`), with `--apply` every change is applied except notes you changed during the run, and with neither (a script) nothing is applied. The copy belongs to the process, so there is no separate `review` command to come back to. |
-| `compose ask --direct <question…>` | Lets the agent edit notes in place, as the app does with review off; lists what changed. `compose versions` and `compose restore` undo it. |
-| `compose agents ls [--auth] [--json]` | Each agent and whether it is ready, installed or needs sign-in, with how to install a missing one. `--auth` also reads the stored key (the keychain). |
-| `compose agents models <agent> [--installed] [--auth]`, `verify`, `login`, `pull <agent> <model>`, `delete-model`, `start-ollama`, `doctor` | As the Settings screens. `verify` runs a short test and exits 1 if the agent does not answer. |
-| `compose agents add <name> (--acp <program> [--arg a]… \| --url <base> [--model m] [--needs-key])`, `agents rm <id>` | Custom agents. A key is entered in the app. |
-| `compose chat ls [--all] [--json] [-w folder]` | The workspace's conversations, newest first; `--all` includes archived. |
-| `compose chat show <id> [--json]` | Prints a conversation. An id prefix is enough while it is unique. |
-| `compose chat rename <id> <title>`, `chat archive <id> [--undo]`, `chat duplicate <id>`, `chat rm <id>` | As the history list's menu; `rm` goes to Compose's recoverable trash. |
-| `compose comments ls [note] [--all] [--json]` | The comment threads on a note or the whole workspace; resolved ones with `--all`. |
-| `compose comments add <note> --text <passage> [--occurrence n] <comment…>` | Comments on a passage, anchored by its UTF-8 byte range with 80 bytes of context each side, as the app does. |
-| `compose comments resolve <id>`, `reopen <id>`, `rm <id>` | Change a thread. |
-| `compose restore <note> <revision>` | Writes a version back; the text it replaces is saved first, so a restore can be undone. |
-
-`rename`, `mv`, `cp`, `trash`, `write`, `mkdir`, `versions`, `restore`, `capture` and `quick-notes` call the same functions as the app's commands
-(`rename_note`, `move_folder_and_documents`, `duplicate`, `trash_note`,
-`trash_folder`, `write_note`, `create_folder`, `list_versions`, `restore_version`, `save_quick_note`, `file_capture`), against the app's own profile (`~/Library/Application
-Support/<bundle id>`): version history follows a renamed note, and a trashed
-note is restorable from the app. The path must be inside a workspace
-registered in the app; otherwise the command refuses and says to add the
-folder there first. All paths are checked before the first `trash` change.
-These commands read the workspace list and write to the metadata database
-while the app may be running; SQLite runs in WAL mode with a 5 s busy timeout,
-and the app's file watcher picks the change up.
-
-The index lives in memory, so each `search` reads every note: 5,000 notes
-(20 MB) take 1.3 s in a debug build. `index` also syncs the document inventory
-(about 5 s for the same folder), which is the app's own rebuild.
-
-Known limits of `export`: mermaid diagrams are drawn by the front end, so they
-export as source code blocks; the typeface is the default (Latin Modern), not
-the one chosen in the app.
+The in-app chat agents are not given the `compose` command: their edit runs
+auto-accept file edits only, and a command writing to a real path would skip the
+review of their changes. They are offered tools instead
+(`src-tauri/src/harness/compose_tools/`), named `compose`: `note_ls`,
+`note_read`, `note_versions`, `workspace_search`, `chat_ls`, `chat_show`,
+`comment_ls` and `export_pdf`. All are scoped to the chat's workspace and take
+and give relative paths only. `export_pdf` adds a PDF to the workspace, never
+over an existing file, and is offered in read-only chats too. Claude Code,
+Ollama, OpenRouter and custom OpenAI-compatible agents get them; Codex and ACP
+agents cannot be offered host tools by the harness library. `compose ask` offers
+the same set.
 
 ## Parity inventory
 
