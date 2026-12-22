@@ -1,6 +1,7 @@
 //! `compose ls`, `compose read` and `compose new`: look at and add to a folder
 //! of notes without opening the app.
 
+use super::exit::missing;
 use super::view::{self, pager};
 use std::io::{IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
@@ -36,8 +37,11 @@ pub struct NewArgs {
     /// The note's title; it names the file and heads the note.
     pub title: String,
     /// Take the note's text from standard input, under the title.
-    #[arg(long)]
+    #[arg(long, conflicts_with = "text")]
     pub stdin: bool,
+    /// The note's text, under the title.
+    #[arg(long)]
+    pub text: Option<String>,
 }
 
 /// The notes under a folder, in file-tree order, paths relative to it.
@@ -62,7 +66,10 @@ pub fn read(args: &ReadArgs) -> Result<String, String> {
     if DocumentKind::of(&args.note) != Some(DocumentKind::Markdown) {
         return Err(format!("{} is not a Markdown note", args.note.display()));
     }
-    let text = std::fs::read_to_string(&args.note).map_err(|error| format!("{}: {error}", args.note.display()))?;
+    let text = std::fs::read_to_string(&args.note).map_err(|error| {
+        let message = format!("{}: {error}", args.note.display());
+        if error.kind() == std::io::ErrorKind::NotFound { missing(message) } else { message }
+    })?;
     Ok(text.trim_end_matches('\n').to_owned())
 }
 
@@ -92,7 +99,7 @@ fn rendered(source: &str) -> String {
 /// a taken name gets a number.
 pub fn new_note(args: &NewArgs) -> Result<String, String> {
     let stem = file_stem(&args.title).ok_or_else(|| "the title has nothing a file name can use".to_owned())?;
-    let mut body = String::new();
+    let mut body = args.text.clone().unwrap_or_default();
     if args.stdin {
         std::io::stdin().read_to_string(&mut body).map_err(|error| format!("could not read standard input: {error}"))?;
     }
@@ -131,7 +138,7 @@ mod tests {
     use tempfile::tempdir;
 
     fn new_args(folder: &Path, title: &str) -> NewArgs {
-        NewArgs { folder: folder.to_path_buf(), title: title.to_owned(), stdin: false }
+        NewArgs { folder: folder.to_path_buf(), title: title.to_owned(), stdin: false, text: None }
     }
 
     #[test]

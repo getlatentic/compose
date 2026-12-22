@@ -5,6 +5,7 @@ import { useHarnessStore } from "../../app/store/harnessStore";
 import { useUiStore } from "../../app/store/uiStore";
 import { revealErrorLog } from "../../lib/diagnostics/errorReporter";
 import { isTauriRuntime } from "../../lib/runtime/desktopRuntime";
+import { CommandLineSection } from "./CommandLineSection";
 import { DefaultMarkdownAppSection } from "./DefaultMarkdownAppSection";
 import { FinderSection } from "./FinderSection";
 import { QuickCaptureSection } from "./QuickCaptureSection";
@@ -33,6 +34,7 @@ export function GeneralSettings() {
           <SpotlightSection />
           <FinderSection />
           <DefaultMarkdownAppSection />
+          <CommandLineSection />
           <PrivacySection />
           <ReportProblemSection />
           <ResetDataSection />

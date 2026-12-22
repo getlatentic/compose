@@ -2,6 +2,7 @@
 //! the command line. A capture is filed at the top of a workspace; a draft is a
 //! quick note kept in the window and not filed yet.
 
+use crate::cli::exit::missing;
 use std::io::Read;
 use std::path::PathBuf;
 
@@ -134,9 +135,9 @@ fn find(profile: &Profile, id: &str) -> Result<QuickNote, String> {
     let mut matching: Vec<QuickNote> =
         profile.metadata.quick_notes()?.into_iter().filter(|draft| !id.is_empty() && draft.id.starts_with(id)).collect();
     match matching.len() {
-        0 => Err(format!("no draft starts with {id:?}; `compose quick-notes ls` lists them")),
+        0 => Err(missing(format!("no draft starts with {id:?}; `compose draft ls` lists them"))),
         1 => Ok(matching.remove(0)),
-        _ => Err(format!("{id:?} starts more than one draft; give more of its id")),
+        _ => Err(missing(format!("{id:?} starts more than one draft; give more of its id"))),
     }
 }
 

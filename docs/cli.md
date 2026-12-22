@@ -60,19 +60,47 @@ thread and the process exits with its status. The output is the same
 
 ## Commands
 
+Commands are grouped by resource, `compose <resource> <verb>`: `note`, `folder`,
+`workspace`, `chat`, `comment`, `draft`, `agent`. The short forms in the table
+below (`read`, `ls`, `search`, `trash`…) are shortcuts for those verbs, and
+`comments`, `agents` and `quick-notes` still answer.
+
+A caller, person or agent, reads one level at a time:
+
+| Level | Command |
+|---|---|
+| First page, names only | `compose help` |
+| One command, with an example | `compose help <resource> <verb>` |
+| Topics | `compose help paths\|output\|exit` |
+| The methods | `compose api list [resource]` |
+| One method: JSON Schema, example, whether it changes things | `compose api describe <resource.verb>` |
+| Run one with JSON, JSON back | `compose api call <resource.verb> <json\|->` |
+| Guide for agents; the skill that points to it | `compose skill show`, `skill setup [--agent claude,codex]`, `status`, `remove` |
+
+The index, schemas and examples are read off the command definitions;
+`cli/api/methods.rs` adds only what they cannot say (does it change things, does
+it print a path, an example), and tests keep the two in step. Exit codes: 0
+done, 1 failed, 2 not a command or its arguments, 3 what was named is not there
+or means more than one thing.
+
+The in-app chat agents are not given `compose`. Their edit runs auto-accept file
+edits only, and a command writing to a real path would skip the review of their
+changes. The `changes_things` flag is what a read-only subset would be chosen by.
+
 | Command | What it does |
 | --- | --- |
 | `compose export <inputs…> [-o out.pdf] [-f pdf\|html\|png\|jpg] [-t title]` | Joins notes into one document. A folder stands for every note inside it in **file-tree order** (sub-folders first, then notes, each by name ignoring case; hidden and tool folders skipped, as in the app). Several inputs join in the order given. Each note starts on a new page and carries its title: the note's own first `# heading`, else its file name. |
 | `compose export <note> -f png\|jpg [--card cover\|quote\|page] [--size landscape\|portrait\|square\|story\|wide] [--quote text] [--background #rrggbb] [--no-mark]` | Draws one note as an image card, the app's image dialog: same card HTML, same snapshot. The words come from the note as the dialog picks them (front matter `category`, `title`, `author`, `description`, `date`, else its first heading or file name; the quote is the first paragraph unless `--quote` is given); `-t` overrides the title. The colour is a `#rrggbb` page colour with dark or light ink chosen by lightness, yellow by default. Not offered: a note's own background image and the app's chosen typeface. |
 | `compose init [folder]` | Makes the starter folder `~/Compose/notes/My Notes` (or the folder named) and registers it as a workspace, as the app's first run does. Safe to repeat. |
 | `compose ls <folder> [--json]` | The notes in a folder, in file-tree order. |
+| `compose install-command [--remove]` | Links `/usr/local/bin/compose` to the program inside the app (Settings → General → Command line does the same), asking for an administrator password if the folder needs one. It refuses to replace a `compose` that is not Compose's. A Homebrew install links it through the cask. Typed by name, `compose` alone prints help rather than opening the app. |
 | `compose read <note> [--raw] [--no-pager]` | In a terminal the note is rendered (headings, lists, tables, emphasis, links with their address (web and mail links are clickable in terminals that support hyperlinks, words and address alike), images as their alt text and path), wrapped to the window up to 100 columns as it is when the command runs (code lines are left to the terminal to wrap; a table too wide to keep words whole is listed row by row), and shown through `$PAGER`, or `less -FR` when it is unset. Piped or redirected, the output is the Markdown source. `--raw` shows the source in the terminal too. `NO_COLOR` keeps the layout without colour; a `dumb` terminal gets neither colour nor paging. |
-| `compose new <folder> <title> [--stdin]` | Creates a note named after its title (numbered when the name is taken, never overwriting). |
+| `compose new <folder> <title> [--text t \| --stdin]` | Creates a note named after its title (numbered when the name is taken, never overwriting). |
 | `compose rename <path> <name>` | Renames a note (extension kept) or a folder in place. |
 | `compose mv <path> <folder>` | Moves a note or folder into a folder of the same workspace. |
 | `compose cp <path>` | Copies beside the original as `<name> copy`, like Duplicate in the tree. Prints the copy's path. |
 | `compose trash <paths…>` | Moves notes or folders to Compose's recoverable trash. |
-| `compose write <note>` | Replaces a note's whole text with standard input, creating the note and its folders if missing; the save lands in version history. |
+| `compose write <note> [--text t]` | Replaces a note's whole text with `--text`, else standard input, creating the note and its folders if missing; the save lands in version history. |
 | `compose mkdir <folder>` | Creates a folder (and parents) inside a workspace; refuses one that exists. |
 | `compose versions <note> [-l n] [--json]` | Lists saved versions, newest first: revision id, UTC time, size, and which one matches the file now. |
 | `compose search <folder> <query> [-l n] [--json]` | Searches the text, titles and paths of a workspace's notes with the app's own search; a folder inside the workspace limits the hits to it. Read-only: nothing is written to the app's metadata store. |
@@ -159,6 +187,7 @@ in `lib.rs` but missing from this page. Status:
 | no | | `workspace_count_other_files`: the delete-folder dialog's count of files that are not notes, shown before the user confirms; `trash` has no dialog, and what it trashes stays restorable. |
 | no | | `workspace_switch`, `workspace_mark_opened`, `workspace_save_tabs`, `external_list`, `external_add`, `external_remove`, `external_save_tabs`, `resolve_open_path`: which workspace, tabs and loose files are open in a window; the CLI takes paths. |
 | no | | `solid_window_frame`, `system_font_families`, `background_image_store`, `background_image_allow`, `launch_window_ready`, `launch_document_parsed`, `drain_pending_open_urls`, `drain_pending_service_text`, `report_client_error`, `open_error_log`: window, theme and launch plumbing. |
+| now | `install-command` | `cli_command_status`, `cli_command_install`, `cli_command_remove` |
 | no | | `login_item_status`, `login_item_set`, `login_item_settings`, `finder_extension_enabled`, `finder_extension_settings`, `spotlight_enabled`, `spotlight_set_enabled`, `markdown_handler_status`, `set_default_markdown_handler`, `capture_shortcuts`, `capture_set_shortcut`, `capture_close`, `capture_destination`: macOS integrations that belong to the app bundle and need its identity and permissions. |
 | no | | `clipboard_history`, `clipboard_set_enabled`, `clipboard_entry`, `clipboard_copy`, `clipboard_pin`, `clipboard_forget`, `clipboard_clear`, `clipboard_privacy_settings`, `share_inbox_pending`, `share_inbox_import`: the clipboard history reads the system pasteboard under a privacy setting the app holds. |
 | no | | `setup_get_onboarding`, `setup_complete_onboarding`, `app_reset_all_data`: first-run flow, and a data wipe that must stay behind an in-app confirmation. |
