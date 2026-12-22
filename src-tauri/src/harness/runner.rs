@@ -22,6 +22,7 @@ use harness::CLAUDE_HARNESS_ID;
 use crate::db::MetadataStore;
 use crate::harness::chat_event::{run_event_to_chat, ChatEvent};
 use crate::harness::compose_tools::{self, ToolHost, ToolScope};
+use crate::harness::read_only;
 use crate::harness::registry::{compose_harness_by_id, compose_harness_for_run};
 use crate::harness::{ApprovalMode, ChatMode};
 use crate::review::{prepare_edit_guard, EditGuard, ReviewSessionStore, SandboxFile};
@@ -447,10 +448,7 @@ fn run_via_harness(
     // max-turns; codex: model + effort) and ignores the rest. An empty
     // model string is treated as "unset" so a cleared field falls back
     // to the CLI default rather than passing `--model ""`.
-    let mut tuning = tuning_for(&request);
-    if tools.is_some() && harness_id == CLAUDE_HARNESS_ID {
-        compose_tools::allow_in_claude(&mut tuning.extra_args);
-    }
+    let tuning = run_tuning(&request, harness_id, mode, tools.is_some());
 
     let run_request = RunRequest {
         run_id: run_id.clone(),
@@ -554,6 +552,19 @@ fn tuning_for(request: &HarnessRunRequest) -> RunTuning {
     }
 }
 
+/// The request's tuning under Compose's own rules: a question only reads, and
+/// Claude may call the tools Compose serves it.
+fn run_tuning(request: &HarnessRunRequest, harness_id: &str, mode: RunMode, serves_tools: bool) -> RunTuning {
+    let mut tuning = tuning_for(request);
+    if mode == RunMode::Ask {
+        read_only::restrict(harness_id, &mut tuning.extra_args);
+    }
+    if serves_tools && harness_id == CLAUDE_HARNESS_ID {
+        compose_tools::allow_in_claude(&mut tuning.extra_args);
+    }
+    tuning
+}
+
 fn emit_error_and_exit(sink: &EventSink, run_id: &str, message: &str) {
     sink(&ChatEvent::Error {
         run_id: run_id.to_owned(),
@@ -639,6 +650,20 @@ mod tests {
             extra_instructions: instructions.map(str::to_owned),
             binary_path: binary.map(str::to_owned),
         }
+    }
+
+    /// The app sends `bypassPermissions` with every Claude run.
+    #[test]
+    fn a_question_is_held_to_reading_and_an_edit_run_keeps_its_flags() {
+        let mut request = request_with(None, None, None);
+        request.extra_args = vec!["--permission-mode".to_owned(), "bypassPermissions".to_owned()];
+
+        let asked = run_tuning(&request, CLAUDE_HARNESS_ID, RunMode::Ask, true).extra_args.join(" ");
+        assert!(asked.contains("--permission-mode dontAsk") && !asked.contains("bypass"), "{asked}");
+        assert!(asked.ends_with("--allowedTools Read,Glob,Grep,WebSearch,WebFetch,mcp__compose"), "{asked}");
+
+        let edit = run_tuning(&request, CLAUDE_HARNESS_ID, RunMode::Edit, false).extra_args;
+        assert_eq!(edit, request.extra_args);
     }
 
     #[test]

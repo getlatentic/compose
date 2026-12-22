@@ -8,6 +8,7 @@ pub mod input_spill;
 pub mod model_manager;
 pub mod ollama_runtime;
 pub mod orphan_runs;
+pub mod read_only;
 pub mod registry;
 pub mod secret_store;
 pub mod run_mode;
