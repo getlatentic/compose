@@ -41,14 +41,23 @@ pub const BREAK: &str = "\n";
 
 /// Note text as it may safely reach a terminal: tabs become spaces and every
 /// other control character goes, so a note cannot send the terminal commands.
+/// The emoji selector goes too: terminals disagree on whether it widens the
+/// symbol before it, which would break a table's border.
 pub fn clean(text: &str) -> String {
-    text.replace('\t', "    ").chars().filter(|c| !c.is_control() || *c == '\n').collect()
+    let kept = |c: &char| (!c.is_control() || *c == '\n') && *c != '\u{fe0f}';
+    text.replace('\t', "    ").chars().filter(kept).collect()
 }
 
 /// The columns a character takes: two for East Asian wide characters and emoji,
 /// none for combining marks and joiners.
 fn char_width(c: char) -> usize {
     match c as u32 {
+        // Symbols below the astral planes that are drawn as emoji.
+        0x231A..=0x231B | 0x23E9..=0x23EC | 0x23F0 | 0x23F3 | 0x25FD..=0x25FE | 0x2614..=0x2615 => 2,
+        0x2648..=0x2653 | 0x267F | 0x2693 | 0x26A1 | 0x26AA..=0x26AB | 0x26BD..=0x26BE | 0x26C4..=0x26C5 => 2,
+        0x26CE | 0x26D4 | 0x26EA | 0x26F2..=0x26F3 | 0x26F5 | 0x26FA | 0x26FD | 0x2705 | 0x270A..=0x270B => 2,
+        0x2728 | 0x274C | 0x274E | 0x2753..=0x2755 | 0x2757 | 0x2795..=0x2797 | 0x27B0 | 0x27BF => 2,
+        0x2B1B..=0x2B1C | 0x2B50 | 0x2B55 => 2,
         0x0300..=0x036F | 0x200B..=0x200F | 0x20D0..=0x20FF | 0xFE00..=0xFE0F => 0,
         0x1100..=0x115F | 0x2E80..=0xA4CF | 0xAC00..=0xD7A3 | 0xF900..=0xFAFF | 0xFE30..=0xFE6F => 2,
         0xFF00..=0xFF60 | 0xFFE0..=0xFFE6 | 0x1F300..=0x1FAFF | 0x20000..=0x3FFFD => 2,
@@ -192,5 +201,18 @@ mod tests {
     #[test]
     fn a_note_cannot_send_the_terminal_commands() {
         assert_eq!(clean("a\x1b]0;title\x07b\tc\nd\r"), "a]0;titleb    c\nd");
+    }
+
+    #[test]
+    fn emoji_outside_the_astral_planes_take_two_columns() {
+        for wide in ["✅", "❌", "⭐", "⚡", "❓", "⌛"] {
+            assert_eq!(width(wide), 2, "{wide}");
+        }
+        assert_eq!(width("✓—→"), 3);
+    }
+
+    #[test]
+    fn an_emoji_selector_is_dropped_so_every_terminal_measures_the_symbol_alike() {
+        assert_eq!(clean("⚠\u{fe0f} hot"), "⚠ hot");
     }
 }

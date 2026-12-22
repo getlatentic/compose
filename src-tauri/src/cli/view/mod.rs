@@ -24,11 +24,32 @@ pub fn render(markdown: &str, columns: usize, colour: bool) -> String {
     options.extension.tasklist = true;
     options.extension.autolink = true;
     options.extension.footnotes = true;
+    options.extension.alerts = true;
     options.extension.wikilinks_title_after_pipe = true;
     options.extension.front_matter_delimiter = Some("---".to_owned());
     let arena = comrak::Arena::new();
     let root = comrak::parse_document(&arena, markdown, &options);
     Renderer { colour }.blocks(root, columns.max(MIN_WIDTH), true).join("\n")
+}
+
+/// The room left inside a quote's bar.
+fn inside_quote(columns: usize) -> usize {
+    columns.saturating_sub(2).max(MIN_WIDTH)
+}
+
+/// The name of an HTML tag, such as `br` for `<br />`.
+fn html_tag(html: &str) -> Option<&str> {
+    html.strip_prefix('<')?.split(['>', '/', ' ']).next()
+}
+
+fn without_comments(html: &str) -> String {
+    let mut out = String::new();
+    let mut rest = html;
+    while let Some((before, comment)) = rest.split_once("<!--") {
+        out.push_str(before);
+        rest = comment.split_once("-->").map_or("", |(_, after)| after);
+    }
+    out + rest
 }
 
 struct Renderer {
@@ -57,13 +78,20 @@ impl Renderer {
         match value {
             NodeValue::Paragraph => self.wrapped(&self.inline(node, Style::default()), columns),
             NodeValue::Heading(heading) => self.heading(node, heading.level, columns),
-            NodeValue::BlockQuote | NodeValue::Alert(_) => self.quote(node, columns),
+            NodeValue::BlockQuote => self.quote(self.blocks(node, inside_quote(columns), true)),
+            NodeValue::Alert(alert) => {
+                let title = alert.title.clone().unwrap_or_else(|| alert.alert_type.default_title().to_owned());
+                let style = Style { bold: true, colour: Some(MAGENTA), ..Style::default() };
+                let mut body = vec![style.paint(&clean(&title), self.colour)];
+                body.extend(self.blocks(node, inside_quote(columns), true));
+                self.quote(body)
+            }
             NodeValue::List(list) => {
                 let start = (list.list_type == ListType::Ordered).then_some(list.start);
                 self.list(node, start, list.tight, columns)
             }
             NodeValue::CodeBlock(code) => self.verbatim(&code.literal, Style { colour: Some(YELLOW), ..Style::default() }),
-            NodeValue::HtmlBlock(html) => self.verbatim(&html.literal, Style { dim: true, ..Style::default() }),
+            NodeValue::HtmlBlock(html) => self.verbatim(&without_comments(&html.literal), Style { dim: true, ..Style::default() }),
             NodeValue::FrontMatter(front) => self.verbatim(front.trim().trim_matches('-'), Style { dim: true, ..Style::default() }),
             NodeValue::ThematicBreak => vec![Style { dim: true, ..Style::default() }.paint(&"─".repeat(columns), self.colour)],
             NodeValue::Table(_) => table::draw(&self.rows(node), columns, self.colour),
@@ -96,10 +124,9 @@ impl Renderer {
         self.wrapped(&spans, columns)
     }
 
-    fn quote<'a>(&self, node: &'a AstNode<'a>, columns: usize) -> Vec<String> {
+    fn quote(&self, body: Vec<String>) -> Vec<String> {
         let bar = Style { dim: true, ..Style::default() }.paint("│", self.colour);
-        self.blocks(node, columns.saturating_sub(2).max(MIN_WIDTH), true)
-            .iter()
+        body.iter()
             .map(|line| if line.is_empty() { bar.clone() } else { format!("{bar} {line}") })
             .collect()
     }
@@ -107,11 +134,13 @@ impl Renderer {
     fn list<'a>(&self, node: &'a AstNode<'a>, start: Option<usize>, tight: bool, columns: usize) -> Vec<String> {
         let mut out = Vec::new();
         for (index, item) in node.children().enumerate() {
-            let marker = match (&item.data.borrow().value, start) {
-                (NodeValue::TaskItem(task), _) if task.symbol.is_some() => "☑ ".to_owned(),
-                (NodeValue::TaskItem(_), _) => "☐ ".to_owned(),
-                (_, Some(start)) => format!("{}. ", start + index),
-                (_, None) => "• ".to_owned(),
+            let number = start.map(|start| format!("{}. ", start + index));
+            let marker = match &item.data.borrow().value {
+                NodeValue::TaskItem(task) => {
+                    let tick = if task.symbol.is_some() { "☑ " } else { "☐ " };
+                    number.unwrap_or_default() + tick
+                }
+                _ => number.unwrap_or_else(|| "• ".to_owned()),
             };
             let indent = width(&marker);
             let body = self.blocks(item, columns.saturating_sub(indent).max(MIN_WIDTH), !tight);
@@ -184,7 +213,10 @@ impl Renderer {
                 push(out, &format!("({})", link.url), dim);
             }
             NodeValue::FootnoteReference(note) => push(out, &format!("[{}]", note.name), dim),
-            NodeValue::HtmlInline(html) => push(out, html, dim),
+            NodeValue::HtmlInline(html) => match html_tag(html) {
+                Some("br") => out.push(Span { text: BREAK.to_owned(), style }),
+                _ => push(out, &without_comments(html), dim),
+            },
             _ => nested(style, out),
         }
     }
@@ -240,5 +272,22 @@ mod tests {
         assert!(render("**b**", 40, true).contains("\x1b[1mb\x1b[0m"));
         let hostile = "a\x1b[2Jb `\x1b]8;;x` \n\n```\n\x1b[31m\n```";
         assert!(!render(hostile, 40, false).contains('\x1b'));
+    }
+
+    #[test]
+    fn a_numbered_checklist_keeps_its_numbers() {
+        assert_eq!(plain("1. [ ] a\n2. [x] b"), "1. ☐ a\n2. ☑ b");
+    }
+
+    #[test]
+    fn a_callout_is_named_instead_of_showing_its_tag() {
+        assert_eq!(plain("> [!NOTE]\n> Mind this."), "│ Note\n│ Mind this.");
+        assert_eq!(plain("> [!WARNING] Hot surface\n> Wait."), "│ Hot surface\n│ Wait.");
+    }
+
+    #[test]
+    fn a_br_breaks_the_line_and_comments_stay_hidden() {
+        assert_eq!(plain("one<br>two<br />three <!-- no -->"), "one\ntwo\nthree");
+        assert_eq!(plain("<!-- hidden\nstill -->\n\nshown"), "shown");
     }
 }
