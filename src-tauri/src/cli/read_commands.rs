@@ -1,7 +1,8 @@
 //! `compose ls`, `compose read` and `compose new`: look at and add to a folder
 //! of notes without opening the app.
 
-use std::io::{Read, Write};
+use super::view::{self, pager};
+use std::io::{IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 
 use super::gather::notes_in_folder;
@@ -20,6 +21,12 @@ pub struct LsArgs {
 #[derive(Debug, clap::Args)]
 pub struct ReadArgs {
     pub note: PathBuf,
+    /// Show the Markdown source in a terminal too. Piped output is always the source.
+    #[arg(long)]
+    pub raw: bool,
+    /// Print straight to the terminal instead of through $PAGER.
+    #[arg(long)]
+    pub no_pager: bool,
 }
 
 #[derive(Debug, clap::Args)]
@@ -57,6 +64,28 @@ pub fn read(args: &ReadArgs) -> Result<String, String> {
     }
     let text = std::fs::read_to_string(&args.note).map_err(|error| format!("{}: {error}", args.note.display()))?;
     Ok(text.trim_end_matches('\n').to_owned())
+}
+
+/// The widest a rendered note is laid out: longer lines are hard to read.
+const MAX_COLUMNS: usize = 100;
+
+/// `compose read`: the source when piped; in a terminal the note rendered (or
+/// the source, with `--raw`), a screen at a time.
+pub fn show(args: &ReadArgs) -> Result<String, String> {
+    let source = read(args)?;
+    if !std::io::stdout().is_terminal() {
+        return Ok(source);
+    }
+    let text = if args.raw { source } else { rendered(&source) };
+    let shown = if args.no_pager { pager::print(&mut std::io::stdout(), &text) } else { pager::show(&text) };
+    shown.map_err(|error| format!("could not show the note: {error}"))?;
+    Ok(String::new())
+}
+
+fn rendered(source: &str) -> String {
+    let columns = terminal_size::terminal_size().map_or(80, |(width, _)| usize::from(width.0)).min(MAX_COLUMNS);
+    let colour = std::env::var_os("NO_COLOR").is_none() && !pager::dumb_terminal();
+    view::render(source, columns, colour)
 }
 
 /// Create the note and print its path. An existing note is never overwritten:
@@ -153,7 +182,7 @@ mod tests {
         let dir = tempdir().unwrap();
         fs::write(dir.path().join("a.md"), "# A\n\n").unwrap();
         fs::write(dir.path().join("b.png"), "x").unwrap();
-        assert_eq!(read(&ReadArgs { note: dir.path().join("a.md") }).unwrap(), "# A");
-        assert!(read(&ReadArgs { note: dir.path().join("b.png") }).is_err());
+        assert_eq!(read(&ReadArgs { note: dir.path().join("a.md"), raw: false, no_pager: false }).unwrap(), "# A");
+        assert!(read(&ReadArgs { note: dir.path().join("b.png"), raw: false, no_pager: false }).is_err());
     }
 }

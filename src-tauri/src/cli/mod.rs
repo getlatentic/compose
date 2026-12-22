@@ -27,6 +27,7 @@ mod read_commands;
 mod review_commands;
 mod search_commands;
 mod utc;
+mod view;
 mod workspace_commands;
 mod write_commands;
 
@@ -46,7 +47,7 @@ enum Command {
     Export(export_command::ExportArgs),
     /// List the notes in a folder, in file-tree order.
     Ls(read_commands::LsArgs),
-    /// Print a note's Markdown.
+    /// Read a note: rendered in a terminal, its Markdown when piped.
     Read(read_commands::ReadArgs),
     /// Create a note named after its title.
     New(read_commands::NewArgs),
@@ -120,7 +121,7 @@ pub fn run(args: Vec<String>) -> ExitCode {
         Command::Export(args) if args.needs_main_loop() => export_on_main_loop(args),
         Command::Export(args) => finish(export_command::run(&args, &no_main_thread()).map(|path| path.display().to_string())),
         Command::Ls(args) => finish(read_commands::ls(&args)),
-        Command::Read(args) => finish(read_commands::read(&args)),
+        Command::Read(args) => finish(read_commands::show(&args)),
         Command::New(args) => finish(read_commands::new_note(&args)),
         Command::Rename(args) => finish(with_profile(|profile| edit_commands::rename(profile, &args))),
         Command::Mv(args) => finish(with_profile(|profile| edit_commands::move_into(profile, &args))),
@@ -162,10 +163,16 @@ fn finish(result: Result<String, String>) -> ExitCode {
 fn finish_status(result: Result<String, String>) -> i32 {
     match result {
         Ok(output) => {
-            if !output.is_empty() {
-                println!("{output}");
+            if output.is_empty() {
+                return 0;
             }
-            0
+            match view::pager::print(&mut std::io::stdout(), &output) {
+                Ok(()) => 0,
+                Err(error) => {
+                    eprintln!("compose: could not write the output: {error}");
+                    1
+                }
+            }
         }
         Err(message) => {
             eprintln!("compose: {message}");

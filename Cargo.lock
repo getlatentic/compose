@@ -862,6 +862,7 @@ dependencies = [
  "tauri-plugin-process",
  "tauri-plugin-updater",
  "tempfile",
+ "terminal_size",
  "tokio",
  "uuid",
  "walkdir",
