@@ -12,6 +12,9 @@ use crate::files::{create_folder, write_note};
 pub struct WriteArgs {
     /// The note to write; created, with its folders, when it does not exist.
     pub note: PathBuf,
+    /// The text. Default: standard input.
+    #[arg(long)]
+    pub text: Option<String>,
 }
 
 #[derive(Debug, clap::Args)]
@@ -20,14 +23,17 @@ pub struct MkdirArgs {
     pub folder: PathBuf,
 }
 
-/// Replace the note's whole text with standard input.
-pub fn write_from_stdin(profile: &Profile, args: &WriteArgs) -> Result<String, String> {
+/// `write`: the note's new text is `--text`, or else standard input.
+pub fn write(profile: &Profile, args: &WriteArgs) -> Result<String, String> {
+    if let Some(text) = &args.text {
+        return write_text(profile, args, text);
+    }
     let mut text = String::new();
     std::io::stdin().read_to_string(&mut text).map_err(|error| format!("could not read standard input: {error}"))?;
-    write(profile, args, &text)
+    write_text(profile, args, &text)
 }
 
-pub fn write(profile: &Profile, args: &WriteArgs, text: &str) -> Result<String, String> {
+pub(super) fn write_text(profile: &Profile, args: &WriteArgs, text: &str) -> Result<String, String> {
     if DocumentKind::of(&args.note) != Some(DocumentKind::Markdown) {
         return Err(format!("{} is not a Markdown note", args.note.display()));
     }
@@ -53,7 +59,7 @@ mod tests {
     use std::fs;
 
     fn write_args(f: &super::super::profile::fixture::Fixture, name: &str) -> WriteArgs {
-        WriteArgs { note: f.workspace.path().join(name) }
+        WriteArgs { note: f.workspace.path().join(name), text: None }
     }
 
     #[test]
@@ -61,7 +67,7 @@ mod tests {
         let f = fixture();
         let path = f.workspace.path().join("a.md");
         fs::write(&path, "old").unwrap();
-        write(&f.profile, &write_args(&f, "a.md"), "new text").unwrap();
+        write_text(&f.profile, &write_args(&f, "a.md"), "new text").unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "new text");
         let id = f.profile.locate(&path).unwrap().workspace_id;
         let versions = f.profile.metadata.list_document_versions(&id, "a.md", None, 10).unwrap();
@@ -72,9 +78,9 @@ mod tests {
     fn write_creates_a_missing_note_and_its_folders() {
         let f = fixture();
         fs::create_dir(f.workspace.path().join("sub")).unwrap();
-        write(&f.profile, &write_args(&f, "sub/new.md"), "hi").unwrap();
+        write_text(&f.profile, &write_args(&f, "sub/new.md"), "hi").unwrap();
         assert_eq!(fs::read_to_string(f.workspace.path().join("sub/new.md")).unwrap(), "hi");
-        write(&f.profile, &write_args(&f, "made/deep/x.md"), "deep").unwrap();
+        write_text(&f.profile, &write_args(&f, "made/deep/x.md"), "deep").unwrap();
         assert_eq!(fs::read_to_string(f.workspace.path().join("made/deep/x.md")).unwrap(), "deep");
     }
 
@@ -82,11 +88,11 @@ mod tests {
     fn write_refuses_other_files_folders_and_paths_outside_a_workspace() {
         let f = fixture();
         fs::create_dir(f.workspace.path().join("dir.md")).unwrap();
-        assert!(write(&f.profile, &write_args(&f, "photo.png"), "x").is_err());
-        assert!(write(&f.profile, &write_args(&f, "dir.md"), "x").is_err());
+        assert!(write_text(&f.profile, &write_args(&f, "photo.png"), "x").is_err());
+        assert!(write_text(&f.profile, &write_args(&f, "dir.md"), "x").is_err());
         let elsewhere = tempfile::tempdir().unwrap();
-        let outside = WriteArgs { note: elsewhere.path().join("o.md") };
-        assert!(write(&f.profile, &outside, "x").is_err());
+        let outside = WriteArgs { note: elsewhere.path().join("o.md"), text: None };
+        assert!(write_text(&f.profile, &outside, "x").is_err());
         assert!(!elsewhere.path().join("o.md").exists());
     }
 

@@ -10,6 +10,12 @@ use crate::workspace::WorkspaceRecord;
 
 #[derive(Debug, clap::Subcommand)]
 pub enum WorkspaceCommand {
+    /// Make the starter notes folder (or one you name) and register it.
+    Init(crate::cli::init_command::InitArgs),
+    /// Search the text of a workspace's notes.
+    Search(crate::cli::search_commands::SearchArgs),
+    /// Rebuild a workspace's index and say what is in it.
+    Index(crate::cli::search_commands::IndexArgs),
     /// List the workspaces; `*` marks the one open in Compose.
     Ls {
         /// Print JSON.
@@ -38,6 +44,9 @@ pub fn run(profile: &Profile, command: &WorkspaceCommand) -> Result<String, Stri
         WorkspaceCommand::Ls { json } => ls(profile, *json),
         WorkspaceCommand::Add { folder } => add(profile, folder),
         WorkspaceCommand::Rm { target } => rm(profile, target),
+        WorkspaceCommand::Init(args) => crate::cli::init_command::init(profile, args),
+        WorkspaceCommand::Search(args) => crate::cli::search_commands::search(profile, args),
+        WorkspaceCommand::Index(args) => crate::cli::search_commands::index(profile, args),
     }
 }
 

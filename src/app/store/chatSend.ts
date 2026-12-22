@@ -366,6 +366,7 @@ export async function runSendChatPrompt(
       extraArgs: harnessExtraArgs(harnessId, tuning),
       extraInstructions: useHarnessStore.getState().customInstructions || undefined,
       binaryPath: tuning.binaryPath,
+      useConnectors: tuning.useConnectors,
     });
     review.sent();
   } catch (error) {

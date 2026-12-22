@@ -18,15 +18,19 @@
 //!   * Bridging the neutral `RunEvent` stream to Tauri's `app.emit`
 //!     via `run_event_to_chat` (→ Compose's `ChatEvent`).
 
+use harness::CLAUDE_HARNESS_ID;
 use crate::db::MetadataStore;
 use crate::harness::chat_event::{run_event_to_chat, ChatEvent};
-use crate::harness::registry::compose_harness_by_id;
+use crate::harness::compose_tools::{self, ToolHost, ToolScope};
+use crate::harness::connectors;
+use crate::harness::read_only;
+use crate::harness::registry::{compose_harness_by_id, compose_harness_for_run};
 use crate::harness::{ApprovalMode, ChatMode};
 use crate::review::{prepare_edit_guard, EditGuard, ReviewSessionStore, SandboxFile};
 use crate::workspace::WorkspaceRegistry;
 use crate::harness::orphan_runs;
 use harness::{
-    ReasoningEffort, RunCallback, RunControl, RunEvent, RunMode, RunRequest, RunTuning, ToolAccess,
+    ReasoningEffort, RunCallback, RunControl, RunEvent, RunMode, RunRequest, RunTuning, ToolAccess, ToolServer,
 };
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
@@ -107,6 +111,10 @@ pub struct HarnessRunRequest {
     /// `openai-compatible` adapter ignores it. Omitted/empty → PATH resolution.
     #[serde(default)]
     pub binary_path: Option<String>,
+    /// Let the run use the connectors set up in the agent's own config. Honored
+    /// for editing runs only; off → only Compose's tools.
+    #[serde(default)]
+    pub use_connectors: bool,
 }
 
 fn default_harness_id() -> String {
@@ -126,6 +134,7 @@ fn default_harness_id() -> String {
 
 #[derive(Default)]
 pub struct RunnerState {
+    tool_host: std::sync::OnceLock<ToolHost>,
     inner: Arc<Mutex<RunnerInner>>,
 }
 
@@ -230,6 +239,20 @@ impl RunnerState {
                 }
             }
         }
+    }
+
+    /// Say what runs may reach of Compose (once, at boot). Until set, runs are
+    /// offered no Compose tools.
+    pub fn set_tool_host(&self, host: ToolHost) {
+        let _ = self.tool_host.set(host);
+    }
+
+    /// The Compose tools for a run working in `view`.
+    fn tool_server(&self, workspace_id: &str, registry: &WorkspaceRegistry, view: &std::path::Path) -> Option<ToolServer> {
+        let host = self.tool_host.get()?.clone();
+        let root = registry.workspace_root(workspace_id).ok()?;
+        let scope = ToolScope { host, workspace_id: workspace_id.to_owned(), root, view: view.to_path_buf() };
+        Some(compose_tools::server(scope))
     }
 
     /// Point pid bookkeeping at the app data dir (once, at boot). Until set,
@@ -382,13 +405,6 @@ fn run_via_harness(
 ) -> Result<(), String> {
     let run_id = request.run_id.clone();
 
-    let Some(harness) = compose_harness_by_id(harness_id) else {
-        let message = format!("Unknown harness: {harness_id}");
-        emit_error_and_exit(&sink, &run_id, &message);
-        runner.unregister(&run_id);
-        return Err(message);
-    };
-
     // Resolve the working directory through the edit-review gate: for `clone`
     // this builds a sandbox (and records a baseline) and returns its path so
     // the harness edits the copy, not the user's files; for `snapshot` it
@@ -412,6 +428,18 @@ fn run_via_harness(
         }
     };
 
+    let tools = runner.tool_server(&request.workspace_id, registry, &cwd);
+    let harness = match &tools {
+        Some(tools) => compose_harness_for_run(harness_id, tools),
+        None => compose_harness_by_id(harness_id),
+    };
+    let Some(harness) = harness else {
+        let message = format!("Unknown harness: {harness_id}");
+        emit_error_and_exit(&sink, &run_id, &message);
+        runner.unregister(&run_id);
+        return Err(message);
+    };
+
     // bob's chat modes collapse to the harness-neutral Ask/Edit: the
     // edit-capable modes map to Edit (so CLI harnesses get their
     // write-permission flags), everything else to Ask.
@@ -425,7 +453,7 @@ fn run_via_harness(
     // max-turns; codex: model + effort) and ignores the rest. An empty
     // model string is treated as "unset" so a cleared field falls back
     // to the CLI default rather than passing `--model ""`.
-    let tuning = tuning_for(&request);
+    let tuning = run_tuning(&request, harness_id, mode, tools.is_some());
 
     let run_request = RunRequest {
         run_id: run_id.clone(),
@@ -529,6 +557,23 @@ fn tuning_for(request: &HarnessRunRequest) -> RunTuning {
     }
 }
 
+/// The request's tuning under Compose's own rules: the user's connectors only for
+/// an editing run that asked, a question only reads, and Claude may call
+/// Compose's tools.
+fn run_tuning(request: &HarnessRunRequest, harness_id: &str, mode: RunMode, serves_tools: bool) -> RunTuning {
+    let mut tuning = tuning_for(request);
+    if !(request.use_connectors && mode == RunMode::Edit) {
+        connectors::hide(harness_id, &connectors::codex_config(), &mut tuning.extra_args);
+    }
+    if mode == RunMode::Ask {
+        read_only::restrict(harness_id, &mut tuning.extra_args);
+    }
+    if serves_tools && harness_id == CLAUDE_HARNESS_ID {
+        compose_tools::allow_in_claude(&mut tuning.extra_args);
+    }
+    tuning
+}
+
 fn emit_error_and_exit(sink: &EventSink, run_id: &str, message: &str) {
     sink(&ChatEvent::Error {
         run_id: run_id.to_owned(),
@@ -613,7 +658,42 @@ mod tests {
             extra_args: Vec::new(),
             extra_instructions: instructions.map(str::to_owned),
             binary_path: binary.map(str::to_owned),
+            use_connectors: false,
         }
+    }
+
+    /// The app sends `bypassPermissions` with every Claude run.
+    #[test]
+    fn a_question_is_held_to_reading_and_an_edit_run_keeps_its_flags() {
+        let mut request = request_with(None, None, None);
+        request.extra_args = vec!["--permission-mode".to_owned(), "bypassPermissions".to_owned()];
+
+        let asked = run_tuning(&request, CLAUDE_HARNESS_ID, RunMode::Ask, true).extra_args.join(" ");
+        assert!(asked.contains("--permission-mode dontAsk") && !asked.contains("bypass"), "{asked}");
+        assert!(asked.ends_with("--allowedTools Read,Glob,Grep,WebSearch,WebFetch,mcp__compose"), "{asked}");
+
+        let edit = run_tuning(&request, CLAUDE_HARNESS_ID, RunMode::Edit, false).extra_args;
+        assert_eq!(edit, ["--permission-mode", "bypassPermissions", "--strict-mcp-config"]);
+        assert!(asked.contains("--strict-mcp-config"), "{asked}");
+    }
+
+    #[test]
+    fn connectors_reach_only_an_editing_run_that_asked_for_them() {
+        let mut request = request_with(None, None, None);
+        let kept_out = |request: &HarnessRunRequest, mode| {
+            run_tuning(request, CLAUDE_HARNESS_ID, mode, false).extra_args.contains(&"--strict-mcp-config".to_owned())
+        };
+        assert!(kept_out(&request, RunMode::Edit));
+
+        request.use_connectors = true;
+        assert!(!kept_out(&request, RunMode::Edit));
+        assert!(kept_out(&request, RunMode::Ask), "a read-only run never gets them");
+
+        let sent: HarnessRunRequest = serde_json::from_str(
+            r#"{"approvalMode":"default","chatMode":"code","prompt":"p","runId":"r","workspaceId":"w","useConnectors":true}"#,
+        )
+        .expect("request");
+        assert!(sent.use_connectors, "the name the app sends");
     }
 
     #[test]

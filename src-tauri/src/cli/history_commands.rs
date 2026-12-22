@@ -53,7 +53,7 @@ pub fn restore(profile: &Profile, args: &RestoreArgs) -> Result<String, String> 
 #[cfg(test)]
 mod tests {
     use super::super::profile::fixture::fixture;
-    use super::super::write_commands::{write, WriteArgs};
+    use super::super::write_commands::{write_text, WriteArgs};
     use super::*;
     use std::fs;
 
@@ -62,9 +62,9 @@ mod tests {
         let f = fixture();
         let path = f.workspace.path().join("a.md");
         fs::write(&path, "first").unwrap();
-        let args = WriteArgs { note: path.clone() };
-        write(&f.profile, &args, "first").unwrap();
-        write(&f.profile, &args, "second").unwrap();
+        let args = WriteArgs { note: path.clone(), text: None };
+        write_text(&f.profile, &args, "first").unwrap();
+        write_text(&f.profile, &args, "second").unwrap();
 
         let listed = versions(&f.profile, &VersionsArgs { note: path.clone(), limit: 10, json: true }).unwrap();
         let rows: Vec<serde_json::Value> = serde_json::from_str(&listed).unwrap();

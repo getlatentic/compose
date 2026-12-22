@@ -2,6 +2,7 @@
 //! read, renamed, archived and deleted. A conversation `compose ask` starts
 //! shows up in the app's history, and the other way round.
 
+use crate::cli::exit::missing;
 use std::path::PathBuf;
 
 use serde::Serialize;
@@ -20,6 +21,8 @@ pub struct Scope {
 
 #[derive(Debug, clap::Subcommand)]
 pub enum ChatCommand {
+    /// Ask an agent about a workspace's notes (read-only), and keep the chat.
+    Ask(crate::cli::ask_command::AskArgs),
     /// List conversations, newest first.
     Ls {
         /// Include archived conversations.
@@ -72,6 +75,7 @@ pub enum ChatCommand {
 
 pub fn run(profile: &Profile, command: &ChatCommand) -> Result<String, String> {
     match command {
+        ChatCommand::Ask(args) => crate::cli::ask_command::ask(profile, args, None),
         ChatCommand::Ls { all, json, scope } => ls(profile, scope, *all, *json),
         ChatCommand::Show { id, json, scope } => show(profile, scope, id, *json),
         ChatCommand::Rename { id, title, scope } => rename(profile, scope, id, title),
@@ -102,9 +106,9 @@ pub fn find(profile: &Profile, workspace: &str, id: &str) -> Result<Conversation
         .filter(|chat| !id.is_empty() && chat.conversation_id.starts_with(id))
         .collect();
     match matching.len() {
-        0 => Err(format!("no conversation starts with {id:?}; `compose chat ls` lists them")),
+        0 => Err(missing(format!("no conversation starts with {id:?}; `compose chat ls` lists them"))),
         1 => Ok(matching.remove(0)),
-        _ => Err(format!("{id:?} starts more than one conversation; give more of its id")),
+        _ => Err(missing(format!("{id:?} starts more than one conversation; give more of its id"))),
     }
 }
 
