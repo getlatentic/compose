@@ -5,6 +5,7 @@
 //! a change made here while the app runs would be overwritten by its next
 //! save. Changes are refused then; listing is always allowed.
 
+use crate::cli::exit::missing;
 use std::path::PathBuf;
 
 use serde::Serialize;
@@ -236,9 +237,9 @@ fn change(profile: &Profile, scope: &Scope, id: &str, change: Change, app_runnin
 fn find(threads: &[WorkspaceCommentThread], id: &str) -> Result<usize, String> {
     let matching: Vec<usize> = threads.iter().enumerate().filter(|(_, thread)| !id.is_empty() && thread.id.starts_with(id)).map(|(at, _)| at).collect();
     match matching.as_slice() {
-        [] => Err(format!("no comment starts with {id:?}; `compose comments ls --all` lists them")),
+        [] => Err(missing(format!("no comment starts with {id:?}; `compose comment ls --all` lists them"))),
         [only] => Ok(*only),
-        _ => Err(format!("{id:?} starts more than one comment; give more of its id")),
+        _ => Err(missing(format!("{id:?} starts more than one comment; give more of its id"))),
     }
 }
 

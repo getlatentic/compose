@@ -2,6 +2,7 @@
 //! without the app, so a command changes notes exactly as the app does: version
 //! history follows a rename, a deleted note goes to Compose's recoverable trash.
 
+use crate::cli::exit::missing;
 use std::path::{Path, PathBuf};
 
 use crate::db::MetadataStore;
@@ -51,7 +52,7 @@ impl Profile {
             })
             .max_by_key(|(_, root, _)| root.components().count());
         let (workspace_id, root, relative) =
-            found.ok_or_else(|| format!("{} is not in a Compose workspace; add its folder in the app first", path.display()))?;
+            found.ok_or_else(|| missing(format!("{} is not in a Compose workspace; add its folder in the app first", path.display())))?;
         let relative = relative.components().map(|part| part.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/");
         Ok(Located { workspace_id, relative, root })
     }
@@ -62,16 +63,16 @@ impl Profile {
 /// through the nearest folder that does.
 fn resolve(path: &Path) -> Result<PathBuf, String> {
     let absolute = std::path::absolute(path).map_err(|error| format!("{}: {error}", path.display()))?;
-    let mut missing = Vec::new();
+    let mut unmade = Vec::new();
     let mut existing = absolute.as_path();
     loop {
         if let Ok(found) = std::fs::canonicalize(existing) {
-            return Ok(missing.iter().rev().fold(found, |resolved, name| resolved.join(name)));
+            return Ok(unmade.iter().rev().fold(found, |resolved, name| resolved.join(name)));
         }
         let (Some(name), Some(parent)) = (existing.file_name(), existing.parent()) else {
-            return Err(format!("{} does not exist", path.display()));
+            return Err(missing(format!("{} does not exist", path.display())));
         };
-        missing.push(name);
+        unmade.push(name);
         existing = parent;
     }
 }

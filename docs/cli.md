@@ -60,6 +60,33 @@ thread and the process exits with its status. The output is the same
 
 ## Commands
 
+Commands are grouped by resource, `compose <resource> <verb>`: `note`, `folder`,
+`workspace`, `chat`, `comment`, `draft`, `agent`. The short forms in the table
+below (`read`, `ls`, `search`, `trash`…) are shortcuts for those verbs, and
+`comments`, `agents` and `quick-notes` still answer.
+
+A caller, person or agent, reads one level at a time:
+
+| Level | Command |
+|---|---|
+| First page, names only | `compose help` |
+| One command, with an example | `compose help <resource> <verb>` |
+| Topics | `compose help paths\|output\|exit` |
+| The methods | `compose api list [resource]` |
+| One method: JSON Schema, example, whether it changes things | `compose api describe <resource.verb>` |
+| Run one with JSON, JSON back | `compose api call <resource.verb> <json\|->` |
+| Guide for agents; the skill that points to it | `compose skill show`, `skill setup [--agent claude,codex]`, `status`, `remove` |
+
+The index, schemas and examples are read off the command definitions;
+`cli/api/methods.rs` adds only what they cannot say (does it change things, does
+it print a path, an example), and tests keep the two in step. Exit codes: 0
+done, 1 failed, 2 not a command or its arguments, 3 what was named is not there
+or means more than one thing.
+
+The in-app chat agents are not given `compose`. Their edit runs auto-accept file
+edits only, and a command writing to a real path would skip the review of their
+changes. The `changes_things` flag is what a read-only subset would be chosen by.
+
 | Command | What it does |
 | --- | --- |
 | `compose export <inputs…> [-o out.pdf] [-f pdf\|html\|png\|jpg] [-t title]` | Joins notes into one document. A folder stands for every note inside it in **file-tree order** (sub-folders first, then notes, each by name ignoring case; hidden and tool folders skipped, as in the app). Several inputs join in the order given. Each note starts on a new page and carries its title: the note's own first `# heading`, else its file name. |
@@ -68,12 +95,12 @@ thread and the process exits with its status. The output is the same
 | `compose ls <folder> [--json]` | The notes in a folder, in file-tree order. |
 | `compose install-command [--remove]` | Links `/usr/local/bin/compose` to the program inside the app (Settings → General → Command line does the same), asking for an administrator password if the folder needs one. It refuses to replace a `compose` that is not Compose's. A Homebrew install links it through the cask. Typed by name, `compose` alone prints help rather than opening the app. |
 | `compose read <note> [--raw] [--no-pager]` | In a terminal the note is rendered (headings, lists, tables, emphasis, links with their address (web and mail links are clickable in terminals that support hyperlinks, words and address alike), images as their alt text and path), wrapped to the window up to 100 columns as it is when the command runs (code lines are left to the terminal to wrap; a table too wide to keep words whole is listed row by row), and shown through `$PAGER`, or `less -FR` when it is unset. Piped or redirected, the output is the Markdown source. `--raw` shows the source in the terminal too. `NO_COLOR` keeps the layout without colour; a `dumb` terminal gets neither colour nor paging. |
-| `compose new <folder> <title> [--stdin]` | Creates a note named after its title (numbered when the name is taken, never overwriting). |
+| `compose new <folder> <title> [--text t \| --stdin]` | Creates a note named after its title (numbered when the name is taken, never overwriting). |
 | `compose rename <path> <name>` | Renames a note (extension kept) or a folder in place. |
 | `compose mv <path> <folder>` | Moves a note or folder into a folder of the same workspace. |
 | `compose cp <path>` | Copies beside the original as `<name> copy`, like Duplicate in the tree. Prints the copy's path. |
 | `compose trash <paths…>` | Moves notes or folders to Compose's recoverable trash. |
-| `compose write <note>` | Replaces a note's whole text with standard input, creating the note and its folders if missing; the save lands in version history. |
+| `compose write <note> [--text t]` | Replaces a note's whole text with `--text`, else standard input, creating the note and its folders if missing; the save lands in version history. |
 | `compose mkdir <folder>` | Creates a folder (and parents) inside a workspace; refuses one that exists. |
 | `compose versions <note> [-l n] [--json]` | Lists saved versions, newest first: revision id, UTC time, size, and which one matches the file now. |
 | `compose search <folder> <query> [-l n] [--json]` | Searches the text, titles and paths of a workspace's notes with the app's own search; a folder inside the workspace limits the hits to it. Read-only: nothing is written to the app's metadata store. |
