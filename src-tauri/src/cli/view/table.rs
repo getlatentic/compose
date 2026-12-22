@@ -48,7 +48,7 @@ fn records(rows: &[Vec<Cell>], limit: usize, colour: bool) -> Vec<String> {
         }
         for (name, value) in header.iter().zip(row) {
             let mut spans: Vec<Span> = name.iter().map(bold).collect();
-            spans.push(Span { text: ": ".to_owned(), style: Style::default() });
+            spans.push(Span::new(": ", Style::default()));
             spans.extend(value.iter().cloned());
             out.extend(wrap(&spans, limit).iter().map(|line| line.paint(colour)));
         }
@@ -57,7 +57,7 @@ fn records(rows: &[Vec<Cell>], limit: usize, colour: bool) -> Vec<String> {
 }
 
 fn bold(span: &Span) -> Span {
-    Span { text: span.text.clone(), style: Style { bold: true, ..span.style } }
+    Span { style: Style { bold: true, ..span.style }, ..span.clone() }
 }
 
 fn text_of(cell: &[Span]) -> String {
@@ -122,7 +122,7 @@ mod tests {
     use super::*;
 
     fn cell(text: &str) -> Cell {
-        vec![Span { text: text.to_owned(), style: Style::default() }]
+        vec![Span::new(text, Style::default())]
     }
 
     #[test]
@@ -153,7 +153,7 @@ mod tests {
 
     #[test]
     fn a_column_is_as_wide_as_its_longest_line() {
-        let broken = vec![Span { text: "ab".into(), style: Style::default() }, Span { text: BREAK.into(), style: Style::default() }, Span { text: "cd".into(), style: Style::default() }];
+        let broken = ["ab", BREAK, "cd"].map(|text| Span::new(text, Style::default())).to_vec();
         assert_eq!(draw(&[vec![broken]], 40, false), ["┌────┐", "│ ab │", "│ cd │", "└────┘"]);
     }
 }

@@ -7,7 +7,7 @@ mod table;
 
 use comrak::nodes::{AstNode, ListType, NodeValue};
 
-use spans::{clean, width, wrap, Span, Style, BREAK};
+use spans::{clean, link_target, width, wrap, Span, Style, BREAK};
 
 const CYAN: u8 = 36;
 const MAGENTA: u8 = 35;
@@ -119,7 +119,7 @@ impl Renderer {
         let style = Style { bold: true, underline: level <= 2, colour, ..Style::default() };
         let mut spans = self.inline(node, style);
         if !self.colour {
-            spans.insert(0, Span { text: format!("{} ", "#".repeat(level.into())), style });
+            spans.insert(0, Span::new(format!("{} ", "#".repeat(level.into())), style));
         }
         self.wrapped(&spans, columns)
     }
@@ -185,40 +185,53 @@ impl Renderer {
     }
 
     fn span<'a>(&self, node: &'a AstNode<'a>, style: Style, out: &mut Vec<Span>) {
-        let push = |out: &mut Vec<Span>, text: &str, style: Style| out.push(Span { text: clean(text), style });
+        let push = |out: &mut Vec<Span>, text: &str, style: Style| out.push(Span::new(clean(text), style));
         let nested = |style: Style, out: &mut Vec<Span>| out.extend(self.inline(node, style));
         let dim = Style { dim: true, ..style };
         match &node.data.borrow().value {
             NodeValue::Text(text) => push(out, text, style),
             NodeValue::Code(code) => push(out, &code.literal, Style { colour: Some(YELLOW), ..style }),
             NodeValue::SoftBreak => push(out, " ", style),
-            NodeValue::LineBreak => out.push(Span { text: BREAK.to_owned(), style }),
+            NodeValue::LineBreak => out.push(Span::new(BREAK, style)),
             NodeValue::Emph => nested(Style { italic: true, ..style }, out),
             NodeValue::Strong => nested(Style { bold: true, ..style }, out),
             NodeValue::Strikethrough => nested(Style { strike: true, ..style }, out),
-            NodeValue::Link(link) => {
-                let start = out.len();
-                nested(Style { underline: true, colour: Some(CYAN), ..style }, out);
-                let shown: String = out[start..].iter().map(|span| span.text.as_str()).collect();
-                if !link.url.is_empty() && shown != link.url && link.url != format!("mailto:{shown}") {
-                    push(out, " ", style);
-                    push(out, &format!("({})", link.url), dim);
-                }
-            }
+            NodeValue::Link(link) => self.link(node, &link.url, style, out),
             NodeValue::Image(link) => {
                 let alt: String = self.inline(node, style).into_iter().map(|span| span.text).collect();
                 let label = if alt.is_empty() { "[image]".to_owned() } else { format!("[image: {alt}]") };
+                let start = out.len();
                 push(out, &label, style);
                 push(out, " ", style);
                 push(out, &format!("({})", link.url), dim);
+                make_clickable(&mut out[start..], &link.url);
             }
             NodeValue::FootnoteReference(note) => push(out, &format!("[{}]", note.name), dim),
             NodeValue::HtmlInline(html) => match html_tag(html) {
-                Some("br") => out.push(Span { text: BREAK.to_owned(), style }),
+                Some("br") => out.push(Span::new(BREAK, style)),
                 _ => push(out, &without_comments(html), dim),
             },
             _ => nested(style, out),
         }
+    }
+
+    /// The link's words, then its address when the words do not already show it.
+    fn link<'a>(&self, node: &'a AstNode<'a>, url: &str, style: Style, out: &mut Vec<Span>) {
+        let start = out.len();
+        out.extend(self.inline(node, Style { underline: true, colour: Some(CYAN), ..style }));
+        let shown: String = out[start..].iter().map(|span| span.text.as_str()).collect();
+        if !url.is_empty() && shown != url && url != format!("mailto:{shown}") {
+            out.push(Span::new(" ", style));
+            out.push(Span::new(clean(&format!("({url})")), Style { dim: true, ..style }));
+        }
+        make_clickable(&mut out[start..], url);
+    }
+}
+
+/// Make every span open `url`, if it is an address a click may open.
+fn make_clickable(spans: &mut [Span], url: &str) {
+    if let Some(target) = link_target(url) {
+        spans.iter_mut().for_each(|span| span.link = Some(target.clone()));
     }
 }
 
@@ -289,5 +302,45 @@ mod tests {
     fn a_br_breaks_the_line_and_comments_stay_hidden() {
         assert_eq!(plain("one<br>two<br />three <!-- no -->"), "one\ntwo\nthree");
         assert_eq!(plain("<!-- hidden\nstill -->\n\nshown"), "shown");
+    }
+
+    fn opens(url: &str) -> String {
+        format!("\x1b]8;;{url}\x1b\\")
+    }
+
+    const CLOSES: &str = "\x1b]8;;\x1b\\";
+
+    #[test]
+    fn the_words_and_the_address_of_a_web_link_both_open_it() {
+        let drawn = render("[the **map**](https://x.dev/m)", 60, true);
+        let open = opens("https://x.dev/m");
+        assert_eq!(drawn.matches(&open).count(), drawn.matches(CLOSES).count());
+        for shown in ["the ", "map", "(https://x.dev/m)"] {
+            let before = &drawn[..drawn.find(shown).expect(shown)];
+            assert!(before.rfind(&open) > before.rfind(CLOSES), "{shown} is not inside a link: {drawn:?}");
+        }
+        assert!(render("<https://y.dev> <a@b.co>", 60, true).contains(&opens("mailto:a@b.co")));
+    }
+
+    #[test]
+    fn every_line_of_a_wrapped_address_opens_the_whole_page() {
+        let url = "https://example.com/a/very/long/path/that/cannot/fit/on/one/line";
+        let drawn = render(&format!("<{url}>"), 24, true);
+        assert!(drawn.lines().count() > 1);
+        assert!(drawn.lines().all(|line| line.contains(&opens(url)) && line.ends_with(CLOSES)), "{drawn:?}");
+    }
+
+    #[test]
+    fn only_web_and_mail_addresses_are_made_clickable() {
+        for note in ["[a](notes/b.md)", "[a](file:///etc/passwd)", "[a](javascript:alert(1))", "![i](c.png)"] {
+            assert!(!render(note, 60, true).contains("\x1b]8"), "{note}");
+        }
+        assert!(!plain("[a](https://x.dev)").contains('\x1b'));
+    }
+
+    #[test]
+    fn an_address_reaches_the_terminal_as_printable_ascii() {
+        let drawn = render("[a](<https://x.dev/é b\u{9c}>)", 60, true);
+        assert!(drawn.contains(&opens("https://x.dev/%C3%A9%20b%C2%9C")), "{drawn:?}");
     }
 }

@@ -1,6 +1,8 @@
 //! Styled text for a terminal: runs of text with a look, measured in screen
 //! columns and wrapped to a width.
 
+use std::rc::Rc;
+
 /// How a run of text looks.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Style {
@@ -34,6 +36,23 @@ impl Style {
 pub struct Span {
     pub text: String,
     pub style: Style,
+    /// The address a terminal opens when this text is clicked.
+    pub link: Option<Rc<str>>,
+}
+
+impl Span {
+    pub fn new(text: impl Into<String>, style: Style) -> Self {
+        Self { text: text.into(), style, link: None }
+    }
+
+    /// The text dressed for a terminal: styled, and clickable if it is a link.
+    fn paint(&self, colour: bool) -> String {
+        let painted = self.style.paint(&self.text, colour);
+        match &self.link {
+            Some(url) if colour => format!("\x1b]8;;{url}\x1b\\{painted}\x1b]8;;\x1b\\"),
+            _ => painted,
+        }
+    }
 }
 
 /// A span with a newline as its whole text forces a line break.
@@ -46,6 +65,23 @@ pub const BREAK: &str = "\n";
 pub fn clean(text: &str) -> String {
     let kept = |c: &char| (!c.is_control() || *c == '\n') && *c != '\u{fe0f}';
     text.replace('\t', "    ").chars().filter(kept).collect()
+}
+
+/// `url` as a terminal can be given it, or none when it is not a web or mail
+/// address: a note must not make a click open a file or run a program.
+pub fn link_target(url: &str) -> Option<Rc<str>> {
+    let scheme = url.split_once(':')?.0.to_ascii_lowercase();
+    if !matches!(scheme.as_str(), "http" | "https" | "mailto") {
+        return None;
+    }
+    let mut out = String::with_capacity(url.len());
+    for byte in url.bytes() {
+        match byte {
+            0x21..=0x7e => out.push(char::from(byte)),
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    Some(out.into())
 }
 
 /// The columns a character takes: two for East Asian wide characters and emoji,
@@ -77,16 +113,17 @@ pub struct Line {
 }
 
 impl Line {
-    fn push(&mut self, text: &str, style: Style) {
+    /// Add `text`, dressed as `like` is.
+    fn push(&mut self, text: &str, like: &Span) {
         self.width += width(text);
         match self.spans.last_mut() {
-            Some(last) if last.style == style => last.text.push_str(text),
-            _ => self.spans.push(Span { text: text.to_owned(), style }),
+            Some(last) if last.style == like.style && last.link == like.link => last.text.push_str(text),
+            _ => self.spans.push(Span { text: text.to_owned(), style: like.style, link: like.link.clone() }),
         }
     }
 
     pub fn paint(&self, colour: bool) -> String {
-        self.spans.iter().map(|span| span.style.paint(&span.text, colour)).collect()
+        self.spans.iter().map(|span| span.paint(colour)).collect()
     }
 }
 
@@ -94,13 +131,13 @@ impl Line {
 struct Word {
     parts: Vec<Span>,
     width: usize,
-    /// The style of the space before it, when one is wanted.
-    space: Option<Style>,
+    /// The space before it, when one is wanted.
+    space: Option<Span>,
 }
 
 fn words(spans: &[Span]) -> Vec<Option<Word>> {
     let mut out: Vec<Option<Word>> = Vec::new();
-    let mut space: Option<Style> = None;
+    let mut space: Option<Span> = None;
     let mut open = false;
     for span in spans {
         if span.text == BREAK {
@@ -110,13 +147,13 @@ fn words(spans: &[Span]) -> Vec<Option<Word>> {
         }
         for (index, piece) in span.text.split(char::is_whitespace).enumerate() {
             if index > 0 {
-                space = Some(span.style);
+                space = Some(Span { text: " ".to_owned(), ..span.clone() });
                 open = false;
             }
             if piece.is_empty() {
                 continue;
             }
-            let part = Span { text: piece.to_owned(), style: span.style };
+            let part = Span { text: piece.to_owned(), ..span.clone() };
             match out.last_mut() {
                 Some(Some(word)) if open => {
                     word.width += width(piece);
@@ -144,8 +181,8 @@ pub fn wrap(spans: &[Span], limit: usize) -> Vec<Line> {
         let gap = usize::from(line.width > 0 && word.space.is_some());
         if line.width > 0 && line.width + gap + word.width > limit {
             lines.push(Line::default());
-        } else if let (1, Some(style)) = (gap, word.space) {
-            line.push(" ", style);
+        } else if let (1, Some(space)) = (gap, &word.space) {
+            line.push(" ", space);
         }
         place(&mut lines, &word, limit);
     }
@@ -160,7 +197,7 @@ fn place(lines: &mut Vec<Line>, word: &Word, limit: usize) {
             if line.width > 0 && line.width + char_width(c) > limit {
                 lines.push(Line::default());
             }
-            lines.last_mut().expect("there is always a line").push(c.encode_utf8(&mut buffer), part.style);
+            lines.last_mut().expect("there is always a line").push(c.encode_utf8(&mut buffer), part);
         }
     }
 }
@@ -170,7 +207,7 @@ mod tests {
     use super::*;
 
     fn plain(text: &str) -> Span {
-        Span { text: text.to_owned(), style: Style::default() }
+        Span::new(text, Style::default())
     }
 
     fn lines(spans: &[Span], limit: usize) -> Vec<String> {
@@ -185,7 +222,7 @@ mod tests {
 
     #[test]
     fn spans_that_touch_stay_one_word() {
-        let bold = Span { text: "bold".into(), style: Style { bold: true, ..Style::default() } };
+        let bold = Span::new("bold", Style { bold: true, ..Style::default() });
         assert_eq!(lines(&[plain("aaaa "), bold.clone(), plain(", end")], 6), ["aaaa", "bold,", "end"]);
         let painted = wrap(&[plain("a "), bold, plain(".")], 20)[0].paint(true);
         assert_eq!(painted, "a \x1b[1mbold\x1b[0m.");
