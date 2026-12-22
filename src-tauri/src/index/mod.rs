@@ -17,7 +17,7 @@ use crate::db::{
 };
 use crate::workspace::WorkspaceRegistry;
 use std::collections::{HashMap, HashSet};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use tauri::State;
 use workspace_index::search_snapshot;
 
@@ -34,7 +34,8 @@ pub const INDEX_BUILD_IN_PROGRESS: &str = "workspace index build already in prog
 
 #[derive(Default)]
 pub struct WorkspaceIndexStore {
-    snapshots: Mutex<HashMap<String, WorkspaceIndexSnapshot>>,
+    /// Shared, not copied, out to readers: a snapshot holds every note's text.
+    snapshots: Mutex<HashMap<String, Arc<WorkspaceIndexSnapshot>>>,
     building: Mutex<HashSet<String>>,
 }
 
@@ -93,7 +94,7 @@ pub fn workspace_index_snapshot(
     workspace_id: String,
     store: State<'_, WorkspaceIndexStore>,
 ) -> Result<Option<WorkspaceIndexSnapshot>, String> {
-    store.get(&workspace_id)
+    Ok(store.get(&workspace_id)?.map(Arc::unwrap_or_clone))
 }
 
 #[tauri::command(async)]
@@ -130,11 +131,11 @@ impl WorkspaceIndexStore {
         self.snapshots
             .lock()
             .map_err(|_| "workspace index lock was poisoned".to_owned())?
-            .insert(snapshot.workspace_id.clone(), snapshot);
+            .insert(snapshot.workspace_id.clone(), Arc::new(snapshot));
         Ok(())
     }
 
-    fn get(&self, workspace_id: &str) -> Result<Option<WorkspaceIndexSnapshot>, String> {
+    fn get(&self, workspace_id: &str) -> Result<Option<Arc<WorkspaceIndexSnapshot>>, String> {
         Ok(self
             .snapshots
             .lock()
@@ -361,6 +362,14 @@ mod tests {
         store
             .begin_build("ws-1")
             .expect("slot frees when the build ends");
+    }
+
+    #[test]
+    fn a_search_shares_the_cached_snapshot_instead_of_copying_it() {
+        let store = WorkspaceIndexStore::default();
+        store.insert(snapshot()).expect("caches");
+        let read = || store.get("ws-1").expect("reads").expect("cached");
+        assert!(std::sync::Arc::ptr_eq(&read(), &read()));
     }
 
     #[test]
