@@ -345,7 +345,7 @@ describe("workspace store", () => {
 
     useHarnessStore.setState({
       selectedHarnessId: "codex",
-      harnessOptions: { codex: { model: "gpt-5-codex", effort: "high" } },
+      harnessOptions: { codex: { model: "gpt-5-codex", effort: "high", useConnectors: true } },
     });
     useWorkspaceStore.getState().addWorkspace("/tmp/codex-vault");
     useWorkspaceStore.getState().setChatPrompt("Summarize this note");
@@ -353,7 +353,7 @@ describe("workspace store", () => {
     await useWorkspaceStore.getState().sendChatPrompt();
 
     expect(runHarnessStream).toHaveBeenCalledWith(
-      expect.objectContaining({ harnessId: "codex", model: "gpt-5-codex", effort: "high" }),
+      expect.objectContaining({ harnessId: "codex", model: "gpt-5-codex", effort: "high", useConnectors: true }),
     );
   });
 
@@ -395,7 +395,7 @@ describe("workspace store", () => {
 
     useHarnessStore.setState({
       selectedHarnessId: "codex",
-      harnessOptions: { codex: { model: "gpt-5-codex", effort: "high" } },
+      harnessOptions: { codex: { model: "gpt-5-codex", effort: "high", useConnectors: true } },
     });
     useWorkspaceStore.getState().addWorkspace("/tmp/codex-vault");
 
@@ -409,6 +409,7 @@ describe("workspace store", () => {
             chatMode: "code",
             model: "gpt-5-codex",
             effort: "high",
+            useConnectors: true,
           }),
         );
       });

@@ -84,6 +84,11 @@ export interface HarnessRunRequest {
    * Omitted/empty → PATH resolution. See `compose_core::RunTuning`.
    */
   binaryPath?: string;
+  /**
+   * The user's "Use my connectors" choice for this agent. The runner honors it
+   * for editing runs only.
+   */
+  useConnectors?: boolean;
 }
 
 /**

@@ -250,6 +250,12 @@ fn start_background_work(app_handle: &AppHandle) {
         app_handle
             .state::<harness::runner::RunnerState>()
             .set_data_dir(data_dir.clone());
+        if let Ok(profile_dir) = app_handle.path().app_config_dir() {
+            app_handle.state::<harness::runner::RunnerState>().set_tool_host(harness::compose_tools::ToolHost {
+                profile_dir,
+                main_thread: Some(crate::export::main_thread::MainThread::of_app(app_handle)),
+            });
+        }
         std::thread::spawn(move || {
             harness::orphan_runs::sweep(&data_dir);
             // Same trip off the launch path: clear what removed

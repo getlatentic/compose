@@ -32,6 +32,12 @@ export function supportsPermissionMode(harnessId: string): boolean {
   return harnessId === "claude";
 }
 
+/** Whether an agent has connectors of its own that a chat could be given: the
+ * CLI agents load the MCP servers and apps the user set up for them. */
+export function supportsConnectors(harnessId: string): boolean {
+  return harnessId === "claude" || harnessId === "codex";
+}
+
 export interface HarnessPrefs {
   selectedHarnessId: string;
   allowEdits: boolean;

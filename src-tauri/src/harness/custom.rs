@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use super::registry::Secrets;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
-use harness::{
+use harness::{ToolServer, 
     AcpHarness, AcpHarnessConfig, ApiKey, Harness, ModelChoice, OpenHarness,
     OpenHarnessConfig,
 };
@@ -175,22 +175,22 @@ impl CustomAgentStore {
 
     /// A live [`Harness`] for each record — what `compose_registry()` folds in.
     /// A poisoned lock yields no agents rather than panicking the registry.
-    pub fn build_harnesses(&self, secrets: Secrets) -> Vec<Box<dyn Harness>> {
+    pub fn build_harnesses(&self, secrets: Secrets, tools: Option<&ToolServer>) -> Vec<Box<dyn Harness>> {
         let agents = match self.lock() {
             Ok(state) => state.agents.clone(),
             Err(_) => return Vec::new(),
         };
-        agents.into_iter().map(|record| build_harness_with(record, secrets)).collect()
+        agents.into_iter().map(|record| build_harness_with(record, secrets, tools)).collect()
     }
 }
 
 /// Construct a live [`Harness`] from one record (the registry + the remove
 /// command's keychain cleanup both build from a record).
 pub fn build_harness(record: CustomAgentRecord) -> Box<dyn Harness> {
-    build_harness_with(record, Secrets::Resolve)
+    build_harness_with(record, Secrets::Resolve, None)
 }
 
-pub fn build_harness_with(record: CustomAgentRecord, secrets: Secrets) -> Box<dyn Harness> {
+pub fn build_harness_with(record: CustomAgentRecord, secrets: Secrets, tools: Option<&ToolServer>) -> Box<dyn Harness> {
     match record.kind {
         CustomAgentKind::Acp { command, args } => Box::new(AcpHarness::custom(AcpHarnessConfig {
             id: record.id,
@@ -229,21 +229,23 @@ pub fn build_harness_with(record: CustomAgentRecord, secrets: Secrets) -> Box<dy
             } else {
                 ApiKey::NotNeeded
             };
-            Box::new(
-                OpenHarness::custom(OpenHarnessConfig {
-                    id: record.id,
-                    display_name: record.display_name,
-                    base_url,
-                    api_key,
-                    models,
-                    ..Default::default()
-                })
-                // Ask the endpoint what it serves. Whoever added it typed a URL,
-                // not a catalog, and every OpenAI-compatible server publishes
-                // one; the model they named stays as the fallback for a server
-                // that doesn't.
-                .with_openai_models(),
-            )
+            let harness = OpenHarness::custom(OpenHarnessConfig {
+                id: record.id,
+                display_name: record.display_name,
+                base_url,
+                api_key,
+                models,
+                ..Default::default()
+            })
+            // Ask the endpoint what it serves. Whoever added it typed a URL,
+            // not a catalog, and every OpenAI-compatible server publishes
+            // one; the model they named stays as the fallback for a server
+            // that doesn't.
+            .with_openai_models();
+            Box::new(match tools {
+                Some(tools) => harness.with_tool_server(tools.clone()),
+                None => harness,
+            })
         }
     }
 }
@@ -371,7 +373,7 @@ mod tests {
         store.add(acp("custom:gem")).unwrap();
         store.add(openai("custom:gw")).unwrap();
 
-        let built = store.build_harnesses(Secrets::Resolve);
+        let built = store.build_harnesses(Secrets::Resolve, None);
         let ids: Vec<String> = built.iter().map(|harness| harness.info().id).collect();
         assert_eq!(ids, vec!["custom:gem", "custom:gw"]);
 

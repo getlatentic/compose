@@ -4,7 +4,7 @@
 
 use harness::{
     AcpHarness, ApiKey, Claude, Codex, Harness, Listing, OpenHarness, OpenHarnessConfig,
-    Readiness, Registry,
+    Readiness, Registry, ToolServer,
 };
 use serde::Serialize;
 
@@ -73,17 +73,17 @@ impl Secrets {
     }
 }
 
-fn compose_registry_with(secrets: Secrets) -> Registry {
+fn compose_registry_with(secrets: Secrets, tools: Option<&ToolServer>) -> Registry {
     // Ollama (local, free, private) leads — the local-first pick for this app;
     // the first *available* harness here is the recommended auto-pick default.
     let mut registry = Registry::new()
-        .register(OpenHarness::ollama())
-        .register(Claude::new())
+        .register(serving(OpenHarness::ollama(), tools, OpenHarness::with_tool_server))
+        .register(serving(Claude::new(), tools, Claude::with_tool_server))
         .register(Codex::new())
-        .register(openrouter(secrets))
+        .register(serving(openrouter(secrets), tools, OpenHarness::with_tool_server))
         .register(AcpHarness::opencode());
     // User-registered agents rank after the built-in providers.
-    for harness in crate::harness::custom::custom_agent_store().build_harnesses(secrets) {
+    for harness in crate::harness::custom::custom_agent_store().build_harnesses(secrets, tools) {
         registry = registry.register_boxed(harness);
     }
     registry
@@ -93,8 +93,21 @@ pub fn compose_harness_by_id(id: &str) -> Option<Box<dyn Harness>> {
     compose_harness_by_id_with(id, Secrets::Resolve)
 }
 
+/// The harness a run uses, offered `tools` if it can serve them.
+pub fn compose_harness_for_run(id: &str, tools: &ToolServer) -> Option<Box<dyn Harness>> {
+    compose_registry_with(Secrets::Resolve, Some(tools)).into_by_id(id)
+}
+
+/// `harness` with `tools` attached by `attach`, when there are any.
+fn serving<H>(harness: H, tools: Option<&ToolServer>, attach: fn(H, ToolServer) -> H) -> H {
+    match tools {
+        Some(tools) => attach(harness, tools.clone()),
+        None => harness,
+    }
+}
+
 pub fn compose_harness_by_id_with(id: &str, secrets: Secrets) -> Option<Box<dyn Harness>> {
-    compose_registry_with(secrets).into_by_id(id)
+    compose_registry_with(secrets, None).into_by_id(id)
 }
 
 /// The registry's own listing shape — identity plus capability per agent.
@@ -105,7 +118,7 @@ pub fn compose_harness_by_id_with(id: &str, secrets: Secrets) -> Option<Box<dyn 
 /// that through rather than defining a near-copy; the front end flattens it in
 /// its own IPC client.
 pub fn compose_harness_catalog() -> Vec<Listing> {
-    compose_registry_with(Secrets::Skip).catalog()
+    compose_registry_with(Secrets::Skip, None).catalog()
 }
 
 /// The built-in agent's providers, and whether each is served from this machine.

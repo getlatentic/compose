@@ -43,6 +43,11 @@ export interface HarnessRunOptions {
    * `RunTuning.binary_path`. Unset/empty → PATH resolution.
    */
   binaryPath?: string;
+  /**
+   * Let editing chats use the connectors set up in the agent's own config (mail,
+   * calendar, …). Unset → only Compose's tools. Read-only chats never get them.
+   */
+  useConnectors?: boolean;
 }
 
 export interface WorkspaceState {
