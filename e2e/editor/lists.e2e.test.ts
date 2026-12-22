@@ -39,10 +39,7 @@ describe("typing in a list", () => {
     expect(await diskAfterSave(app, "Tasks.md")).toBe("- [x] done\n- [ ] next\n");
   });
 
-  // Fixed in live-markdown's stacked PRs (test/structure-checker base), which are
-  // not on its main and so not in the 0.7.1 Compose ships. Remove `.fails` when the
-  // dependency carries the fix: the run will say so by failing.
-  it.fails("Tab nests an ordered item and restarts it at 1; Shift-Tab brings it back and renumbers", async () => {
+  it("Tab nests an ordered item and restarts it at 1; Shift-Tab brings it back and renumbers", async () => {
     const app = await launch({ files: { "List.md": "1. one\n2. two\n3. three\n" } });
     await app.page.waitForSelector(".cm-content");
     await caretToLineEnd(app.page, 2);
@@ -82,8 +79,7 @@ describe("typing in a list", () => {
     expect(await enterAfterQuote("- item\n  > quoted\n", 2)).toBe("- item\n  > quoted\n  > more\n");
   });
 
-  // Fails on live-markdown 0.7.1, which starts a new item outside the quote.
-  it.fails("Enter in an item whose text is a quote keeps the quote going", async () => {
+  it("Enter in an item whose text is a quote keeps the quote going", async () => {
     expect(await enterAfterQuote("- > quoted\n", 1)).toBe("- > quoted\n  > more\n");
   });
 });
