@@ -94,7 +94,9 @@ these are product work; they're the ship vehicle.
         → create GitHub Release `v<version>`, upload `Compose.app.tar.gz` + `latest.json`
         → **bump the Homebrew cask** ([getlatentic/homebrew-tap](https://github.com/getlatentic/homebrew-tap)
         `Casks/compose.rb`): new `version` + `shasum -a 256` of BOTH release dmgs
-        (arm64 + universal), push — a stale cask strands `brew` users on the old
+        (arm64 + universal), keep the cask's
+        `binary "#{appdir}/Compose.app/Contents/MacOS/compose"` line (add it with the
+        first release that has the command line, not before), push — a stale cask strands `brew` users on the old
         version even though the app self-updates.
 - [x] **Real README** — replaced the Tauri boilerplate with a proper
       Compose README (what it is, features, dev setup, layout, docs, license).

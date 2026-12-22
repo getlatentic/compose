@@ -20,6 +20,7 @@ mod init_command;
 mod image_export;
 mod main_loop;
 mod note_order;
+pub mod on_path;
 #[cfg(test)]
 mod parity_tests;
 mod profile;
@@ -92,17 +93,24 @@ enum Command {
     /// The folders Compose treats as workspaces.
     #[command(subcommand)]
     Workspace(workspace_commands::WorkspaceCommand),
+    /// Put `compose` on the PATH, or take it off with --remove.
+    #[command(name = "install-command")]
+    Install(on_path::InstallCommandArgs),
 }
 
-const SUBCOMMANDS: [&str; 22] = [
+const SUBCOMMANDS: [&str; 23] = [
     "export", "ls", "read", "new", "rename", "mv", "cp", "trash", "write", "mkdir", "versions", "restore",
-    "search", "index", "capture", "quick-notes", "workspace", "init", "ask", "chat", "comments", "agents",
+    "search", "index", "capture", "quick-notes", "workspace", "init", "ask", "chat", "comments", "agents", "install-command",
 ];
 
-/// Whether this launch is the command line rather than the app: its first
-/// argument names a command, or asks for help or the version. The app is
-/// started with no arguments (or ones macOS adds, which start with `-`).
+/// Whether this launch is the command line rather than the app: the program was
+/// typed by name, or its first argument names a command or asks for help or the
+/// version. The app is started by its full path, with no arguments (or ones
+/// macOS adds, which start with `-`).
 pub fn is_cli_launch(args: &[String]) -> bool {
+    if args.first().is_some_and(|program| on_path::typed_by_name(program)) {
+        return true;
+    }
     args.get(1).is_some_and(|first| {
         SUBCOMMANDS.contains(&first.as_str()) || matches!(first.as_str(), "help" | "--help" | "-h" | "--version" | "-V")
     })
@@ -141,6 +149,7 @@ pub fn run(args: Vec<String>) -> ExitCode {
         Command::Agents(command) => finish(with_profile(|profile| agents_commands::run(profile, &command))),
         Command::Init(args) => finish(with_profile(|profile| init_command::init(profile, &args))),
         Command::Workspace(command) => finish(with_profile(|profile| workspace_commands::run(profile, &command))),
+        Command::Install(args) => finish(on_path::run(&args)),
     }
 }
 
@@ -198,10 +207,17 @@ mod tests {
 
     #[test]
     fn a_plain_or_system_launch_is_the_app() {
-        assert!(!is_cli_launch(&args(&["compose"])));
-        assert!(!is_cli_launch(&args(&["compose", "-psn_0_12345"])));
-        assert!(!is_cli_launch(&args(&["compose", "/Users/me/notes/plan.md"])));
-        assert!(!is_cli_launch(&args(&["compose", "--quick-note"])));
+        let app = "/Applications/Compose.app/Contents/MacOS/compose";
+        assert!(!is_cli_launch(&args(&[app])));
+        assert!(!is_cli_launch(&args(&[app, "-psn_0_12345"])));
+        assert!(!is_cli_launch(&args(&[app, "/Users/me/notes/plan.md"])));
+        assert!(!is_cli_launch(&args(&[app, "--quick-note"])));
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn the_name_typed_alone_is_the_command_line() {
+        assert!(is_cli_launch(&args(&["compose"])));
     }
 
     #[test]
