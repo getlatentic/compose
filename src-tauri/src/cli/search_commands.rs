@@ -1,15 +1,14 @@
-//! `compose search` and `compose index`: the workspace index the app searches,
-//! built from the notes on disk.
+//! `compose search` and `compose index`: the app's search and workspace index,
+//! over the notes on disk.
 //!
-//! The index is built in memory by one pass over the notes, as the app does on
-//! launch; nothing is kept between commands, so each call reads every note.
-//! `search` only reads: it writes nothing to the app's metadata store.
+//! `search` keeps a cache of its own between calls and reads only the notes
+//! that changed; it writes nothing to the app's metadata store. `index` is one
+//! pass over every note, as the app does on launch.
 
 use std::path::PathBuf;
 
-use super::profile::{Located, Profile};
-use crate::index::{build_workspace_snapshot, mirror_snapshot, read_only_snapshot, SearchHit, WorkspaceIndexSnapshot};
-use workspace_index::search_snapshot;
+use super::profile::Profile;
+use crate::index::{build_workspace_snapshot, mirror_snapshot, search_workspace, SearchHit};
 
 #[derive(Debug, clap::Args)]
 pub struct SearchArgs {
@@ -32,8 +31,14 @@ pub struct IndexArgs {
 
 pub fn search(profile: &Profile, args: &SearchArgs) -> Result<String, String> {
     let located = profile.locate(&args.folder)?;
-    let snapshot = read_only_snapshot(&profile.registry, &profile.metadata, located.workspace_id.clone())?;
-    let hits = hits_under(&snapshot, &args.query, &located.relative, args.limit);
+    let hits = search_workspace(
+        &profile.registry,
+        &profile.metadata,
+        &located.workspace_id,
+        &args.query,
+        &located.relative,
+        args.limit,
+    )?;
     if args.json {
         return serde_json::to_string_pretty(&hits).map_err(|error| error.to_string());
     }
@@ -44,7 +49,7 @@ pub fn search(profile: &Profile, args: &SearchArgs) -> Result<String, String> {
 /// metadata store, and report the counts.
 pub fn index(profile: &Profile, args: &IndexArgs) -> Result<String, String> {
     let located = profile.locate(&args.folder)?;
-    let snapshot = snapshot_of(profile, &located)?;
+    let snapshot = build_workspace_snapshot(&profile.registry, &profile.metadata, located.workspace_id)?;
     mirror_snapshot(&profile.metadata, &snapshot);
     Ok(format!(
         "{} notes, {} links, {} tags, {} front matter fields, indexed in {} ms",
@@ -54,20 +59,6 @@ pub fn index(profile: &Profile, args: &IndexArgs) -> Result<String, String> {
         snapshot.frontmatter.len(),
         snapshot.duration_ms
     ))
-}
-
-fn snapshot_of(profile: &Profile, located: &Located) -> Result<WorkspaceIndexSnapshot, String> {
-    build_workspace_snapshot(&profile.registry, &profile.metadata, located.workspace_id.clone())
-}
-
-/// The best `limit` hits for `query` among the notes under `folder` (a
-/// workspace-relative path; empty for all of them).
-fn hits_under(snapshot: &WorkspaceIndexSnapshot, query: &str, folder: &str, limit: usize) -> Vec<SearchHit> {
-    let prefix = if folder.is_empty() { String::new() } else { format!("{folder}/") };
-    let mut hits = search_snapshot(snapshot, query, snapshot.documents.len());
-    hits.retain(|hit| hit.path.starts_with(&prefix));
-    hits.truncate(limit);
-    hits
 }
 
 fn hit_line(hit: &SearchHit) -> String {

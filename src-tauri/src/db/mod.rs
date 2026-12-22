@@ -1076,6 +1076,15 @@ impl MetadataStore {
         open_connection(&db_path).map(Some)
     }
 
+    /// Where the vault's search cache is kept: a file of its own beside its
+    /// database, derived from the notes and safe to delete.
+    pub(crate) fn search_cache_path(&self, vault_id: &str) -> Result<PathBuf, String> {
+        validate_storage_id(vault_id, "vault id")?;
+        let dir = self.paths()?.vaults_dir.join(vault_id);
+        std::fs::create_dir_all(&dir).map_err(|error| format!("could not create vault metadata dir: {error}"))?;
+        Ok(dir.join("search.db"))
+    }
+
     fn vault_db_path(&self, vault_id: &str) -> Result<PathBuf, String> {
         validate_storage_id(vault_id, "vault id")?;
         let paths = self.paths()?;

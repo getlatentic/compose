@@ -12,15 +12,6 @@ use std::path::Path;
 use std::time::Instant;
 use workspace_index::{build_snapshot, title_from_markdown, IndexedDocument, WorkspaceIndexSnapshot};
 
-/// What to do with a note the metadata store has no id for yet.
-#[derive(Clone, Copy)]
-enum MissingId {
-    /// Leave it out; a later rebuild indexes it once the inventory has it.
-    Skip,
-    /// Index it under its path.
-    UsePath,
-}
-
 /// The snapshot of `workspace_id`'s notes as they are on disk now. Also brings
 /// the document inventory in the metadata store up to date, as the app's
 /// rebuild does. Shared by the app's command and the command line.
@@ -32,7 +23,7 @@ pub(crate) fn build_workspace_snapshot(
     let started = Instant::now();
     let (root, entries) = sync_inventory(registry, metadata, &workspace_id)?;
     let doc_ids = metadata.document_ids_by_path(&workspace_id)?;
-    let documents = read_documents(&root, entries, &doc_ids, MissingId::Skip, &workspace_id);
+    let documents = read_documents(&root, entries, &doc_ids, &workspace_id);
     Ok(build_snapshot(workspace_id, documents, started.elapsed().as_millis(), now_ms()))
 }
 
@@ -58,27 +49,10 @@ pub(crate) fn sync_inventory(
     Ok((root, entries))
 }
 
-/// The same snapshot for a caller that only reads it (search): nothing is
-/// written to the metadata store, so no inventory sync or content hashing of
-/// the whole workspace is paid for. Notes the store knows keep its ids.
-pub(crate) fn read_only_snapshot(
-    registry: &WorkspaceRegistry,
-    metadata: &MetadataStore,
-    workspace_id: String,
-) -> Result<WorkspaceIndexSnapshot, String> {
-    let started = Instant::now();
-    let root = registry.workspace_root(&workspace_id)?;
-    let entries = scan_markdown_files(&root).map_err(file_error_message)?;
-    let doc_ids = metadata.document_ids_by_path(&workspace_id).unwrap_or_default();
-    let documents = read_documents(&root, entries, &doc_ids, MissingId::UsePath, &workspace_id);
-    Ok(build_snapshot(workspace_id, documents, started.elapsed().as_millis(), now_ms()))
-}
-
 fn read_documents(
     root: &Path,
     entries: Vec<WorkspaceFileEntry>,
     doc_ids: &HashMap<String, String>,
-    missing: MissingId,
     workspace_id: &str,
 ) -> Vec<IndexedDocument> {
     let mut documents = Vec::with_capacity(entries.len());
@@ -109,13 +83,9 @@ fn read_documents(
             skipped += 1;
             continue;
         };
-        let doc_id = match (doc_ids.get(&entry.relative_path), missing) {
-            (Some(id), _) => id.clone(),
-            (None, MissingId::UsePath) => entry.relative_path.clone(),
-            (None, MissingId::Skip) => {
-                skipped += 1;
-                continue;
-            }
+        let Some(doc_id) = doc_ids.get(&entry.relative_path).cloned() else {
+            skipped += 1;
+            continue;
         };
         // Title + content hash are computed here (rather than in the core)
         // so the desktop snapshot keeps using the app's SHA-256 hash and

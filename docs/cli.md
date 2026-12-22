@@ -101,6 +101,13 @@ tools unasked. Otherwise Claude runs with `--strict-mcp-config`, and Codex with
 its apps, plugins and configured MCP servers switched off. A read-only chat (Ask) is further held to reading:
 Claude gets reading tools only, Codex its read-only sandbox.
 
+`search` keeps a cache in Compose's data folder (`vaults/<id>/search.db`, about
+the size of the notes; safe to delete). Each call lists the folder and reads only
+the notes that changed. The first search of a workspace builds the cache: about
+1 s of CPU for 2,000 notes (16 MB) and 6 s for 10,000 (78 MB) in a release
+build, after which a search takes 35 ms and 90 ms. `index` reads every note and
+syncs the document inventory, which is the app's own rebuild.
+
 ## Parity inventory
 
 "Everything the UI can do" is checkable: every Tauri command the front end can
