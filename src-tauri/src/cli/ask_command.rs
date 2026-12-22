@@ -50,6 +50,9 @@ pub struct AskArgs {
     /// Let the agent edit notes in place; `compose versions` and `restore` undo it.
     #[arg(long)]
     pub direct: bool,
+    /// With --edit or --direct, let the agent use the connectors set up in it (mail, calendar, …). Claude runs them without asking.
+    #[arg(long)]
+    pub connectors: bool,
     /// With --edit, apply every change without asking (except notes you changed during the run).
     #[arg(long, requires = "edit")]
     pub apply: bool,
@@ -76,6 +79,8 @@ pub fn ask(profile: &Profile, args: &AskArgs, main_thread: Option<MainThread>) -
     prepare(profile)?;
     let agent = args.agent.clone().unwrap_or_else(|| ::harness::DEFAULT_HARNESS_ID.to_owned());
 
+    let extra_args = permission_flags(args, &agent)?;
+
     let (chat_mode, approval_mode, edit_guard) = match (args.edit, args.direct) {
         (true, _) => (ChatMode::Code, ApprovalMode::AutoEdit, EditGuard::Clone),
         (_, true) => (ChatMode::Code, ApprovalMode::AutoEdit, EditGuard::Snapshot),
@@ -94,9 +99,10 @@ pub fn ask(profile: &Profile, args: &AskArgs, main_thread: Option<MainThread>) -
         max_turns: None,
         edit_guard,
         sandbox_files: Vec::new(),
-        extra_args: Vec::new(),
+        extra_args,
         extra_instructions: None,
         binary_path: None,
+        use_connectors: args.connectors,
     };
     let run_id = request.run_id.clone();
     let reviews = ReviewSessionStore::default();
@@ -132,6 +138,19 @@ fn finish_edits(profile: &Profile, reviews: &ReviewSessionStore, run_id: &str, a
     };
     reviews.close(run_id);
     Ok(summary)
+}
+
+/// The permission flags an `ask` adds to its run.
+fn permission_flags(args: &AskArgs, agent: &str) -> Result<Vec<String>, String> {
+    if !args.connectors {
+        return Ok(Vec::new());
+    }
+    if !(args.edit || args.direct) {
+        return Err("--connectors needs --edit or --direct: a read-only run never gets them".to_owned());
+    }
+    // A headless run has no one to approve a call; the app runs Claude the same way.
+    let unasked = (agent == ::harness::CLAUDE_HARNESS_ID).then_some(["--permission-mode", "bypassPermissions"]);
+    Ok(unasked.into_iter().flatten().map(str::to_owned).collect())
 }
 
 fn question_text(args: &AskArgs) -> Result<String, String> {
@@ -290,6 +309,24 @@ mod tests {
 
     fn text(delta: &str) -> ChatEvent {
         ChatEvent::Text { run_id: run_id(), delta: delta.to_owned() }
+    }
+
+    fn asked(words: &[&str]) -> Result<Vec<String>, String> {
+        #[derive(clap::Parser)]
+        struct Line {
+            #[command(flatten)]
+            args: AskArgs,
+        }
+        let line = <Line as clap::Parser>::try_parse_from([&["ask"], words].concat()).expect("flags");
+        permission_flags(&line.args, ::harness::CLAUDE_HARNESS_ID)
+    }
+
+    #[test]
+    fn connectors_need_an_editing_run_and_claude_then_runs_them_unasked() {
+        assert!(asked(&["q"]).unwrap().is_empty());
+        assert!(asked(&["--direct", "q"]).unwrap().is_empty());
+        assert!(asked(&["--connectors", "q"]).unwrap_err().contains("--edit or --direct"));
+        assert_eq!(asked(&["--connectors", "--direct", "q"]).unwrap(), ["--permission-mode", "bypassPermissions"]);
     }
 
     #[test]

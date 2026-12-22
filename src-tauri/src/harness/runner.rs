@@ -111,6 +111,10 @@ pub struct HarnessRunRequest {
     /// `openai-compatible` adapter ignores it. Omitted/empty → PATH resolution.
     #[serde(default)]
     pub binary_path: Option<String>,
+    /// Let the run use the connectors set up in the agent's own config. Honored
+    /// for editing runs only; off → only Compose's tools.
+    #[serde(default)]
+    pub use_connectors: bool,
 }
 
 fn default_harness_id() -> String {
@@ -553,11 +557,14 @@ fn tuning_for(request: &HarnessRunRequest) -> RunTuning {
     }
 }
 
-/// The request's tuning under Compose's own rules: none of the user's
-/// connectors, a question only reads, and Claude may call Compose's tools.
+/// The request's tuning under Compose's own rules: the user's connectors only for
+/// an editing run that asked, a question only reads, and Claude may call
+/// Compose's tools.
 fn run_tuning(request: &HarnessRunRequest, harness_id: &str, mode: RunMode, serves_tools: bool) -> RunTuning {
     let mut tuning = tuning_for(request);
-    connectors::hide(harness_id, &connectors::codex_config(), &mut tuning.extra_args);
+    if !(request.use_connectors && mode == RunMode::Edit) {
+        connectors::hide(harness_id, &connectors::codex_config(), &mut tuning.extra_args);
+    }
     if mode == RunMode::Ask {
         read_only::restrict(harness_id, &mut tuning.extra_args);
     }
@@ -651,6 +658,7 @@ mod tests {
             extra_args: Vec::new(),
             extra_instructions: instructions.map(str::to_owned),
             binary_path: binary.map(str::to_owned),
+            use_connectors: false,
         }
     }
 
@@ -667,6 +675,25 @@ mod tests {
         let edit = run_tuning(&request, CLAUDE_HARNESS_ID, RunMode::Edit, false).extra_args;
         assert_eq!(edit, ["--permission-mode", "bypassPermissions", "--strict-mcp-config"]);
         assert!(asked.contains("--strict-mcp-config"), "{asked}");
+    }
+
+    #[test]
+    fn connectors_reach_only_an_editing_run_that_asked_for_them() {
+        let mut request = request_with(None, None, None);
+        let kept_out = |request: &HarnessRunRequest, mode| {
+            run_tuning(request, CLAUDE_HARNESS_ID, mode, false).extra_args.contains(&"--strict-mcp-config".to_owned())
+        };
+        assert!(kept_out(&request, RunMode::Edit));
+
+        request.use_connectors = true;
+        assert!(!kept_out(&request, RunMode::Edit));
+        assert!(kept_out(&request, RunMode::Ask), "a read-only run never gets them");
+
+        let sent: HarnessRunRequest = serde_json::from_str(
+            r#"{"approvalMode":"default","chatMode":"code","prompt":"p","runId":"r","workspaceId":"w","useConnectors":true}"#,
+        )
+        .expect("request");
+        assert!(sent.use_connectors, "the name the app sends");
     }
 
     #[test]

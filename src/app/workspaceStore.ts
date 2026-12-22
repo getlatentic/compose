@@ -22,6 +22,7 @@ export {
   editGuardFor,
   harnessCapabilitiesOf,
   harnessExtraArgs,
+  supportsConnectors,
   supportsPermissionMode,
 } from "./store/harnessConfig";
 export { reviewChangeToDraft } from "./store/reviewFlow";

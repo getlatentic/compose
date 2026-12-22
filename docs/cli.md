@@ -94,9 +94,11 @@ Ollama, OpenRouter and custom OpenAI-compatible agents get them; Codex and ACP
 agents cannot be offered host tools by the harness library. `compose ask` offers
 the same set.
 
-A chat also gets none of the user's own connectors: Claude runs with
-`--strict-mcp-config`; Codex runs with its apps, plugins and configured MCP
-servers switched off. A read-only chat (Ask) is further held to reading:
+A chat gets none of the user's own connectors unless they turn on **Use my
+connectors** for the agent (Settings → Agents), or pass `ask --connectors` with
+`--edit` or `--direct`; only editing runs get them, and Claude then runs their
+tools unasked. Otherwise Claude runs with `--strict-mcp-config`, and Codex with
+its apps, plugins and configured MCP servers switched off. A read-only chat (Ask) is further held to reading:
 Claude gets reading tools only, Codex its read-only sandbox.
 
 ## Parity inventory

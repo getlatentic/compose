@@ -8,6 +8,7 @@ import { harnessRemoveCustom } from "../../lib/ipc/customAgentsClient";
 import { agentStatus } from "./agentStatus";
 import { AdvancedRunOptions, hasAdvancedRunOptions } from "./AdvancedRunOptions";
 import { HarnessCredentialForm, ModelSection } from "./agentConfigControls";
+import { ConnectorsSetting } from "./ConnectorsSetting";
 import { InstallHintBlock } from "./InstallHint";
 import { OllamaModelManager } from "./OllamaModelManager";
 import { RuntimeDetailPanel } from "./RuntimeDetailPanel";
@@ -83,6 +84,8 @@ export function AgentDetail({ agentId, onBack }: { agentId: string; onBack: () =
       {caps.credentialRequired ? <HarnessCredentialForm harnessId={agentId} name={name} /> : null}
 
       <ModelSection harnessId={agentId} />
+
+      <ConnectorsSetting harnessId={agentId} />
 
       {/* Nothing to manage for an agent that isn't on the machine, and the
           list probe would read its own failure as "not running" and poll for a
