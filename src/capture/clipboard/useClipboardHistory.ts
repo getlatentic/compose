@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { ClipboardAccess, ClipboardApi, ClipboardSummary } from "../captureApi";
+import { reuseUnchanged } from "./reuseUnchanged";
 
 /** Typing in the search box asks again after this pause. */
 const SEARCH_AFTER_MS = 120;
@@ -75,7 +76,7 @@ export function useClipboardHistory(api: ClipboardApi): ClipboardHistoryState {
       const history = await api.history(queryRef.current);
       setEnabledState(history.enabled);
       setAccess(history.access);
-      setItems(history.items);
+      setItems(reuseUnchanged(shown.current, history.items));
       const newest = newestId(history.items);
       setSelectedIds((picked) => {
         const kept = onNewest.current ? [] : picked.filter((id) => history.items.some((item) => item.id === id));
