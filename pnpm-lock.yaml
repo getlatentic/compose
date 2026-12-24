@@ -50,8 +50,8 @@ importers:
         specifier: 5.3.0
         version: 5.3.0
       '@latentic/live-markdown':
-        specifier: ^0.8.0
-        version: 0.8.0(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+        specifier: ^0.8.3
+        version: 0.8.3(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
       '@tanstack/react-virtual':
         specifier: ^3.14.3
         version: 3.14.3(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
@@ -899,11 +899,11 @@ packages:
   '@latentic/lezer-markdown@1.0.0':
     resolution: {integrity: sha512-i+enSKCsq85VFoIM4CJqqNBD32uvieiVdg+9+LMzJx3v6Ne+T9zPY4kbVru8X4zya+1h11A4RHaaFiKzDsYKlg==}
 
-  '@latentic/live-markdown-core@0.8.0':
-    resolution: {integrity: sha512-GNI3/yYft3OIB6B53txU4Q4yxHM1NyiOQutsf0ig+MviNzXaVpyeov6bxD6e5u0SqO2AVbswpchPsGBC/NQRlA==}
+  '@latentic/live-markdown-core@0.8.3':
+    resolution: {integrity: sha512-gC4z2Ij2r3nmQ3bPsYpvANZOZJCdbtZT8hUyR7hCpExBaJJkSpZ7RnOfiz4Ht4yIKgLQ5Gk4CMUr97sfr53Gag==}
 
-  '@latentic/live-markdown@0.8.0':
-    resolution: {integrity: sha512-2Swpqu/k5UU9NVySnfpbIxbNqjDiSIAiw+zELfYbmfPciGp2x9nc9z240J+pHzP3e+KQFJAV+wIna7eGPI3eoA==}
+  '@latentic/live-markdown@0.8.3':
+    resolution: {integrity: sha512-sW87vo+p4lcHzgkDHtJ8pxFU44ZJO/DC5qb/P5QtVyRomDs4DHeWh4Ve/ySTxqOUVz00BhN9NO+SxP5OWoWMhA==}
     peerDependencies:
       react: ^18.0.0 || ^19.0.0
       react-dom: ^18.0.0 || ^19.0.0
@@ -913,9 +913,6 @@ packages:
 
   '@lezer/cpp@1.1.6':
     resolution: {integrity: sha512-vh9gWWJOXFVY8HBHK3Twzq8MgwG2iN4GSyzBP9sCGTe37P15x2R14VaBQk0VA0ezTRN1KHYBBsHhvpGZ2Xy/pA==}
-
-  '@lezer/css@1.3.3':
-    resolution: {integrity: sha512-RzBo8r+/6QJeow7aPHIpGVIH59xTcJXp399820gZoMo9noQDRVpJLheIBUicYwKcsbOYoBRoLZlf2720dG/4Tg==}
 
   '@lezer/css@1.3.6':
     resolution: {integrity: sha512-YJE78Wcg+zX8f10hiHWQ4Az48Qr/c13eId0VtRQYLBpxHDmDeSrXIlkbl+fJGW42rWC/uoUco9mhBZeVWP/A1g==}
@@ -4480,7 +4477,7 @@ snapshots:
 
   '@babel/parser@7.29.7':
     dependencies:
-      '@babel/types': 7.29.7
+      '@babel/types': 7.29.8
 
   '@babel/parser@7.29.8':
     dependencies:
@@ -4697,11 +4694,11 @@ snapshots:
 
   '@codemirror/lang-css@6.3.1':
     dependencies:
-      '@codemirror/autocomplete': 6.20.2
+      '@codemirror/autocomplete': 6.20.3
       '@codemirror/language': 6.12.3
       '@codemirror/state': 6.6.0
       '@lezer/common': 1.5.7
-      '@lezer/css': 1.3.3
+      '@lezer/css': 1.3.6
 
   '@codemirror/lang-go@6.0.1':
     dependencies:
@@ -4713,14 +4710,14 @@ snapshots:
 
   '@codemirror/lang-html@6.4.11':
     dependencies:
-      '@codemirror/autocomplete': 6.20.2
+      '@codemirror/autocomplete': 6.20.3
       '@codemirror/lang-css': 6.3.1
       '@codemirror/lang-javascript': 6.2.5
       '@codemirror/language': 6.12.3
       '@codemirror/state': 6.6.0
       '@codemirror/view': 6.43.0
       '@lezer/common': 1.5.7
-      '@lezer/css': 1.3.3
+      '@lezer/css': 1.3.6
       '@lezer/html': 1.3.13
 
   '@codemirror/lang-html@6.4.12':
@@ -4742,7 +4739,7 @@ snapshots:
 
   '@codemirror/lang-javascript@6.2.5':
     dependencies:
-      '@codemirror/autocomplete': 6.20.2
+      '@codemirror/autocomplete': 6.20.3
       '@codemirror/language': 6.12.3
       '@codemirror/lint': 6.9.6
       '@codemirror/state': 6.6.0
@@ -5236,7 +5233,7 @@ snapshots:
       '@lezer/common': 1.5.7
       '@lezer/highlight': '@latentic/lezer-highlight@1.0.1'
 
-  '@latentic/live-markdown-core@0.8.0':
+  '@latentic/live-markdown-core@0.8.3':
     dependencies:
       '@codemirror/commands': 6.10.3
       '@codemirror/lang-markdown': 6.5.0
@@ -5253,21 +5250,15 @@ snapshots:
       turndown: 7.2.4
       yaml: 2.9.0
 
-  '@latentic/live-markdown@0.8.0(react-dom@18.3.1(react@18.3.1))(react@18.3.1)':
+  '@latentic/live-markdown@0.8.3(react-dom@18.3.1(react@18.3.1))(react@18.3.1)':
     dependencies:
-      '@latentic/live-markdown-core': 0.8.0
+      '@latentic/live-markdown-core': 0.8.3
       react: 18.3.1
       react-dom: 18.3.1(react@18.3.1)
 
   '@lezer/common@1.5.7': {}
 
   '@lezer/cpp@1.1.6':
-    dependencies:
-      '@lezer/common': 1.5.7
-      '@lezer/highlight': '@latentic/lezer-highlight@1.0.1'
-      '@lezer/lr': 1.4.10
-
-  '@lezer/css@1.3.3':
     dependencies:
       '@lezer/common': 1.5.7
       '@lezer/highlight': '@latentic/lezer-highlight@1.0.1'
@@ -5935,16 +5926,16 @@ snapshots:
 
   '@types/babel__generator@7.27.0':
     dependencies:
-      '@babel/types': 7.29.7
+      '@babel/types': 7.29.8
 
   '@types/babel__template@7.4.4':
     dependencies:
-      '@babel/parser': 7.29.7
-      '@babel/types': 7.29.7
+      '@babel/parser': 7.29.8
+      '@babel/types': 7.29.8
 
   '@types/babel__traverse@7.28.0':
     dependencies:
-      '@babel/types': 7.29.7
+      '@babel/types': 7.29.8
 
   '@types/chai@5.2.3':
     dependencies:
