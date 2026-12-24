@@ -39,10 +39,19 @@ pub(crate) fn file_stem(title: &str) -> Option<String> {
 
 /// The `attempt`th path to try for a note: `Title.md`, then `Title 2.md`, …
 pub(crate) fn candidate(stem: &str, attempt: usize) -> String {
+    let stem = without_note_extension(stem);
     if attempt <= 1 {
         format!("{stem}.md")
     } else {
         format!("{stem} {attempt}.md")
+    }
+}
+
+/// A title can itself be a file name, as when a pasted path names the note.
+fn without_note_extension(stem: &str) -> &str {
+    match stem.rsplit_once('.') {
+        Some((name, extension)) if extension.eq_ignore_ascii_case("md") => name.trim_end(),
+        _ => stem,
     }
 }
 
@@ -108,6 +117,14 @@ mod tests {
     fn candidates_count_up_from_the_bare_name() {
         assert_eq!(candidate("Note", 1), "Note.md");
         assert_eq!(candidate("Note", 3), "Note 3.md");
+    }
+
+    #[test]
+    fn a_title_that_ends_in_the_note_extension_does_not_get_a_second_one() {
+        assert_eq!(candidate("Card checks.md", 1), "Card checks.md");
+        assert_eq!(candidate("Card checks.MD", 2), "Card checks 2.md");
+        assert_eq!(candidate("About .md", 1), "About.md");
+        assert_eq!(candidate("readme.mdx", 1), "readme.mdx.md");
     }
 
     #[test]
