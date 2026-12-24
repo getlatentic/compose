@@ -34,4 +34,17 @@ describe("theme picker", () => {
     await app.page.getByRole("button", { name: "Editor", exact: true }).click();
     expect(await app.page.getByRole("button", { name: /^Theme: / }).innerText()).toContain(name);
   });
+
+  it("takes the arrow keys and Return once its button is clicked", async () => {
+    const app = await launch({ files: { "Doc.md": "base\n" } });
+    await openEditorSettings(app);
+    const trigger = app.page.getByRole("button", { name: /^Theme: / });
+
+    await trigger.click();
+    await app.page.keyboard.press("ArrowDown");
+    await app.page.keyboard.press("Enter");
+
+    await expect.poll(() => trigger.innerText()).not.toContain("Classic");
+    expect(await app.page.getByRole("listbox", { name: "Theme" }).count()).toBe(0);
+  });
 });

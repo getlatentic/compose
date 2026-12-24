@@ -23,6 +23,10 @@ export function PickerList({ id, label, sections, active, selectedId, focusable,
   useEffect(() => {
     listRef.current?.querySelector<HTMLElement>(`[data-index="${active}"]`)?.scrollIntoView({ block: "nearest" });
   }, [active]);
+  // WebKit does not focus a button on click, so keys reach the list only if it asks.
+  useEffect(() => {
+    if (focusable) listRef.current?.focus({ preventScroll: true });
+  }, [focusable]);
   const starts = useMemo(() => sectionStarts(sections), [sections]);
   return (
     <div ref={listRef} id={id} className="popup-picker__list" role="listbox" aria-label={label} tabIndex={focusable ? 0 : -1}>
