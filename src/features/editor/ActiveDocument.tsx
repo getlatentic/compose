@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { selectFocusedWorkspace } from "../../app/store/activeWorkspace";
+import { largeFileKey } from "../../app/store/internals";
 import { useUiStore } from "../../app/store/uiStore";
 import { useWorkspaceStore } from "../../app/workspaceStore";
 import { documentCapabilities } from "../../app/workspace/documents";
@@ -8,6 +9,7 @@ import { CommentsPanel } from "../comments/CommentsPanel";
 import { useConfirm } from "../dialogs/ConfirmProvider";
 import { VersionHistory } from "../history/VersionHistory";
 import { DocumentEditor } from "./DocumentEditor";
+import { NotUtf8Notice } from "./NotUtf8Notice";
 import { EMPTY_COMMENTS } from "./useShownDocument";
 
 /**
@@ -62,7 +64,7 @@ function NoteCommentsPanel({ filePath }: { readonly filePath: string }) {
  * changes without a read: closing or deleting a tab, or restoring tabs on
  * open. The store guards against racing the read a tab click starts.
  */
-function useActiveBuffer(filePath: string): { loaded: boolean; inConflict: boolean } {
+function useActiveBuffer(filePath: string): { loaded: boolean; inConflict: boolean; notUtf8: boolean } {
   const loaded = useWorkspaceStore((state) => {
     const workspace = selectFocusedWorkspace(state);
     return Boolean(workspace?.activeFilePath && workspace.fileContents[workspace.activeFilePath]);
@@ -71,11 +73,15 @@ function useActiveBuffer(filePath: string): { loaded: boolean; inConflict: boole
     const workspace = selectFocusedWorkspace(state);
     return Boolean(workspace?.activeFilePath && workspace.fileContents[workspace.activeFilePath]?.conflict);
   });
+  const notUtf8 = useWorkspaceStore((state) => {
+    const workspace = selectFocusedWorkspace(state);
+    return workspace ? state.notUtf8Files.includes(largeFileKey(workspace.id, filePath)) : false;
+  });
   const ensureActiveBuffer = useWorkspaceStore((state) => state.ensureActiveBuffer);
   useEffect(() => {
     if (filePath && !loaded) void ensureActiveBuffer();
   }, [filePath, loaded, ensureActiveBuffer]);
-  return { loaded, inConflict };
+  return { loaded, inConflict, notUtf8 };
 }
 
 /**
@@ -110,14 +116,16 @@ export function ActiveDocument() {
   // Focus mode hides the comments panel too; `commentsOpen` is left as it
   // is, so leaving focus mode brings the panel back.
   const focusMode = useUiStore((state) => state.focusMode);
-  const { loaded, inConflict } = useActiveBuffer(filePath);
+  const { loaded, inConflict, notUtf8 } = useActiveBuffer(filePath);
+  const ensureActiveBuffer = useWorkspaceStore((state) => state.ensureActiveBuffer);
+  const tryAgain = useCallback(() => void ensureActiveBuffer(), [ensureActiveBuffer]);
 
   const [historyOpen, setHistoryOpen] = useState(false);
   const showHistory = useCallback(() => setHistoryOpen(true), []);
   const closeHistory = useCallback(() => setHistoryOpen(false), []);
   const restored = useCallback(() => void reloadActiveFile(), [reloadActiveFile]);
 
-  if (!loaded) return <LoadingNote />;
+  if (!loaded) return notUtf8 ? <NotUtf8Notice onTryAgain={tryAgain} /> : <LoadingNote />;
 
   const showComments = commentsOpen && commentsEnabled && !focusMode;
   return (

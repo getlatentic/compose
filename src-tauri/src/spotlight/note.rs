@@ -55,6 +55,7 @@ pub(super) fn read(workspace: &WorkspaceRecord, document: &IndexableDocument) ->
 
 /// The note without its front matter.
 fn body(markdown: &str) -> &str {
+    let markdown = markdown.trim_start_matches('\u{feff}');
     let Some(rest) = markdown.strip_prefix("---\n").or_else(|| markdown.strip_prefix("---\r\n")) else {
         return markdown;
     };
@@ -153,6 +154,7 @@ mod tests {
         assert_eq!(body("---\nsource: \"https://x.dev\"\n---\n# Title\n\nBody."), "# Title\n\nBody.");
         assert_eq!(body("# No front matter\n"), "# No front matter\n");
         assert_eq!(body("---\nunclosed"), "---\nunclosed");
+        assert_eq!(body("\u{feff}---\na: 1\n---\nBody."), "Body.", "after a byte order mark");
     }
 
     #[test]

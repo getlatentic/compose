@@ -34,6 +34,7 @@ vi.mock("../lib/ipc/filesClient", () => ({
   deleteFile: vi.fn(),
   FileConflictError: class FileConflictError extends Error {},
   FileNotFoundError: class FileNotFoundError extends Error {},
+  FileNotUtf8Error: class FileNotUtf8Error extends Error {},
   FileTooLargeError: class FileTooLargeError extends Error {},
   readFile: vi.fn(),
   renameFile: vi.fn(),

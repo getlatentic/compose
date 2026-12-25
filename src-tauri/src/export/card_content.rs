@@ -35,6 +35,7 @@ pub fn card_content_for(markdown: &str, file_stem: &str, selection: &str) -> Car
 /// The note's front matter as lowercase keys with one line of text each (lists
 /// joined with commas), and the text after it. A note with none has no fields.
 fn split_front_matter(markdown: &str) -> (Vec<(String, String)>, &str) {
+    let markdown = markdown.trim_start_matches('\u{feff}');
     let Some(rest) = markdown.strip_prefix("---\n").or_else(|| markdown.strip_prefix("---\r\n")) else {
         return (Vec::new(), markdown);
     };
@@ -186,6 +187,12 @@ mod tests {
         let method = card_content_for("## Method\n\nText.", "a", "");
         assert_eq!((method.title.as_str(), method.eyebrow.as_str(), method.author.as_str()), ("Method", "", ""));
         assert_eq!(card_content_for("Just prose.", "Plan for May", "").title, "Plan for May");
+    }
+
+    #[test]
+    fn a_byte_order_mark_does_not_hide_the_front_matter() {
+        assert_eq!(card_content_for("\u{feff}---\ntitle: Plan\n---\nText.", "a", "").title, "Plan");
+        assert_eq!(card_content_for("\u{feff}# Method\n\nText.", "a", "").title, "Method");
     }
 
     #[test]

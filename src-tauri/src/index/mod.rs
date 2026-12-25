@@ -228,7 +228,7 @@ fn file_error_message(error: crate::files::FileError) -> String {
         crate::files::FileError::Conflict {
             latest_last_modified_ms,
         } => format!("file changed on disk at {latest_last_modified_ms}"),
-        too_large @ crate::files::FileError::TooLarge { .. } => too_large.to_string(),
+        other @ (crate::files::FileError::TooLarge { .. } | crate::files::FileError::NotUtf8) => other.to_string(),
     }
 }
 

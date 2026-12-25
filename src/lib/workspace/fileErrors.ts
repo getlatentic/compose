@@ -20,6 +20,14 @@ export class FileNotFoundError extends Error {
   }
 }
 
+/** The file is not UTF-8 text: another encoding, or no text at all. */
+export class FileNotUtf8Error extends Error {
+  constructor() {
+    super("This file isn't saved as UTF-8 text");
+    this.name = "FileNotUtf8Error";
+  }
+}
+
 /** The file is over the size that is read whole. It is shown a window at a
  *  time instead (`pagedClient`). */
 export class FileTooLargeError extends Error {
