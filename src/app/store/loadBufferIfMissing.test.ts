@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { FileNotFoundError, FileTooLargeError } from "../../lib/workspace/fileErrors";
+import { FileNotFoundError, FileNotUtf8Error, FileTooLargeError } from "../../lib/workspace/fileErrors";
 
 const ipc = vi.hoisted(() => ({
   readFile: vi.fn(),
@@ -35,6 +35,7 @@ const LOOSE = "/Users/me/Downloads/gone.md";
 function store(over: Record<string, unknown>) {
   let state = {
     largeFiles: {} as Record<string, number>,
+    notUtf8Files: [] as string[],
     focusedArea: "loose",
     workspaces: [
       {
@@ -54,7 +55,7 @@ function store(over: Record<string, unknown>) {
     const next = typeof patch === "function" ? (patch as (s: unknown) => object)(state) : patch;
     state = { ...state, ...(next as object) } as typeof state;
   };
-  return { get, set: set as never, workspace: () => state.workspaces[0], largeFiles: () => state.largeFiles };
+  return { get, set: set as never, workspace: () => state.workspaces[0], largeFiles: () => state.largeFiles, notUtf8Files: () => state.notUtf8Files };
 }
 
 beforeEach(() => {
@@ -121,5 +122,29 @@ describe("a file too large to read whole", () => {
     await loadBufferIfMissing(set, get, "ws", "big.md");
     await loadBufferIfMissing(set, get, "ws", "big.md");
     expect(ipc.readFile).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a file that is not UTF-8 text", () => {
+  const OTHER = { id: "ws", kind: "directory", files: [{ relativePath: "old.md" }], openFilePaths: ["old.md"], activeFilePath: "old.md" };
+
+  it("keeps its tab, gets no buffer to edit, and is marked", async () => {
+    ipc.readFile.mockRejectedValue(new FileNotUtf8Error());
+    const { get, set, workspace, notUtf8Files } = store(OTHER);
+    await loadBufferIfMissing(set, get, "ws", "old.md");
+    expect(workspace().openFilePaths).toEqual(["old.md"]);
+    expect(workspace().fileContents).toEqual({});
+    expect(notUtf8Files()).toEqual(["ws\nold.md"]);
+    expect(toast.showErrorToast).not.toHaveBeenCalled();
+  });
+
+  it("opens once it has been saved as UTF-8", async () => {
+    ipc.readFile.mockRejectedValueOnce(new FileNotUtf8Error());
+    const { get, set, workspace, notUtf8Files } = store(OTHER);
+    await loadBufferIfMissing(set, get, "ws", "old.md");
+    ipc.readFile.mockResolvedValueOnce({ content: "caf\u00e9", lastModifiedMs: 2 });
+    await loadBufferIfMissing(set, get, "ws", "old.md");
+    expect(Object.keys(workspace().fileContents)).toEqual(["old.md"]);
+    expect(notUtf8Files()).toEqual([]);
   });
 });

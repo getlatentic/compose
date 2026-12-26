@@ -1,6 +1,6 @@
 import type { WorkspaceStoreGet, WorkspaceStoreSet } from "./types";
 import { showErrorToast } from "../../features/toast/toastStore";
-import { FileNotFoundError, FileTooLargeError } from "../../lib/ipc/filesClient";
+import { FileNotFoundError, FileNotUtf8Error, FileTooLargeError } from "../../lib/ipc/filesClient";
 import { applyFileBuffer } from "../workspace/files";
 import { closeWorkspaceFileTab } from "../workspace/tabs";
 import { readFileFor } from "./bufferIo";
@@ -45,12 +45,19 @@ export async function loadBufferIfMissing(
       workspaces: updateWorkspace(state.workspaces, workspaceId, (item) =>
         applyFileBuffer(item, path, buffer),
       ),
+      notUtf8Files: state.notUtf8Files.filter((file) => file !== key),
     }));
   } catch (error) {
     // Not a failure: the file is shown a window at a time, and its tab stays.
     if (error instanceof FileTooLargeError) {
       const sizeBytes = error.sizeBytes;
       set((state) => ({ largeFiles: { ...state.largeFiles, [key]: sizeBytes } }));
+      return;
+    }
+    // The tab stays and says why it shows no text. Nothing is remembered that
+    // stops the next read: the file may have been saved as UTF-8 since.
+    if (error instanceof FileNotUtf8Error) {
+      set((state) => ({ notUtf8Files: [...state.notUtf8Files.filter((file) => file !== key), key] }));
       return;
     }
     // A tab whose file is GONE (deleted externally, stale restored tab) must

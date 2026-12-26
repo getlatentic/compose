@@ -55,6 +55,8 @@ pub enum FileError {
     Conflict { latest_last_modified_ms: i64 },
     /// The file is not read whole: it is shown a window at a time (`paged`).
     TooLarge { size_bytes: u64 },
+    /// The bytes are not UTF-8 text: another encoding, or no text at all.
+    NotUtf8,
     NotFound { message: String },
     AlreadyExists { message: String },
     Message { message: String },
@@ -69,6 +71,7 @@ impl std::fmt::Display for FileError {
             FileError::TooLarge { size_bytes } => {
                 write!(formatter, "the file is too large to read whole ({size_bytes} bytes)")
             }
+            FileError::NotUtf8 => write!(formatter, "the file is not UTF-8 text"),
             FileError::NotFound { message }
             | FileError::AlreadyExists { message }
             | FileError::Message { message } => write!(formatter, "{message}"),
@@ -96,6 +99,9 @@ impl From<std::io::Error> for FileError {
             return Self::NotFound {
                 message: error.to_string(),
             };
+        }
+        if error.kind() == std::io::ErrorKind::InvalidData {
+            return Self::NotUtf8;
         }
         Self::Message {
             message: error.to_string(),
@@ -1027,6 +1033,19 @@ mod tests {
         fs::write(&small, "text").expect("write");
         assert_eq!(read_at(&large), Err(FileError::TooLarge { size_bytes: LARGEST_WHOLE_FILE + 1 }));
         assert_eq!(read_at(&small).expect("read").content, "text");
+    }
+
+    #[test]
+    fn a_file_in_another_encoding_is_refused_as_that() {
+        let dir = tempdir().expect("tempdir");
+        let utf16 = dir.path().join("utf16.md");
+        let latin1 = dir.path().join("latin1.md");
+        fs::write(&utf16, b"\xff\xfeH\x00i\x00").expect("write");
+        fs::write(&latin1, b"caf\xe9").expect("write");
+        assert_eq!(read_at(&utf16), Err(FileError::NotUtf8));
+        assert_eq!(read_at(&latin1), Err(FileError::NotUtf8));
+        assert_eq!(fs::read(&latin1).expect("read"), b"caf\xe9");
+        assert_eq!(serde_json::to_string(&FileError::NotUtf8).expect("json"), r#"{"kind":"notUtf8"}"#);
     }
 
     #[test]

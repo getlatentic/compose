@@ -293,9 +293,12 @@ pub fn build_snapshot(
     }
 }
 
+/// Some Windows programs put it at the start of a UTF-8 file.
+const BYTE_ORDER_MARK: char = '\u{feff}';
+
 /// First Markdown heading text, if the document opens with one.
 pub fn title_from_markdown(content: &str) -> Option<String> {
-    content.lines().find_map(|line| {
+    content.trim_start_matches(BYTE_ORDER_MARK).lines().find_map(|line| {
         let trimmed = line.trim_start();
         if !trimmed.starts_with('#') {
             return None;
@@ -345,7 +348,7 @@ fn parse_frontmatter(content: &str) -> (Vec<FrontmatterField>, Vec<ParsedTag>, u
     let Some(first_line_end) = content.find('\n') else {
         return (Vec::new(), Vec::new(), 0);
     };
-    if content[..first_line_end].trim_end_matches('\r') != "---" {
+    if content[..first_line_end].trim_start_matches(BYTE_ORDER_MARK).trim_end_matches('\r') != "---" {
         return (Vec::new(), Vec::new(), 0);
     }
 
@@ -803,6 +806,16 @@ mod tests {
         let (_, tags, _) = parse_frontmatter(listed);
         let names: Vec<&str> = tags.iter().map(|(tag, _, _)| tag.as_str()).collect();
         assert_eq!(names, ["alpha", "beta"], "list");
+    }
+
+    #[test]
+    fn a_byte_order_mark_hides_neither_the_front_matter_nor_the_title() {
+        let note = "\u{feff}---\ntags: alpha\n---\nbody\n";
+        let (fields, tags, end) = parse_frontmatter(note);
+        assert_eq!(fields[0].0, "tags");
+        assert_eq!(tags[0].0, "alpha");
+        assert_eq!(&note[end..], "body\n");
+        assert_eq!(title_from_markdown("\u{feff}# Plan\n").as_deref(), Some("Plan"));
     }
 
     #[test]

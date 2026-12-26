@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { DocumentTextChange } from "../../features/comments/commentModel";
 import { isTauriRuntime } from "../runtime/desktopRuntime";
-import { FileConflictError, FileNotFoundError, FileTooLargeError } from "../workspace/fileErrors";
+import { FileConflictError, FileNotFoundError, FileNotUtf8Error, FileTooLargeError } from "../workspace/fileErrors";
 import {
   _resetVirtualWorkspaceForTests,
   vwCreate,
@@ -14,7 +14,7 @@ import {
 
 // Re-exported so existing importers (incl. filesClient.test.ts) keep
 // getting it from here; the classes live in ../workspace/fileErrors.
-export { FileConflictError, FileNotFoundError, FileTooLargeError };
+export { FileConflictError, FileNotFoundError, FileNotUtf8Error, FileTooLargeError };
 
 export interface WorkspaceFileEntry {
   lastModifiedMs: number;
@@ -32,7 +32,7 @@ export interface WorkspaceWriteResult {
 }
 
 interface RawFileError {
-  kind: "conflict" | "tooLarge" | "notFound" | "alreadyExists" | "message";
+  kind: "conflict" | "tooLarge" | "notUtf8" | "notFound" | "alreadyExists" | "message";
   message?: string;
   latestLastModifiedMs?: number;
   sizeBytes?: number;
@@ -46,6 +46,9 @@ function normalizeFileError(raw: unknown): Error {
     }
     if (error.kind === "tooLarge") {
       return new FileTooLargeError(error.sizeBytes ?? 0);
+    }
+    if (error.kind === "notUtf8") {
+      return new FileNotUtf8Error();
     }
     if (error.kind === "notFound") {
       return new FileNotFoundError(error.message ?? error.kind);

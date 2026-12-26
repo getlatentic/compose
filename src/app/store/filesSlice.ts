@@ -9,7 +9,7 @@ import { pushNavEntry } from "./navigation";
 export const createFilesSlice = (
   set: WorkspaceStoreSet,
   get: WorkspaceStoreGet,
-): Pick<WorkspaceState, "activeFileBuffer" | "activeFileEntry" | "selectFile" | "ensureActiveBuffer" | "closeFileTab" | "reorderTab" | "largeFiles"> => ({
+): Pick<WorkspaceState, "activeFileBuffer" | "activeFileEntry" | "selectFile" | "ensureActiveBuffer" | "closeFileTab" | "reorderTab" | "largeFiles" | "notUtf8Files"> => ({
   activeFileBuffer: () => {
     const workspace = get().focusedWorkspace();
     if (!workspace || !workspace.activeFilePath) {
@@ -89,4 +89,5 @@ export const createFilesSlice = (
     persistTabs(get().workspaces, workspace.id);
   },
   largeFiles: {},
+  notUtf8Files: [],
 });

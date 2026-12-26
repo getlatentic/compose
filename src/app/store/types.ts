@@ -242,6 +242,8 @@ export interface WorkspaceState {
   /** The files too large to read whole, by {@link largeFileKey}, with their
    *  size in bytes. They have no buffer: they are shown a window at a time. */
   largeFiles: Record<string, number>;
+  /** The files that could not be read as text, by {@link largeFileKey}. */
+  notUtf8Files: string[];
   updateActiveContent: (markdown: string, changes?: DocumentTextChange[]) => void;
   /** The editor's text for the file it is SHOWING, which is not always the
    *  active one: the editor hands over its last edits after the active file
