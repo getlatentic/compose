@@ -53,6 +53,13 @@ pub(crate) fn prepare(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     Ok(window)
 }
 
+/// Whether the capture window opens over other apps' full-screen Spaces, for
+/// `tests/capture_panel.rs`. Main thread only.
+#[cfg(target_os = "macos")]
+pub fn capture_window_is_panel(app: &AppHandle) -> tauri::Result<bool> {
+    Ok(platform::is_panel(&prepare(app)?))
+}
+
 /// What a shortcut does: close the window if the user is in that part of it,
 /// switch to that part if they are in the other, and otherwise open it on that
 /// part — or bring it back if it was left open behind something.
@@ -179,6 +186,10 @@ mod platform {
         }
     }
 
+    pub(super) fn is_panel(window: &WebviewWindow) -> bool {
+        ns_window(window).is_some_and(|window| window.isKindOfClass(NSPanel::class()))
+    }
+
     fn remember_frontmost_app() {
         let frontmost = NSWorkspace::sharedWorkspace()
             .frontmostApplication()
@@ -196,7 +207,7 @@ mod platform {
     pub(super) fn focus(window: &WebviewWindow) {
         let Some(ns_window) = ns_window(window) else { return };
         ns_window.makeKeyAndOrderFront(None);
-        if ns_window.isKindOfClass(NSPanel::class()) {
+        if is_panel(window) {
             return;
         }
         remember_frontmost_app();

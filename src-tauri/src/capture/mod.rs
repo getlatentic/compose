@@ -14,6 +14,8 @@ pub(crate) mod text;
 mod window;
 
 pub use shortcut::{RegisteredShortcuts, View};
+#[cfg(target_os = "macos")]
+pub use window::capture_window_is_panel;
 
 use std::time::Duration;
 

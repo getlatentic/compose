@@ -25,6 +25,10 @@ name = "e2e-native"
 path = "src/bin/e2e_native.rs"
 required-features = ["e2e-bridge"]
 
+[[test]]
+name = "capture_panel"
+harness = false
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

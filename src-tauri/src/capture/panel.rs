@@ -6,8 +6,9 @@
 //! Tauri builds every window as a `TaoWindow`, so the capture window becomes a
 //! panel by changing its class. That is sound only while both classes lay out
 //! an instance the same way — `NSPanel` adds nothing to `NSWindow`, and the
-//! panel class carries tao's one instance variable — so the layout is checked
-//! first, and a window that fails the check stays an ordinary one.
+//! panel class sets aside the bytes tao's window keeps its state in — so the
+//! layout is checked first, and a window that fails the check stays an ordinary
+//! one. `tests/capture_panel.rs` runs the check on a window tao made.
 
 use std::ffi::CStr;
 use std::sync::OnceLock;
@@ -16,25 +17,52 @@ use objc2::runtime::{AnyClass, AnyObject, Bool, ClassBuilder, NSObjectProtocol, 
 use objc2::{msg_send, sel, ClassType, MainThreadMarker};
 use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags, NSPanel, NSWindow, NSWindowStyleMask};
 
-/// Where tao keeps whether a window may take the keyboard; tao finds it by name.
-const TAO_FOCUSABLE: &CStr = c"focusable";
+/// The panel's place for tao's window state, up to a pointer's size. Only tao
+/// reads or writes those bytes, by the offset it noted for its own class.
+const TAO_STATE: &CStr = c"taoState";
 
 /// Turn `window` into a non-activating panel. `false` when that cannot be done
 /// safely, and the window is left as it was.
 pub(super) fn make_panel(window: &NSWindow) -> bool {
+    let changed = without_content(window, || change_class(window));
+    if changed {
+        window.setStyleMask(window.styleMask() | NSWindowStyleMask::NonactivatingPanel);
+        stop_clicks_activating(window);
+    }
+    changed
+}
+
+/// Runs `change` with the page out of the window. WebKit observes the window
+/// its page is in, which puts the window in a hidden subclass that a change of
+/// class would undo, and WebKit's leaving would then raise. Out of the window
+/// it observes nothing, and it starts again when the page returns.
+fn without_content(window: &NSWindow, change: impl FnOnce() -> bool) -> bool {
+    let content = window.contentView();
+    let first_responder = window.firstResponder();
+    window.setContentView(None);
+    let changed = change();
+    window.setContentView(content.as_deref());
+    window.makeFirstResponder(first_responder.as_deref());
+    changed
+}
+
+fn change_class(window: &NSWindow) -> bool {
     let panel = panel_class();
     let object: &AnyObject = window.as_ref();
-    if !same_layout(object.class(), panel) {
+    // An observed window is in a hidden subclass that adds nothing to its size;
+    // `class` answers the class the window was made with.
+    // SAFETY: every object implements `- (Class)class`.
+    let made_with: &AnyClass = unsafe { msg_send![object, class] };
+    if object.class().instance_size() != made_with.instance_size() || !same_layout(made_with, panel) {
         return false;
     }
-    // SAFETY: `same_layout` found one instance size and tao's variable at one
-    // offset with one type, so every byte keeps its meaning. The only methods
+    // SAFETY: `same_layout` found both classes one step from NSWindow's own
+    // layout and of one size, so every byte keeps its meaning. The only methods
     // lost are TaoWindow's overrides: `sendEvent:`, which serves windows movable
-    // by their background (this one is not), and the key/main checks, which
-    // NSPanel answers itself — key when titled, never main.
+    // by their background (this one is not); `setStyleMask:`, which looks after
+    // the zoom button (hidden here); and the key/main checks, which NSPanel
+    // answers itself — key when titled, never main.
     unsafe { AnyObject::set_class(object, panel) };
-    window.setStyleMask(window.styleMask() | NSWindowStyleMask::NonactivatingPanel);
-    stop_clicks_activating(window);
     true
 }
 
@@ -54,15 +82,13 @@ fn stop_clicks_activating(window: &NSWindow) {
     }
 }
 
+/// Both classes start as an `NSWindow` and end at the same size, so what follows
+/// AppKit's part in either is the one block that tao's state lives in.
 fn same_layout(window_class: &AnyClass, panel_class: &AnyClass) -> bool {
-    let focusable = |class: &AnyClass| {
-        class
-            .instance_variable(TAO_FOCUSABLE)
-            .map(|ivar| (ivar.offset(), ivar.type_encoding().to_owned()))
-    };
-    window_class.instance_size() == panel_class.instance_size()
-        && focusable(window_class).is_some()
-        && focusable(window_class) == focusable(panel_class)
+    window_class.superclass() == Some(NSWindow::class())
+        && panel_class.superclass() == Some(NSPanel::class())
+        && NSPanel::class().instance_size() == NSWindow::class().instance_size()
+        && window_class.instance_size() == panel_class.instance_size()
 }
 
 fn panel_class() -> &'static AnyClass {
@@ -70,7 +96,7 @@ fn panel_class() -> &'static AnyClass {
     CLASS.get_or_init(|| {
         let mut builder = ClassBuilder::new(c"ComposeCapturePanel", NSPanel::class())
             .expect("the capture panel class is registered once");
-        builder.add_ivar::<Bool>(TAO_FOCUSABLE);
+        builder.add_ivar::<usize>(TAO_STATE);
         // SAFETY: the function matches `- (BOOL)performKeyEquivalent:(NSEvent *)event`.
         unsafe {
             builder.add_method(
@@ -139,14 +165,11 @@ fn send_action(sender: &AnyObject, action: Sel) -> bool {
 mod tests {
     use super::*;
 
-    /// A class laid out the way tao declares `TaoWindow`.
-    fn window_class_with(name: &CStr, extra: Option<&CStr>, focusable: bool) -> &'static AnyClass {
-        let mut builder = ClassBuilder::new(name, NSWindow::class()).expect("unique test class");
-        if focusable {
-            builder.add_ivar::<Bool>(TAO_FOCUSABLE);
-        }
-        if let Some(extra) = extra {
-            builder.add_ivar::<u64>(extra);
+    /// A window class of tao's kind, keeping `state` words of its own.
+    fn window_class_with(name: &CStr, superclass: &AnyClass, state: &[&CStr]) -> &'static AnyClass {
+        let mut builder = ClassBuilder::new(name, superclass).expect("unique test class");
+        for variable in state {
+            builder.add_ivar::<usize>(variable);
         }
         builder.register()
     }
@@ -186,21 +209,12 @@ mod tests {
     }
 
     #[test]
-    fn nspanel_adds_nothing_to_an_nswindow() {
-        assert_eq!(NSPanel::class().instance_size(), NSWindow::class().instance_size());
-    }
-
-    #[test]
-    fn a_tao_window_and_the_capture_panel_share_one_layout() {
-        let tao_window = window_class_with(c"LayoutTestTaoWindow", None, true);
-        assert!(same_layout(tao_window, panel_class()));
-    }
-
-    #[test]
     fn a_window_laid_out_differently_is_refused() {
-        let without_tao_variable = window_class_with(c"LayoutTestPlainWindow", None, false);
-        let larger = window_class_with(c"LayoutTestLargerWindow", Some(c"extra"), true);
-        assert!(!same_layout(without_tao_variable, panel_class()));
+        let stateless = window_class_with(c"LayoutTestStateless", NSWindow::class(), &[]);
+        let larger = window_class_with(c"LayoutTestLarger", NSWindow::class(), &[c"one", c"two"]);
+        let further_from_nswindow = window_class_with(c"LayoutTestGrandchild", stateless, &[c"one"]);
+        assert!(!same_layout(stateless, panel_class()));
         assert!(!same_layout(larger, panel_class()));
+        assert!(!same_layout(further_from_nswindow, panel_class()));
     }
 }
