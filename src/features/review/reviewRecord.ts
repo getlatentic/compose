@@ -1,6 +1,7 @@
 import { parseFrontmatter } from "@latentic/live-markdown";
 
 import type { ReviewDecisions, WorkspaceAppliedChange, WorkspaceRewriteSuggestion } from "../../app/workspace/types";
+import { editorText } from "../../lib/editor/editorText";
 import type { FileReview, ReviewMode } from "./liveEdits";
 
 /**
@@ -46,9 +47,9 @@ export function appliedRecord(change: WorkspaceAppliedChange): ReviewRecord {
   };
 }
 
-/** The editor shows the body only, so the review compares bodies. */
+/** The editor shows the body only, so the review compares bodies, as the editor holds them. */
 export function reviewBody(markdown: string): string {
-  return parseFrontmatter(markdown).body;
+  return editorText(parseFrontmatter(markdown).body);
 }
 
 const NONE: readonly string[] = [];
