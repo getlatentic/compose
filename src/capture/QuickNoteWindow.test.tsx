@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 //
 // The quick-note window against an in-memory app. A plain CodeMirror view stands
-// in for the full editor, with the same contract: a toolbar given the view, a
-// change callback, and a flush.
+// in for the full editor, with the same contract: Markdown the commands can
+// read, a toolbar given the view, a change callback, and a flush.
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { markdown } from "@codemirror/lang-markdown";
 import { EditorSelection, EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -35,7 +36,10 @@ function StandInEditor({ value, onChange, toolbar, onFlushReady }: StandInProps)
       parent: host.current!,
       state: EditorState.create({
         doc: value,
-        extensions: [EditorView.updateListener.of((update) => update.docChanged && change.current(update.state.doc.toString()))],
+        extensions: [
+          markdown(),
+          EditorView.updateListener.of((update) => update.docChanged && change.current(update.state.doc.toString())),
+        ],
       }),
     });
     setView(created);
