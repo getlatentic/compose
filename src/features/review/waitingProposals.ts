@@ -1,7 +1,10 @@
+import { EditorState } from "@codemirror/state";
+import { fileText, keepLineEndings, parseFrontmatter } from "@latentic/live-markdown";
+
 import type { Workspace, WorkspaceDocumentSuggestion, WorkspaceRewriteSuggestion } from "../../app/workspace/types";
 import type { SandboxFile } from "../../lib/ipc/harnessRunClient";
-import { fileReviewOf, reviewBody, rewriteRecord } from "./reviewRecord";
-import { liveEdits, type LiveEdit } from "./liveEdits";
+import { fileReviewOf, rewriteRecord } from "./reviewRecord";
+import { liveEdits, type FileReview } from "./liveEdits";
 
 /**
  * The proposals of earlier runs still waiting for the writer, as the files a
@@ -15,9 +18,11 @@ export interface WaitingProposals {
 
 export const NO_WAITING_PROPOSALS: WaitingProposals = { files: [], suggestionIds: [] };
 
-/** Apply edits last-first, so earlier positions stay valid. */
-function applyEdits(text: string, edits: readonly LiveEdit[]): string {
-  return [...edits].sort((a, b) => b.from - a.from).reduce((note, edit) => note.slice(0, edit.from) + edit.replacement + note.slice(edit.to), text);
+/** `body` with every undecided edit of `review` taken, in the line endings it has. */
+function withEditsTaken(body: string, review: FileReview): string {
+  const note = EditorState.create({ doc: body, extensions: keepLineEndings(body) });
+  const changes = liveEdits(review, note.doc.toString()).map(({ from, to, replacement }) => ({ from, to, insert: replacement }));
+  return fileText(note.update({ changes }).state);
 }
 
 /** The note's text as it is now, from its open tab or as read from disk. */
@@ -40,12 +45,11 @@ function rewriteContent(suggestion: WorkspaceRewriteSuggestion, live: string | u
   const decided = hasDecisions(suggestion);
   if (!decided && (live === undefined || live === suggestion.originalText)) return suggestion.newText;
   if (live === undefined) return null;
-  const body = reviewBody(live);
+  const { body } = parseFrontmatter(live);
   if (!live.endsWith(body)) return decided ? null : suggestion.newText;
   const review = fileReviewOf(rewriteRecord(suggestion), "");
   if (!review) return null;
-  const edits = liveEdits(review, body);
-  return live.slice(0, live.length - body.length) + applyEdits(body, edits);
+  return live.slice(0, live.length - body.length) + withEditsTaken(body, review);
 }
 
 function sandboxFile(suggestion: WorkspaceDocumentSuggestion, workspace: Workspace, notes: NoteTexts): SandboxFile | null {

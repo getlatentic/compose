@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useRef, type ReactNode }
 import { defaultKeymap, history, historyKeymap, indentLess, insertTab } from "@codemirror/commands";
 import { Annotation, EditorState } from "@codemirror/state";
 import { drawSelection, EditorView, keymap } from "@codemirror/view";
-import { editorBaseTheme } from "@latentic/live-markdown";
+import { editorBaseTheme, fileText, keepLineEndings, lineEndingsOf } from "@latentic/live-markdown";
 
 /** The Markdown editor's buffer debounce, so autosave and flush behave the same. */
 export const PLAIN_TEXT_BUFFER_DEBOUNCE_MS = 500;
@@ -56,7 +56,7 @@ function PlainTextEditorInner({
     }
     const view = viewRef.current;
     if (!view) return;
-    const text = view.state.doc.toString();
+    const text = fileText(view.state);
     if (text === emittedRef.current) return;
     emittedRef.current = text;
     onChangeRef.current(text);
@@ -71,6 +71,7 @@ function PlainTextEditorInner({
         state: EditorState.create({
           doc: emittedRef.current,
           extensions: [
+            keepLineEndings(emittedRef.current),
             history(),
             drawSelection(),
             keymap.of([
@@ -109,9 +110,10 @@ function PlainTextEditorInner({
       const view = viewRef.current;
       if (!view || value === emittedRef.current) return;
       emittedRef.current = value;
-      if (value === view.state.doc.toString()) return;
+      if (value === fileText(view.state)) return;
       view.dispatch({
         changes: { from: 0, to: view.state.doc.length, insert: value },
+        effects: lineEndingsOf(value),
         annotations: replacedFromOutside.of(true),
       });
     },

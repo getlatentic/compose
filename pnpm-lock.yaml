@@ -16,7 +16,7 @@ overrides:
   brace-expansion@>=4.0.0 <5.0.12: ^5.0.12
   '@tailwindcss/typography>postcss-selector-parser': ^6.1.5
   '@lezer/highlight': npm:@latentic/lezer-highlight@^1.0.1
-  '@lezer/markdown': npm:@latentic/lezer-markdown@^1.0.0
+  '@lezer/markdown': npm:@latentic/lezer-markdown@^1.0.1
 
 importers:
 
@@ -50,8 +50,8 @@ importers:
         specifier: 5.3.0
         version: 5.3.0
       '@latentic/live-markdown':
-        specifier: ^0.8.3
-        version: 0.8.3(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+        specifier: ^0.8.6
+        version: 0.8.6(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
       '@tanstack/react-virtual':
         specifier: ^3.14.3
         version: 3.14.3(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
@@ -896,14 +896,14 @@ packages:
   '@latentic/lezer-highlight@1.0.1':
     resolution: {integrity: sha512-3abyzNhiwiXoH7ZuQI21BDBZNbXSE6JyE+YFSEQSILHjem4m/AiBJufiI+i4Xvz/blSFNXf4mQ/w43zio8dcog==}
 
-  '@latentic/lezer-markdown@1.0.0':
-    resolution: {integrity: sha512-i+enSKCsq85VFoIM4CJqqNBD32uvieiVdg+9+LMzJx3v6Ne+T9zPY4kbVru8X4zya+1h11A4RHaaFiKzDsYKlg==}
+  '@latentic/lezer-markdown@1.0.1':
+    resolution: {integrity: sha512-91lkuUgZYeAMyCeRbsMJA6dSvnxlQ4s6IR3Whs/NstsRSZxHGVLzlYsKrBvYaoFHHnb88QzShi8EKGgtVAiRBQ==}
 
-  '@latentic/live-markdown-core@0.8.3':
-    resolution: {integrity: sha512-gC4z2Ij2r3nmQ3bPsYpvANZOZJCdbtZT8hUyR7hCpExBaJJkSpZ7RnOfiz4Ht4yIKgLQ5Gk4CMUr97sfr53Gag==}
+  '@latentic/live-markdown-core@0.8.6':
+    resolution: {integrity: sha512-ycal5NwstKkWJ7W0ZxJeJokKPpMvC13scei9INJYRMe8aTjjMH4Pm7bH+iOkZBgVLJf9ENx+QifIB3pf3qLnSA==}
 
-  '@latentic/live-markdown@0.8.3':
-    resolution: {integrity: sha512-sW87vo+p4lcHzgkDHtJ8pxFU44ZJO/DC5qb/P5QtVyRomDs4DHeWh4Ve/ySTxqOUVz00BhN9NO+SxP5OWoWMhA==}
+  '@latentic/live-markdown@0.8.6':
+    resolution: {integrity: sha512-+O3hUIFpYPjhO58/niJiPMMcEAwlLIuwZRUhfg4fZ+bEAUQHB/h3vGAmmCuqL3m9HwLriYzBzVggxHf50PQLCw==}
     peerDependencies:
       react: ^18.0.0 || ^19.0.0
       react-dom: ^18.0.0 || ^19.0.0
@@ -4790,7 +4790,7 @@ snapshots:
       '@codemirror/state': 6.6.0
       '@codemirror/view': 6.43.0
       '@lezer/common': 1.5.7
-      '@lezer/markdown': '@latentic/lezer-markdown@1.0.0'
+      '@lezer/markdown': '@latentic/lezer-markdown@1.0.1'
 
   '@codemirror/lang-php@6.0.2':
     dependencies:
@@ -5228,12 +5228,12 @@ snapshots:
     dependencies:
       '@lezer/common': 1.5.7
 
-  '@latentic/lezer-markdown@1.0.0':
+  '@latentic/lezer-markdown@1.0.1':
     dependencies:
       '@lezer/common': 1.5.7
       '@lezer/highlight': '@latentic/lezer-highlight@1.0.1'
 
-  '@latentic/live-markdown-core@0.8.3':
+  '@latentic/live-markdown-core@0.8.6':
     dependencies:
       '@codemirror/commands': 6.10.3
       '@codemirror/lang-markdown': 6.5.0
@@ -5242,17 +5242,18 @@ snapshots:
       '@codemirror/state': 6.6.0
       '@codemirror/view': 6.43.0
       '@joplin/turndown-plugin-gfm': 1.0.68
+      '@lezer/common': 1.5.7
       '@lezer/highlight': '@latentic/lezer-highlight@1.0.1'
-      '@lezer/markdown': '@latentic/lezer-markdown@1.0.0'
+      '@lezer/markdown': '@latentic/lezer-markdown@1.0.1'
       dompurify: 3.5.0
       katex: 0.18.11
       mermaid: 12.4.0
       turndown: 7.2.4
       yaml: 2.9.0
 
-  '@latentic/live-markdown@0.8.3(react-dom@18.3.1(react@18.3.1))(react@18.3.1)':
+  '@latentic/live-markdown@0.8.6(react-dom@18.3.1(react@18.3.1))(react@18.3.1)':
     dependencies:
-      '@latentic/live-markdown-core': 0.8.3
+      '@latentic/live-markdown-core': 0.8.6
       react: 18.3.1
       react-dom: 18.3.1(react@18.3.1)
 
