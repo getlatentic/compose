@@ -77,6 +77,41 @@ describe("the plain-text editor", () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
+  it("does not save a Windows file nobody edited", () => {
+    const onChange = vi.fn();
+    let flush: (() => void) | null = null;
+    render(<PlainTextEditor value={"milk\r\neggs\r\n"} onChange={onChange} onFlushReady={(fn) => (flush = fn)} />);
+
+    flush!();
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("saves an edited file with the line endings it had, and gives new lines the usual one", () => {
+    const onChange = vi.fn();
+    let flush: (() => void) | null = null;
+    const { container } = render(
+      <PlainTextEditor value={"milk\r\neggs\nbread\r\n"} onChange={onChange} onFlushReady={(fn) => (flush = fn)} />,
+    );
+
+    type(viewIn(container), "tea\n");
+    flush!();
+    expect(onChange).toHaveBeenCalledWith("milk\r\neggs\nbread\r\ntea\r\n");
+  });
+
+  it("takes on the line endings of content changed elsewhere", () => {
+    const onChange = vi.fn();
+    let flush: (() => void) | null = null;
+    const props = { onChange, onFlushReady: (fn: (() => void) | null) => (flush = fn) };
+    const { container, rerender } = render(<PlainTextEditor value={"milk\neggs"} {...props} />);
+
+    rerender(<PlainTextEditor value={"milk\r\neggs"} {...props} />);
+    flush!();
+    expect(onChange).not.toHaveBeenCalled();
+    type(viewIn(container), "\ntea");
+    flush!();
+    expect(onChange).toHaveBeenCalledWith("milk\r\neggs\r\ntea");
+  });
+
   it("has no Markdown shortcuts", () => {
     const { container } = render(<PlainTextEditor value="word" onChange={vi.fn()} />);
     const view = viewIn(container);
