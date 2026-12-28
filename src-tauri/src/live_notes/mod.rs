@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, MutexGuard, Once};
 
 use open_notes::{Format, Host, News, NoteId, NoteState, OpenNotes, Opened, Timing, ViewId};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Runtime};
+use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 use crate::document_kind::DocumentKind;
 use crate::files::{icloud, read_at, too_large_to_hold, unsaved_copy, FileError};
@@ -20,6 +20,9 @@ use keeping::Keeping;
 
 /// Tells a window what happened to a note it shows.
 pub const LIVE_NOTE_EVENT: &str = "live-note";
+
+/// Where the text that cannot be saved yet is, among the app's own files.
+const DRAFTS: &str = "unsaved";
 
 #[derive(Clone, Serialize)]
 pub struct NoteEvent {
@@ -58,10 +61,13 @@ struct InApp {
 
 impl LiveNotes {
     pub fn new<R: Runtime>(app: &AppHandle<R>) -> Self {
-        Self::with(app, Timing::default())
+        // The app has no place of its own only where it has no home either.
+        let data = app.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir());
+        Self::with(app, Timing::default(), data.join(DRAFTS))
     }
 
-    fn with<R: Runtime>(app: &AppHandle<R>, timing: Timing) -> Self {
+    pub(crate) fn with<R: Runtime>(app: &AppHandle<R>, timing: Timing, drafts: PathBuf) -> Self {
+        put_back_drafts(&drafts);
         let views = Arc::<Mutex<Views>>::default();
         let keeping = Arc::new(Keeping::new(app));
         let app = app.clone();
@@ -71,12 +77,13 @@ impl LiveNotes {
             }
         });
         let host = InApp { views: Arc::clone(&views), keeping: Arc::clone(&keeping), tell };
-        Self { notes: OpenNotes::new(host, timing), views, cleared: Mutex::default(), keeping, quitting: Once::new() }
+        Self { notes: OpenNotes::new(host, timing, drafts), views, cleared: Mutex::default(), keeping, quitting: Once::new() }
     }
 
     fn open(&self, label: &str, path: &Path) -> Result<Opened, FileError> {
-        self.clear_leftovers(path);
+        // Their history may be known by the path of a link.
         self.keeping.known_as(path);
+        self.clear_leftovers(&real(path));
         let opened = self.notes.open(path, |path| read_at(path).map(|file| file.content))?;
         locked(&self.views).entry(label.to_owned()).or_default().push((opened.note, opened.view));
         Ok(opened)
@@ -142,7 +149,7 @@ impl LiveNotes {
     pub fn save_for_quit(&self) {
         self.quitting.call_once(|| {
             for (path, text) in self.notes.save_all() {
-                match unsaved_copy::keep_unsaved(&path, &text) {
+                match keep_unsaved(&path, &text) {
                     Ok(()) => self.notes.is_kept(&path),
                     Err(error) => eprintln!("live note: could not keep what was typed in {}: {error}", path.display()),
                 }
@@ -203,7 +210,7 @@ impl Host for InApp {
     }
 
     fn left(&self, path: &Path, text: &str) -> std::io::Result<()> {
-        unsaved_copy::keep_unsaved(path, text).map_err(|error| std::io::Error::other(error.to_string()))
+        keep_unsaved(path, text)
     }
 
     /// Reading one that is only in iCloud would wait for the download, and so
@@ -211,6 +218,30 @@ impl Host for InApp {
     fn may_read(&self, path: &Path) -> bool {
         too_large_to_hold(path).is_none() && !icloud::is_dataless(path)
     }
+}
+
+/// Puts what a crash left of unsaved typing in new files beside the notes. The
+/// folders may be on a slow drive, so the launch does not wait.
+fn put_back_drafts(folder: &Path) {
+    // Listed here, before this run has any of its own.
+    let drafts = open_notes::drafts_left(folder).unwrap_or_else(|error| {
+        eprintln!("live note: could not look for unsaved text: {error}");
+        Vec::new()
+    });
+    if drafts.is_empty() {
+        return;
+    }
+    std::thread::spawn(move || {
+        for draft in drafts {
+            if let Err(error) = open_notes::take_draft(&draft, keep_unsaved) {
+                eprintln!("live note: {} stays for the next launch: {error}", draft.display());
+            }
+        }
+    });
+}
+
+fn keep_unsaved(note: &Path, text: &str) -> std::io::Result<()> {
+    unsaved_copy::keep_unsaved(note, text).map_err(|error| std::io::Error::other(error.to_string()))
 }
 
 /// The path an open note is known by. One that is to be made has a real folder.

@@ -3,7 +3,8 @@
 //! (unsaved changes).md`, then `Plan (unsaved changes) 2.md`; and a file they
 //! chose to replace that the history cannot hold, in `Plan (replaced).md`.
 
-use std::io::Read;
+use std::fs::File;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
@@ -26,27 +27,37 @@ fn copy_name(name: &str, label: &str, attempt: usize) -> String {
 }
 
 /// Writes `content` to a new file beside `note`, open to the same people. No
-/// file already there is touched. The note may be gone, and its folder too: the
-/// copy then goes in the nearest folder left, and none is made again.
-fn keep_beside(note: &Path, label: &str, mut content: impl Read) -> Result<PathBuf, FileError> {
+/// file already there is touched. The note's folder may be gone, or take no new
+/// files: the copy then goes in the nearest one that does, or in the user's own.
+fn keep_beside(note: &Path, label: &str, content: &[u8]) -> Result<PathBuf, FileError> {
     let name = note
         .file_name()
         .and_then(|name| name.to_str())
         .ok_or_else(|| FileError::from(format!("{} has no file name", note.display())))?;
-    let folder = note
-        .ancestors()
-        .skip(1)
-        .find(|folder| folder.is_dir())
-        .ok_or_else(|| FileError::from(format!("no folder is left for {}", note.display())))?;
+    let home = home_folder();
+    let folders = note.ancestors().skip(1).chain(home.as_deref()).filter(|folder| folder.is_dir());
+    let mut failed = FileError::from(format!("no folder is left for {}", note.display()));
+    for folder in folders {
+        match keep_in(folder, note, name, label, content) {
+            Ok(copy) => return Ok(copy),
+            Err(error) => failed = error,
+        }
+    }
+    Err(failed)
+}
+
+fn home_folder() -> Option<PathBuf> {
+    std::env::var_os("HOME").map(PathBuf::from)
+}
+
+fn keep_in(folder: &Path, note: &Path, name: &str, label: &str, content: &[u8]) -> Result<PathBuf, FileError> {
     for attempt in 1..=MAX_NAME_ATTEMPTS {
         let copy = folder.join(copy_name(name, label, attempt));
         match std::fs::OpenOptions::new().write(true).create_new(true).open(&copy) {
-            Ok(mut file) => {
-                if let Ok(metadata) = note.metadata() {
-                    file.set_permissions(metadata.permissions())?;
-                }
-                std::io::copy(&mut content, &mut file)?;
-                file.sync_all()?;
+            Ok(file) => {
+                write_copy(file, note, content).inspect_err(|_| {
+                    let _ = std::fs::remove_file(&copy);
+                })?;
                 return Ok(copy);
             }
             Err(error) => match already_exists_or(error, &copy) {
@@ -56,6 +67,14 @@ fn keep_beside(note: &Path, label: &str, mut content: impl Read) -> Result<PathB
         }
     }
     Err(FileError::from(format!("no free name beside {}", note.display())))
+}
+
+fn write_copy(mut file: File, note: &Path, content: &[u8]) -> std::io::Result<()> {
+    if let Ok(metadata) = note.metadata() {
+        file.set_permissions(metadata.permissions())?;
+    }
+    file.write_all(content)?;
+    file.sync_all()
 }
 
 /// The copies of unsaved text made since Compose started, each with its note.
@@ -138,6 +157,21 @@ mod tests {
         keep_unsaved(&dir.path().join("Trips/2026/May/Plan.md"), "mine").expect("copy");
         assert_eq!(names(dir.path()), ["Trips"]);
         assert_eq!(names(&dir.path().join("Trips")), ["Plan (unsaved changes).md"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_takes_no_files_has_the_text_go_in_the_one_above() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().expect("dir");
+        let locked = dir.path().join("Locked");
+        std::fs::create_dir(&locked).expect("folder");
+        std::fs::write(locked.join("Plan.md"), "theirs").expect("note");
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o500)).expect("mode");
+        let kept = keep_unsaved(&locked.join("Plan.md"), "mine");
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).expect("mode");
+        kept.expect("copy");
+        assert_eq!(names(dir.path()), ["Locked", "Plan (unsaved changes).md"]);
     }
 
     #[test]

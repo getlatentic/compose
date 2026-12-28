@@ -51,7 +51,8 @@ const SOON: Timing = Timing { quiet: Duration::from_millis(20), longest: Duratio
 const NEVER: Timing = Timing { quiet: Duration::from_secs(600), longest: Duration::from_secs(600) };
 
 struct Desk {
-    _dir: tempfile::TempDir,
+    _dirs: [tempfile::TempDir; 2],
+    drafts: PathBuf,
     folder: PathBuf,
     notes: OpenNotes<Listener>,
     heard: Listener,
@@ -59,10 +60,12 @@ struct Desk {
 
 impl Desk {
     fn new(timing: Timing) -> Self {
-        let dir = tempfile::tempdir().unwrap();
+        let dirs = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
         let heard = Listener::default();
-        let folder = dir.path().canonicalize().unwrap();
-        Self { _dir: dir, folder, notes: OpenNotes::new(heard.clone(), timing), heard }
+        let folder = dirs[0].path().canonicalize().unwrap();
+        let drafts = dirs[1].path().join("drafts");
+        let notes = OpenNotes::new(heard.clone(), timing, drafts.clone());
+        Self { _dirs: dirs, drafts, folder, notes, heard }
     }
 
     fn write(&self, name: &str, text: &str) -> PathBuf {
@@ -420,10 +423,12 @@ fn a_change_with_no_event_is_found() {
     assert_eq!(desk.notes.text(opened.note).unwrap(), "two\n");
 }
 
-/// The texts Compose keeps beside the notes, for a crash.
+/// The texts kept for a crash, without the paths of their notes.
 fn drafts(desk: &Desk) -> Vec<String> {
-    let entries = fs::read_dir(&desk.folder).unwrap().map(|entry| entry.unwrap().path());
-    entries.filter(|path| path.to_string_lossy().contains(file::BESIDE)).map(|path| text(&path)).collect()
+    let drafts = crate::drafts_left(&desk.drafts).unwrap();
+    // One may go as it is read.
+    let texts = drafts.iter().filter_map(|draft| fs::read_to_string(draft).ok());
+    texts.filter_map(|content| Some(content.split_once('\0')?.1.to_owned())).collect()
 }
 
 #[test]
@@ -513,4 +518,53 @@ fn a_file_that_grew_too_large_is_left_alone_until_a_save() {
     desk.notes.file_changed(&path);
     assert_eq!(desk.notes.text(opened.note).unwrap(), "one\n");
     assert_eq!(desk.notes.state(opened.note), Some(NoteState::default()));
+}
+
+#[test]
+fn a_file_back_where_a_closed_note_was_is_another_note_when_it_is_heard_of_first() {
+    let desk = Desk::new(NEVER);
+    let path = desk.write("a.md", "old\n");
+    let opened = desk.open(&path);
+    desk.type_at(&opened, 0, "typed ");
+    fs::remove_file(&path).unwrap();
+    desk.notes.close(opened.note, opened.view);
+    assert_eq!(locked(&desk.heard.0).left, ["typed old\n"]);
+    assert_eq!(desk.notes.state(opened.note), None);
+    desk.write("a.md", "new\n");
+    desk.notes.file_changed(&path);
+    let new = desk.open(&path);
+    assert_eq!((new.snapshot.body.as_str(), new.state), ("new\n", NoteState::default()));
+}
+
+#[test]
+fn a_question_about_a_file_since_deleted_can_be_closed_without_saving() {
+    let desk = Desk::new(NEVER);
+    let path = desk.write("a.md", "one\n");
+    let opened = desk.open(&path);
+    desk.type_at(&opened, 0, "my ");
+    desk.write("a.md", "their one\n");
+    desk.notes.file_changed(&path);
+    fs::remove_file(&path).unwrap();
+    desk.notes.save_all();
+    desk.notes.discard(opened.note, opened.view);
+    assert_eq!(desk.notes.state(opened.note), None);
+    assert_eq!(desk.notes.save_all(), []);
+    assert_eq!(drafts(&desk), [""; 0]);
+    assert!(locked(&desk.heard.0).left.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn typing_in_a_folder_that_takes_no_files_is_on_the_disk() {
+    use std::os::unix::fs::PermissionsExt;
+    let desk = Desk::new(NEVER);
+    let path = desk.write("a.md", "one\n");
+    let opened = desk.open(&path);
+    desk.type_at(&opened, 0, "x");
+    fs::set_permissions(&desk.folder, fs::Permissions::from_mode(0o500)).unwrap();
+    desk.notes.save(opened.note);
+    fs::set_permissions(&desk.folder, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(drafts(&desk), ["xone\n"]);
+    let names: Vec<_> = fs::read_dir(&desk.folder).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+    assert_eq!(names, ["a.md"], "nothing is left among the user's notes");
 }

@@ -38,7 +38,7 @@ fn desk() -> Desk {
     let app = mock_app();
     app.manage(registry);
     app.manage(metadata);
-    let live = LiveNotes::with(app.handle(), SOON);
+    let live = LiveNotes::with(app.handle(), SOON, dirs[1].path().join(DRAFTS));
     Desk { app, live, folder, ids: ids.to_vec(), _dirs: dirs }
 }
 
@@ -171,7 +171,7 @@ fn a_file_outside_every_folder_opens_with_the_images_beside_it() {
     external.init_from_dir(outside.path()).unwrap();
     let path = external.add(&file.to_string_lossy()).unwrap().path;
     app.manage(external);
-    app.manage(LiveNotes::with(app, SOON));
+    app.manage(LiveNotes::with(app, SOON, outside.path().join(DRAFTS)));
     let window = WebviewWindowBuilder::new(app, "main", Default::default()).build().unwrap();
     assert!(!app.asset_protocol_scope().is_allowed(&image));
 
@@ -248,4 +248,42 @@ fn what_a_crash_left_a_moment_ago_is_taken_later() {
     desk.live.open("main", &path).unwrap();
     assert!(!desk.folder.join(".a.md.compose-1").exists());
     assert_eq!(desk.versions(0, "a.md"), 1);
+}
+
+#[test]
+fn typing_a_crash_left_is_in_a_file_beside_the_note_after_the_next_launch() {
+    let desk = desk();
+    let path = desk.write("a.md", "one\n");
+    let opened = desk.live.open("main", &path).unwrap();
+    desk.type_first(&opened, "mine ");
+    std::fs::write(&path, "theirs\n").unwrap();
+    desk.live.file_changed(&path);
+    desk.live.notes.save(opened.note);
+    let drafts = desk._dirs[1].path().join(DRAFTS);
+    assert_eq!(open_notes::drafts_left(&drafts).unwrap().len(), 1);
+
+    let _next = LiveNotes::with(desk.app.handle(), SOON, drafts.clone());
+    let end = std::time::Instant::now() + Duration::from_secs(5);
+    while !open_notes::drafts_left(&drafts).unwrap().is_empty() {
+        assert!(std::time::Instant::now() < end);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(std::fs::read_to_string(desk.folder.join("a (unsaved changes).md")).unwrap(), "mine one\n");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "theirs\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn what_a_crash_left_beside_the_file_of_a_link_is_found() {
+    let desk = desk();
+    let elsewhere = TempDir::new().unwrap();
+    let file = elsewhere.path().join("real.md");
+    std::fs::write(&file, "new\n").unwrap();
+    let left = elsewhere.path().join(".real.md.compose-1");
+    std::fs::write(&left, "old\n").unwrap();
+    let link = desk.folder.join("link.md");
+    std::os::unix::fs::symlink(&file, &link).unwrap();
+    desk.live.open("main", &link).unwrap();
+    assert!(!left.exists());
+    assert_eq!(desk.versions(0, "link.md"), 1);
 }

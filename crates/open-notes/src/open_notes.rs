@@ -5,11 +5,12 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use live_note::{BadEdits, Choice, Edits, Format, LiveNote, Outside, Pushed, Snapshot, ViewId};
+use live_note::{BadEdits, Choice, Edits, Format, LiveNote, Pushed, Snapshot, ViewId};
 
-use crate::file;
-use crate::note::{locked, News, Note, NoteId, NoteState, Place};
+use crate::drafts::Drafts;
+use crate::note::{locked, News, Note, NoteId, NoteState};
 use crate::saver::Timing;
+use crate::saving::remove_draft;
 
 /// What is done with what happens to the notes. Called with no lock held but
 /// the turn at the note's file.
@@ -24,8 +25,8 @@ pub trait Host: Send + Sync + 'static {
     /// The file at `path` had this, and has it no more or may lose it: it is to
     /// be put where the user can get it back.
     fn replaced(&self, path: &Path, text: &[u8]);
-    /// The note at `path` was closed when its file was gone, and another file is
-    /// there now. `text` has unsaved typing: it goes where the user can find it.
+    /// No view shows the note at `path` any more, and its file is gone. `text` has
+    /// unsaved typing: it goes where the user can find it.
     fn left(&self, path: &Path, text: &str) -> io::Result<()>;
     /// Whether the file is one to read whole, now. One that is not is left alone
     /// until a save.
@@ -34,9 +35,10 @@ pub trait Host: Send + Sync + 'static {
 
 pub struct OpenNotes<H>(Arc<Shared<H>>);
 
-struct Shared<H> {
-    host: H,
+pub(crate) struct Shared<H> {
+    pub(crate) host: H,
     timing: Timing,
+    pub(crate) drafts: Drafts,
     /// Taken before the lock of any note in it.
     notes: Mutex<Notes>,
 }
@@ -58,14 +60,15 @@ pub struct Opened {
 
 /// Whether a save may make a file that is gone.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum IfGone {
+pub(crate) enum IfGone {
     Create,
     Leave,
 }
 
 impl<H: Host> OpenNotes<H> {
-    pub fn new(host: H, timing: Timing) -> Self {
-        Self(Arc::new(Shared { host, timing, notes: Mutex::default() }))
+    /// `drafts` is a folder for nothing but the text that cannot be saved yet.
+    pub fn new(host: H, timing: Timing, drafts: PathBuf) -> Self {
+        Self(Arc::new(Shared { host, timing, drafts: Drafts::new(drafts), notes: Mutex::default() }))
     }
 
     /// Shows the note at `path` in one more view. `read` gives the text of its
@@ -73,7 +76,6 @@ impl<H: Host> OpenNotes<H> {
     pub fn open<E: From<io::Error>>(&self, path: &Path, read: impl FnOnce(&Path) -> Result<String, E>) -> Result<Opened, E> {
         // One note for one file, whatever way leads to it.
         let path = path.canonicalize()?;
-        self.0.leave_closed(&path);
         if let Some(opened) = self.0.attach(&path) {
             return Ok(opened);
         }
@@ -89,24 +91,16 @@ impl<H: Host> OpenNotes<H> {
         let Some(open) = self.0.note(note) else { return };
         locked(&open.live).detach(view);
         self.0.save(&open, IfGone::Leave);
-        self.0.let_go(note);
+        self.0.let_go(&open);
     }
 
     /// The view is gone, and the user wants none of its unsaved text. Another
     /// view keeps it.
     pub fn discard(&self, note: NoteId, view: ViewId) {
         let Some(open) = self.0.note(note) else { return };
-        let is_last = {
-            let mut live = locked(&open.live);
-            live.detach(view);
-            !live.has_views()
-        };
-        if is_last && open.state().is_asking {
-            self.resolve(note, Choice::Theirs);
-        } else if is_last {
-            self.0.forget(&open);
-        }
-        self.0.let_go(note);
+        locked(&open.live).detach(view);
+        let _turn = locked(&open.file_turn);
+        self.0.drop_unseen(&open);
     }
 
     pub fn push(&self, note: NoteId, view: ViewId, version: u64, edits: Vec<Edits>) -> Option<Result<Pushed, BadEdits>> {
@@ -162,10 +156,12 @@ impl<H: Host> OpenNotes<H> {
         unsaved
     }
 
-    /// The unsaved text of the note at `path` is kept elsewhere, as Compose ends.
+    /// The unsaved text of the note at `path` is kept elsewhere, and Compose ends:
+    /// nothing more of it is saved.
     pub fn is_kept(&self, path: &Path) {
         for note in self.0.inside(path) {
             let _turn = locked(&note.file_turn);
+            locked(&note.place).is_dropped = true;
             remove_draft(&note);
         }
     }
@@ -207,14 +203,12 @@ impl<H: Host> OpenNotes<H> {
         }
         let before: Vec<_> = notes.iter().map(|note| note.state()).collect();
         let turns: Vec<_> = notes.iter().map(|note| locked(&note.file_turn)).collect();
-        // A draft is not to go with its folder.
-        notes.iter().for_each(|note| remove_draft(note));
         let done = work();
         for note in &notes {
             let mut place = locked(&note.place);
             place.is_gone = !place.path.exists();
             drop(place);
-            keep_draft(note);
+            self.0.keep_draft(note);
         }
         drop(turns);
         for (note, before) in notes.iter().zip(&before) {
@@ -228,7 +222,6 @@ impl<H: Host> OpenNotes<H> {
     pub fn moving<T, E>(&self, from: &Path, to: &Path, work: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
         let notes = self.0.inside(from);
         let turns: Vec<_> = notes.iter().map(|note| locked(&note.file_turn)).collect();
-        notes.iter().for_each(|note| remove_draft(note));
         let done = work();
         // Work that failed late may have moved the files already.
         let has_moved = done.is_ok() || (!from.exists() && to.exists());
@@ -242,14 +235,14 @@ impl<H: Host> OpenNotes<H> {
             drop(place);
             self.0.change(note, |live| live.set_format(format));
         }
-        notes.iter().for_each(|note| keep_draft(note));
+        notes.iter().for_each(|note| self.0.keep_draft(note));
         drop(turns);
         done
     }
 }
 
 impl<H: Host> Shared<H> {
-    fn note(&self, id: NoteId) -> Option<Arc<Note>> {
+    pub(crate) fn note(&self, id: NoteId) -> Option<Arc<Note>> {
         locked(&self.notes).by_id.get(&id).cloned()
     }
 
@@ -285,38 +278,37 @@ impl<H: Host> Shared<H> {
         opened
     }
 
-    /// Under the lock of all notes, so none can open the note as it goes.
-    fn let_go(&self, id: NoteId) {
-        let mut notes = locked(&self.notes);
-        if notes.by_id.get(&id).is_some_and(|note| locked(&note.live).is_done()) {
-            notes.by_id.remove(&id);
+    /// Lets a note go that no view shows and nothing would be lost of. When its
+    /// file is gone, its unsaved text is handed over first: a new file there may
+    /// be another note.
+    fn let_go(&self, note: &Note) {
+        let _turn = locked(&note.file_turn);
+        let place = note.place();
+        let text = {
+            let live = locked(&note.live);
+            if live.has_views() || place.is_dropped {
+                return;
+            }
+            (!live.is_done()).then(|| live.file_text())
+        };
+        let is_kept = match text {
+            None => true,
+            Some(text) => place.is_gone && self.host.left(&place.path, &text).is_ok(),
+        };
+        if is_kept {
+            self.drop_unseen(note);
         }
     }
 
     /// Lets it go with what is unsaved, unless a view shows it. A save it waits
-    /// for finds it dropped.
-    fn forget(&self, note: &Note) {
-        let _turn = locked(&note.file_turn);
+    /// for finds it dropped. In its turn at the file.
+    fn drop_unseen(&self, note: &Note) {
+        // So none can open the note as it goes.
         let mut notes = locked(&self.notes);
         if !locked(&note.live).has_views() {
             locked(&note.place).is_dropped = true;
             remove_draft(note);
             notes.by_id.remove(&note.id);
-        }
-    }
-
-    /// Lets go of a note no window shows, whose file was gone. There is one at
-    /// `path` again, and it may be another note.
-    fn leave_closed(&self, path: &Path) {
-        let is_left = |note: &&Arc<Note>| {
-            let place = note.place();
-            place.path == path && place.is_gone && !locked(&note.live).has_views()
-        };
-        let Some(note) = self.all().iter().find(is_left).cloned() else { return };
-        let text = locked(&note.live).file_text();
-        // One that cannot be kept stays, and comes with the new file.
-        if self.host.left(path, &text).is_ok() {
-            self.forget(&note);
         }
     }
 
@@ -337,20 +329,20 @@ impl<H: Host> Shared<H> {
         done
     }
 
-    fn tell(&self, note: &Note, news: Option<News>) {
+    pub(crate) fn tell(&self, note: &Note, news: Option<News>) {
         if let Some(news) = news {
             self.host.edited(note.id, news);
         }
     }
 
-    fn tell_state(&self, note: &Note, before: &NoteState) {
+    pub(crate) fn tell_state(&self, note: &Note, before: &NoteState) {
         let state = note.state();
         if state != *before {
             self.host.state_changed(note.id, state);
         }
     }
 
-    fn save_soon(self: &Arc<Self>, note: &Arc<Note>) {
+    pub(crate) fn save_soon(self: &Arc<Self>, note: &Arc<Note>) {
         if !note.saver.edited() {
             return;
         }
@@ -358,148 +350,9 @@ impl<H: Host> Shared<H> {
         std::thread::spawn(move || {
             while note.saver.wait(shared.timing) {
                 shared.save(&note, IfGone::Leave);
-                shared.let_go(note.id);
+                shared.let_go(&note);
             }
         });
-    }
-
-    fn save(self: &Arc<Self>, note: &Arc<Note>, if_gone: IfGone) {
-        let before = note.state();
-        let turn = locked(&note.file_turn);
-        let error = self.write(note, if_gone).err();
-        {
-            let mut place = locked(&note.place);
-            place.is_gone = error.as_ref().is_some_and(|error| error.kind() == io::ErrorKind::NotFound);
-            // The user knows the file is gone from that alone.
-            place.error = error.filter(|_| !place.is_gone).map(|error| error.to_string());
-        }
-        keep_draft(note);
-        drop(turn);
-        self.tell_state(note, &before);
-    }
-
-    /// In its turn at the file.
-    fn write(self: &Arc<Self>, note: &Arc<Note>, if_gone: IfGone) -> io::Result<()> {
-        let Place { path, is_gone, is_dropped, .. } = note.place();
-        if is_dropped {
-            return Ok(());
-        }
-        if is_gone && if_gone == IfGone::Leave {
-            return Err(io::ErrorKind::NotFound.into());
-        }
-        let text = locked(&note.live).to_save();
-        if is_gone {
-            let text = text.unwrap_or_else(|| locked(&note.live).file_text());
-            return self.write_anew(note, &path, &text);
-        }
-        let Some(text) = text else { return Ok(()) };
-        match file::replace(&path, &text) {
-            Ok(replaced) => {
-                self.wrote(note, &path, &text, replaced);
-                Ok(())
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound && if_gone == IfGone::Create => self.write_anew(note, &path, &text),
-            Err(error) => {
-                locked(&note.live).not_saved();
-                Err(error)
-            }
-        }
-    }
-
-    fn write_anew(&self, note: &Note, path: &Path, text: &str) -> io::Result<()> {
-        if let Err(error) = file::create(path, text) {
-            locked(&note.live).not_saved();
-            return Err(error);
-        }
-        locked(&note.live).saved_anew();
-        self.host.saved(path, text);
-        Ok(())
-    }
-
-    /// `text` is in the file, in place of `replaced`.
-    fn wrote(self: &Arc<Self>, note: &Arc<Note>, path: &Path, text: &str, replaced: Option<Vec<u8>>) {
-        let (meant, news, lost) = {
-            let mut live = locked(&note.live);
-            let from = live.version();
-            match replaced.map(String::from_utf8) {
-                None => {
-                    live.saved_anew();
-                    (Outside::Same, None, Vec::new())
-                }
-                Some(Ok(theirs)) => {
-                    let meant = live.saved(theirs.clone());
-                    (meant, news_from(&live, from), theirs.into_bytes())
-                }
-                // No text to put together with ours.
-                Some(Err(theirs)) => {
-                    live.saved_anew();
-                    (Outside::Conflict, None, theirs.into_bytes())
-                }
-            }
-        };
-        if meant != Outside::Same {
-            self.host.replaced(path, &lost);
-        }
-        self.host.saved(path, text);
-        self.tell(note, news);
-        if meant == Outside::Merged {
-            self.save_soon(note);
-        }
-    }
-
-    fn look_at_file(self: &Arc<Self>, id: NoteId) {
-        let Some(note) = self.note(id) else { return };
-        let before = note.state();
-        let turn = locked(&note.file_turn);
-        let path = note.place().path;
-        let reading = locked(&note.live).start_reading();
-        let is_gone = std::fs::metadata(&path).is_err_and(|error| error.kind() == io::ErrorKind::NotFound);
-        locked(&note.place).is_gone = is_gone;
-        // What is no text, or cannot be read now, is left alone: a save finds it
-        // and keeps it.
-        let read = if !is_gone && self.host.may_read(&path) { std::fs::read(&path).ok() } else { None };
-        if let Some(theirs) = read.and_then(|bytes| String::from_utf8(bytes).ok()) {
-            let (meant, news) = {
-                let mut live = locked(&note.live);
-                let from = live.version();
-                let meant = live.outside(reading, theirs.clone());
-                (meant, news_from(&live, from))
-            };
-            if meant == Outside::Conflict {
-                self.host.replaced(&path, theirs.as_bytes());
-            }
-            self.tell(&note, news);
-        }
-        drop(turn);
-        self.tell_state(&note, &before);
-        if note.state().is_unsaved && !is_gone {
-            self.save_soon(&note);
-        }
-    }
-}
-
-/// Has the text of a note that cannot be saved on the disk, or no file for one
-/// that can. In its turn at the file.
-fn keep_draft(note: &Note) {
-    let place = note.place();
-    let text = {
-        let live = locked(&note.live);
-        let is_stuck = live.is_asking() || (live.is_unsaved() && (place.is_gone || place.error.is_some()));
-        (is_stuck && !place.is_dropped).then(|| live.file_text())
-    };
-    let draft = text.map(|text| file::keep_draft(&place.path, &text));
-    if let Some(Err(_)) = draft {
-        // There is no room or no folder for it. An older one is better than none.
-        return;
-    }
-    remove_draft(note);
-    locked(&note.place).draft = draft.and_then(Result::ok);
-}
-
-fn remove_draft(note: &Note) {
-    if let Some(draft) = locked(&note.place).draft.take() {
-        // One that stays is found as a leftover.
-        let _ = std::fs::remove_file(draft);
     }
 }
 
@@ -509,7 +362,7 @@ fn attach_to(note: &Arc<Note>) -> Opened {
 }
 
 /// What is new after `from`, or `None` when nothing is.
-fn news_from(live: &LiveNote, from: u64) -> Option<News> {
+pub(crate) fn news_from(live: &LiveNote, from: u64) -> Option<News> {
     if live.version() == from {
         return None;
     }

@@ -29,17 +29,6 @@ pub(crate) fn replace(note: &Path, text: &str) -> io::Result<Option<Vec<u8>>> {
     Ok(Some(replaced))
 }
 
-/// Puts `text` in a file beside `note`, to be found as a leftover if Compose
-/// stops before it is removed.
-pub(crate) fn keep_draft(note: &Path, text: &str) -> io::Result<PathBuf> {
-    let permissions = fs::metadata(note).ok().map(|note| note.permissions());
-    let draft = path_beside(note)?;
-    write_new(&draft, text, permissions).inspect_err(|_| {
-        let _ = fs::remove_file(&draft);
-    })?;
-    Ok(draft)
-}
-
 /// Makes the file at `note`, and its folder, for a note whose file is gone.
 /// Fails with `AlreadyExists` when it came back.
 pub(crate) fn create(note: &Path, text: &str) -> io::Result<()> {

@@ -200,7 +200,7 @@ fn build_app(profile: &Path) -> Result<App<MockRuntime>, String> {
         .manage(crate::index::WorkspaceIndexStore::default())
         .build(context)
         .map_err(|error| format!("build mock app: {error}"))?;
-    app.manage(LiveNotes::new(app.handle()));
+    app.manage(LiveNotes::with(app.handle(), Default::default(), profile.join("data").join("unsaved")));
     Ok(app)
 }
 
