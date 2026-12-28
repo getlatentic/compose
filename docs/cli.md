@@ -126,11 +126,11 @@ in `lib.rs` but missing from this page. Status:
 | no | | `text_read_other_encoding`, `text_convert_to_utf8`: choosing an encoding needs the text on screen. `read`, `search`, `ask --file` and `export` convert such a note by themselves. |
 | now | `ls` | `workspace_scan`, `workspace_scan_folders`, `workspace_files_snapshot` |
 | now | `new` | `workspace_create_file` |
-| now | `write` | `workspace_write_file`, `workspace_write_binary_file`, `external_write_file` |
+| now | `write` | `workspace_write_binary_file` |
 | now | `mkdir` | `workspace_create_folder` |
 | now | `rename`, `mv`, `cp` | `workspace_rename_file`, `workspace_move_folder`, `workspace_duplicate` |
 | now | `trash` (Compose's recoverable trash, never a hard delete) | `workspace_delete_file`, `workspace_delete_folder` |
-| no | | `workspace_keep_unsaved`, `external_keep_unsaved`: text typed in a window and not yet saved, kept beside the note when the app closes before the user chooses which text to keep. |
+| no | | `external_keep_unsaved`: text typed in a window and not yet saved, kept beside the note when the app closes before the user chooses which text to keep. |
 | no | | `workspace_restore_folder`: the window's Undo toast puts back a folder it just deleted, by the name the delete returned. |
 | now | `versions`, `restore` | `workspace_list_versions`, `workspace_restore_version` |
 | now | `search`, `index` | `workspace_search_index`, `workspace_index_snapshot`, `workspace_rebuild_index` |

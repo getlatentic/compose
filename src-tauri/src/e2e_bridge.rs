@@ -11,7 +11,7 @@
 //!   in  (stdin):  {"id": 1, "cmd": "workspace_list", "args": {}}
 //!   out (stdout): {"id": 1, "ok": <value>}  or  {"id": 1, "err": <value>}
 //!   out (stdout): {"event": "live-note", "payload": <value>}  at any time
-//! The first line out is `{"ready": true}`.
+//! The input's end is the app quitting. The first line out is `{"ready": true}`.
 
 use crate::capture::CapturedNote;
 use crate::db::clipboard_history::{ClipboardKind, NewClipboardItem};
@@ -72,6 +72,12 @@ bridge_commands![
     crate::db::metadata_load_llm_thread,
     crate::db::metadata_record_llm_thread,
     crate::db::metadata_save_comments,
+    crate::external::external_list,
+    crate::external::external_add,
+    crate::external::external_remove,
+    crate::external::external_save_tabs,
+    crate::external::resolve_open_path,
+    crate::files::unsaved_copy::external_keep_unsaved,
     crate::files::workspace_create_file,
     crate::files::workspace_create_folder,
     crate::files::workspace_delete_file,
@@ -79,7 +85,6 @@ bridge_commands![
     crate::files::restore_folder::workspace_restore_folder,
     crate::files::folder_contents::workspace_count_other_files,
     crate::files::duplicate::workspace_duplicate,
-    crate::files::unsaved_copy::workspace_keep_unsaved,
     crate::files::move_folder::workspace_move_folder,
     crate::files::workspace_list_versions,
     crate::files::workspace_read_file,
@@ -111,7 +116,6 @@ bridge_commands![
     crate::files::workspace_files_snapshot,
     crate::files::workspace_scan_folders,
     crate::files::workspace_write_binary_file,
-    crate::files::workspace_write_file,
     crate::review::workspace_review_diff,
     crate::review::workspace_snapshot_diff,
     crate::review::workspace_apply_review_change,
@@ -173,6 +177,8 @@ fn e2e_seed_clipboard(text: String, metadata: State<'_, MetadataStore>) -> Resul
 fn build_app(profile: &Path) -> Result<App<MockRuntime>, String> {
     let registry = WorkspaceRegistry::default();
     registry.init_from_dir(&profile.join("config"))?;
+    let external = crate::external::ExternalFilesRegistry::default();
+    external.init_from_dir(&profile.join("config"))?;
     let metadata = MetadataStore::default();
     metadata.init_from_dir(&profile.join("data"))?;
 
@@ -185,7 +191,7 @@ fn build_app(profile: &Path) -> Result<App<MockRuntime>, String> {
     let app = builder()
         .manage(registry)
         .manage(metadata)
-        .manage(crate::external::ExternalFilesRegistry::default())
+        .manage(external)
         .manage(crate::paged::PagedDocuments::default())
         .manage(QuickNoteImages(profile.join("data").join("quick-notes")))
         .manage(crate::clipboard::ClipboardHistory::default())
@@ -262,5 +268,7 @@ pub fn serve(profile: &Path) -> Result<(), String> {
         }
         write_line(&answer(&webview, &line))?;
     }
+    // The end of the input is the app quitting.
+    app.state::<LiveNotes>().save_for_quit();
     Ok(())
 }

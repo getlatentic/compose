@@ -11,8 +11,7 @@ use tauri::{AppHandle, Manager, Runtime, State};
 
 use crate::db::now_ms;
 use crate::document_kind::DocumentKind;
-use crate::files::unsaved_copy::keep_replaced_external;
-use crate::files::{read_at, write_at, FileError, WorkspaceFileContent, WorkspaceWriteResult};
+use crate::files::{read_at, FileError, WorkspaceFileContent};
 use crate::workspace::WorkspaceRegistry;
 
 const PERSIST_VERSION: u32 = 1;
@@ -128,7 +127,7 @@ impl ExternalFilesRegistry {
             .map_err(|error| format!("could not open {}: {error}", path.display()))?;
         // Canonicalization follows symlinks, so the policy checks must hold on
         // the TARGET: a `note.md` symlink must not smuggle an arbitrary file
-        // into the registry (and into external_write_file's reach).
+        // into the registry (and so may be written).
         if !canonical.is_file() {
             return Err(format!("{} is not a file", canonical.display()));
         }
@@ -374,21 +373,6 @@ pub(crate) fn allow_images_beside<R: Runtime>(app: &AppHandle<R>, file: &Path) {
 }
 
 #[tauri::command(async)]
-pub fn external_write_file(
-    path: String,
-    content: String,
-    expected_last_modified_ms: Option<i64>,
-    registry: State<'_, ExternalFilesRegistry>,
-) -> Result<WorkspaceWriteResult, FileError> {
-    require_registered(&registry, &path)?;
-    // Expecting no time is the user's choice of their text over the file's.
-    if expected_last_modified_ms.is_none() {
-        keep_replaced_external(Path::new(&path), &content)?;
-    }
-    write_at(Path::new(&path), &content, expected_last_modified_ms)
-}
-
-#[tauri::command(async)]
 pub fn resolve_open_path(
     path: String,
     workspaces: State<'_, WorkspaceRegistry>,
@@ -405,6 +389,7 @@ pub fn resolve_open_path(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::files::write_at;
 
     fn registry_in(dir: &Path) -> ExternalFilesRegistry {
         let registry = ExternalFilesRegistry::default();
