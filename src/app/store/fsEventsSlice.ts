@@ -14,7 +14,7 @@ import {
   scanWorkspace,
 } from "../../lib/ipc/filesClient";
 import { loadBufferIfMissing } from "./bufferLoader";
-import { workEndedAt } from "./saveBuffer";
+import { eventTurn } from "./saveBuffer";
 import {
   largeFileKey,
   updateWorkspace,
@@ -87,7 +87,7 @@ export const createFsEventsSlice = (
     // The watcher may report our own write or move before it ends. The store
     // cannot tell it from another program's until then.
     if (event.kind === "modified" || event.kind === "removed" || event.kind === "created") {
-      await workEndedAt(workspaceId, event.relativePath);
+      await eventTurn(workspaceId, event.relativePath);
     }
 
     // The buffer decides whether a removed file's tab stays, and whether a

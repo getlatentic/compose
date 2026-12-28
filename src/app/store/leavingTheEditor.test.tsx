@@ -285,6 +285,31 @@ describe("the watcher reporting a move before it ends", () => {
     expect(ws().files.map((entry) => entry.relativePath)).toEqual(["a.md", "b.md"]);
   });
 
+  it("keeps a note written again after its folder was deleted during two saves", async () => {
+    const folder = noteInFolder();
+    const both = applyFileBuffer(
+      { ...folder, files: [...folder.files, { relativePath: "f/y.md", lastModifiedMs: 1, sizeBytes: 1 }] },
+      "f/y.md",
+      { content: "y\n", lastModifiedMs: 1 },
+    );
+    useWorkspaceStore.setState({ workspaces: [both] });
+    const x = held<{ lastModifiedMs: number }>();
+    const y = held<{ lastModifiedMs: number }>();
+    files.writeFile.mockReturnValueOnce(x.promise).mockReturnValueOnce(y.promise);
+    store().updateFileContent("ws", "f/x.md", "one\n");
+    store().updateFileContent("ws", "f/y.md", "two\n");
+    const saved = store().saveAllDirtyBuffers();
+    const removed = store().handleFsEvent("ws", { kind: "removed", relativePath: "f", lastModifiedMs: null });
+    const created = store().handleFsEvent("ws", { kind: "created", relativePath: "f/x.md", lastModifiedMs: 80, isDir: false });
+    await act(async () => {
+      x.release({ lastModifiedMs: 60 });
+      await pause(5);
+      y.release({ lastModifiedMs: 60 });
+      await Promise.all([saved, removed, created]);
+    });
+    expect(ws().files.map((entry) => entry.relativePath)).toEqual(["f/x.md"]);
+  });
+
   it("lists a renamed note once when its new name is reported first", async () => {
     const rename = held<void>();
     files.renameFile.mockReturnValueOnce(rename.promise);

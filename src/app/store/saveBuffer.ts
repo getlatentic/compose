@@ -19,13 +19,32 @@ function writesOf(keys: string[]): Promise<unknown> | null {
   return writes.length > 0 ? Promise.all(writes) : null;
 }
 
+/** Whether two paths are the same, or one is a folder the other is in. */
+const touch = (a: string, b: string) => a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
+
 /** Resolves when no note or folder at `path`, inside it or around it is being
  *  written, moved or deleted here, and the store says how that ended. */
-export async function workEndedAt(workspaceId: string, path: string): Promise<void> {
-  const at = keyOf(workspaceId, path);
-  const touches = (key: string) => key === at || key.startsWith(`${at}/`) || at.startsWith(`${key}/`);
-  const work = () => writesOf([...writesUnderWay.keys()].filter(touches));
+async function workEndedAt(key: string): Promise<void> {
+  const work = () => writesOf([...writesUnderWay.keys()].filter((other) => touch(other, key)));
   for (let writes = work(); writes; writes = work()) await writes;
+}
+
+/** The file events waiting for work to end, in the order they came. */
+const eventsWaiting = new Set<{ key: string; turn: Promise<void> }>();
+
+/** Resolves when a file event at `path` may be applied: our own work there has
+ *  ended, and so has the wait of each earlier event there. A folder's removal
+ *  waits for more than a note's return, and would otherwise be heard after it. */
+export async function eventTurn(workspaceId: string, path: string): Promise<void> {
+  const key = keyOf(workspaceId, path);
+  const earlier = [...eventsWaiting].filter((event) => touch(event.key, key)).map((event) => event.turn);
+  const event = { key, turn: Promise.all(earlier).then(() => workEndedAt(key)) };
+  eventsWaiting.add(event);
+  try {
+    await event.turn;
+  } finally {
+    eventsWaiting.delete(event);
+  }
 }
 
 /** The open notes inside a folder. */
