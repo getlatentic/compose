@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+  "crates/live-note",
   "crates/paged-document",
   "crates/workspace-index",
   "crates/workspace-index-wasm",

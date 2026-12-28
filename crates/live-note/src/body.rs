@@ -1,0 +1,137 @@
+//! A note's body: the text the editor shows, and the line endings of its file.
+
+use std::ops::Range;
+
+use ropey::Rope;
+
+use crate::edits::{BadEdits, Edits, Replacement};
+use crate::line_endings::{Ending, LineEndings};
+use crate::merge::LineChange;
+
+/// Cloning shares the text, so keeping one to go back to costs nothing.
+#[derive(Debug, Clone)]
+pub(crate) struct Body {
+    text: Rope,
+    endings: LineEndings,
+}
+
+impl Body {
+    pub(crate) fn read(file_text: &str, usual: Ending) -> Self {
+        let (text, endings) = LineEndings::read(file_text, usual);
+        Self { text: Rope::from(text), endings }
+    }
+
+    pub(crate) fn text(&self) -> String {
+        self.text.to_string()
+    }
+
+    pub(crate) fn file_text(&self) -> String {
+        self.endings.write(&self.text)
+    }
+
+    pub(crate) fn same_text(&self, other: &Body) -> bool {
+        self.text == other.text
+    }
+
+    pub(crate) fn endings(&self) -> &LineEndings {
+        &self.endings
+    }
+
+    pub(crate) fn set_endings(&mut self, endings: LineEndings) {
+        self.endings = endings;
+    }
+
+    /// New lines end this way from now on, and so do the lines that end in
+    /// the usual way now.
+    pub(crate) fn set_usual_ending(&mut self, usual: Ending) {
+        self.endings.usual = usual;
+    }
+
+    /// Takes the edits whole, or leaves the text as it was.
+    pub(crate) fn apply(&mut self, edits: &Edits) -> Result<(), BadEdits> {
+        let (replacements, length) = edits.replacements()?;
+        if length != self.text.len_utf16_cu() {
+            return Err(BadEdits);
+        }
+        let places = replacements
+            .iter()
+            .map(|Replacement { from, to, .. }| Ok(self.char_at(*from)?..self.char_at(*to)?))
+            .collect::<Result<Vec<Range<usize>>, BadEdits>>()?;
+        // From the last, so the places of the ones before it stay right.
+        for (range, Replacement { insert, .. }) in places.into_iter().zip(&replacements).rev() {
+            self.text.remove(range.clone());
+            self.text.insert(range.start, insert);
+            self.endings.replace(range, insert.chars().count());
+        }
+        Ok(())
+    }
+
+    /// The char at a UTF-16 place, which must not be inside one.
+    fn char_at(&self, utf16: usize) -> Result<usize, BadEdits> {
+        let at = self.text.utf16_cu_to_char(utf16);
+        if self.text.char_to_utf16_cu(at) == utf16 {
+            Ok(at)
+        } else {
+            Err(BadEdits)
+        }
+    }
+
+    /// Changes of whole lines as edits, without the words at either end of each
+    /// that stay the same: a caret in them does not move.
+    pub(crate) fn edits_for(&self, changes: Vec<LineChange>) -> Edits {
+        let replacements = changes
+            .into_iter()
+            .map(|LineChange { lines, insert }| {
+                let from = self.line_start(lines.start);
+                let to = self.line_start(lines.end);
+                self.trimmed(from..to, &insert)
+            })
+            .collect();
+        Edits::new(self.text.len_utf16_cu(), replacements)
+    }
+
+    /// The end of the text, for the line after the last.
+    fn line_start(&self, line: usize) -> usize {
+        if line >= self.text.len_lines() {
+            self.text.len_chars()
+        } else {
+            self.text.line_to_char(line)
+        }
+    }
+
+    fn trimmed(&self, chars: Range<usize>, insert: &str) -> Replacement {
+        let old: Vec<char> = self.text.slice(chars.clone()).chars().collect();
+        let new: Vec<char> = insert.chars().collect();
+        let before = same_words(old.iter(), new.iter());
+        let after = same_words(old[before..].iter().rev(), new[before..].iter().rev());
+        Replacement {
+            from: self.text.char_to_utf16_cu(chars.start + before),
+            to: self.text.char_to_utf16_cu(chars.end - after),
+            insert: new[before..new.len() - after].iter().collect(),
+        }
+    }
+}
+
+/// How many chars two texts start with that are the same, in whole words. Half
+/// a word left in place could be parted from the rest by typing that arrives
+/// with the change, and a letter from its accent.
+fn same_words<'a>(mut a: impl Iterator<Item = &'a char>, mut b: impl Iterator<Item = &'a char>) -> usize {
+    let mut whole = 0;
+    let mut same = 0;
+    loop {
+        let (next_a, next_b) = (a.next(), b.next());
+        let ends = |next: Option<&char>| next.is_none_or(|char| char.is_whitespace());
+        if ends(next_a) && ends(next_b) {
+            whole = same;
+        }
+        match (next_a, next_b) {
+            (Some(a), Some(b)) if a == b => {
+                same += 1;
+                if a.is_whitespace() {
+                    whole = same;
+                }
+            }
+            _ => return whole,
+        }
+    }
+}
