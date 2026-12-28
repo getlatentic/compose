@@ -144,6 +144,17 @@ mod tests {
     }
 
     #[test]
+    fn index_reads_a_note_in_an_older_encoding() {
+        let f = fixture();
+        std::fs::write(f.workspace.path().join("old.md"), b"Le caf\xe9 #pr\xe9f\xe9r\xe9").unwrap();
+        let located = f.profile.locate(f.workspace.path()).unwrap();
+        let snapshot = build_workspace_snapshot(&f.profile.registry, &f.profile.metadata, located.workspace_id).unwrap();
+        let hits = workspace_index::search_snapshot(&snapshot, "café", 20);
+        assert_eq!(hits.iter().map(|hit| hit.path.as_str()).collect::<Vec<_>>(), ["old.md"]);
+        assert_eq!(snapshot.tags[0].tag, "préféré");
+    }
+
+    #[test]
     fn index_counts_notes_links_and_tags() {
         let f = fixture();
         note(&f, "a.md", "---\ntags: [x]\n---\n\nSee [[b]] and #inline");

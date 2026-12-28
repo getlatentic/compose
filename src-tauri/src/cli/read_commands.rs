@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use super::gather::notes_in_folder;
 use crate::document_kind::DocumentKind;
+use crate::files::other_encodings::{read_text, FileText};
 use crate::files::new_note::{candidate, file_stem, MAX_NAME_ATTEMPTS};
 
 #[derive(Debug, clap::Args)]
@@ -66,10 +67,13 @@ pub fn read(args: &ReadArgs) -> Result<String, String> {
     if DocumentKind::of(&args.note) != Some(DocumentKind::Markdown) {
         return Err(format!("{} is not a Markdown note", args.note.display()));
     }
-    let text = std::fs::read_to_string(&args.note).map_err(|error| {
+    let FileText { text, conversion } = read_text(&args.note).map_err(|error| {
         let message = format!("{}: {error}", args.note.display());
         if error.kind() == std::io::ErrorKind::NotFound { missing(message) } else { message }
     })?;
+    if let Some(conversion) = conversion {
+        eprintln!("compose: converted {}: {conversion}", args.note.display());
+    }
     Ok(text.trim_end_matches('\n').to_owned())
 }
 
@@ -182,6 +186,15 @@ mod tests {
         assert_eq!(listed, "sub/c.md\na.md\nb.md");
         let json = ls(&LsArgs { folder: dir.path().to_path_buf(), json: true }).unwrap();
         assert!(json.contains("\"path\": \"sub/c.md\""), "{json}");
+    }
+
+    #[test]
+    fn read_converts_a_note_in_an_older_encoding_and_leaves_the_file_alone() {
+        let dir = tempdir().unwrap();
+        let note = dir.path().join("a.md");
+        fs::write(&note, b"Le caf\xe9 pr\xe9f\xe9r\xe9\n").unwrap();
+        assert_eq!(read(&ReadArgs { note: note.clone(), raw: false, no_pager: false }).unwrap(), "Le café préféré");
+        assert_eq!(fs::read(&note).unwrap(), b"Le caf\xe9 pr\xe9f\xe9r\xe9\n");
     }
 
     #[test]

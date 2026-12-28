@@ -19,6 +19,7 @@ use super::profile::Profile;
 use super::review_commands::{list_direct_run, review_clone_run, Applying};
 use crate::export::main_thread::MainThread;
 use crate::db::conversations::ConversationMessageRecord;
+use crate::files::other_encodings::read_text;
 use crate::harness::chat_event::ChatEvent;
 use crate::harness::run_mode::{ApprovalMode, ChatMode};
 use crate::harness::compose_tools::ToolHost;
@@ -175,8 +176,11 @@ fn attached_files(profile: &Profile, notes: &[PathBuf], workspace: &str) -> Resu
             if located.workspace_id != workspace {
                 return Err(format!("{} is not in the workspace being asked about", note.display()));
             }
-            let text = std::fs::read_to_string(located.root.join(&located.relative)).map_err(|error| format!("{}: {error}", note.display()))?;
-            Ok(AttachedFile { path: located.relative, text })
+            let read = read_text(&located.root.join(&located.relative)).map_err(|error| format!("{}: {error}", note.display()))?;
+            if let Some(conversion) = read.conversion {
+                eprintln!("compose: converted {}: {conversion}", note.display());
+            }
+            Ok(AttachedFile { path: located.relative, text: read.text })
         })
         .collect()
 }
@@ -384,5 +388,15 @@ mod tests {
         );
         assert!(silent.is_err() && stopped.get(), "the run is stopped when it outlives the limit");
         drop(keep_open_rx);
+    }
+
+    #[test]
+    fn an_attached_note_in_an_older_encoding_is_converted() {
+        let f = crate::cli::profile::fixture::fixture();
+        let note = f.workspace.path().join("old.md");
+        std::fs::write(&note, b"Le caf\xe9 pr\xe9f\xe9r\xe9").unwrap();
+        let workspace = f.profile.locate(&note).unwrap().workspace_id;
+        let attached = attached_files(&f.profile, &[note], &workspace).unwrap();
+        assert_eq!(attached[0].text, "Le café préféré");
     }
 }

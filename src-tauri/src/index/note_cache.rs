@@ -4,6 +4,7 @@
 
 use super::grams;
 use crate::db;
+use crate::files::other_encodings::read_text;
 use crate::files::{icloud, WorkspaceFileEntry, LARGEST_WHOLE_FILE};
 use rusqlite::{params, Connection, TransactionBehavior};
 use std::collections::HashMap;
@@ -13,7 +14,7 @@ use std::path::Path;
 use workspace_index::title_from_markdown;
 
 /// Changes when the tables or what goes in them do; an older cache is rebuilt.
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 
 /// Note text held in memory before it is written out.
 const BATCH_BYTES: u64 = 4 * 1024 * 1024;
@@ -168,8 +169,8 @@ fn read_and_store(connection: &mut Connection, root: &Path, stale: &[Stale]) -> 
             None
         } else {
             read += 1;
-            match std::fs::read_to_string(root.join(&note.path)) {
-                Ok(text) => Some(text),
+            match read_text(&root.join(&note.path)) {
+                Ok(read) => Some(read.text),
                 Err(error) if error.kind() == ErrorKind::InvalidData => None,
                 // Perhaps readable next time: leave it out and ask again then.
                 Err(error) => {

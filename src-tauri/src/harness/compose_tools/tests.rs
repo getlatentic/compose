@@ -51,6 +51,22 @@ fn a_review_run_reads_its_copy_and_no_result_holds_a_full_path() {
 }
 
 #[test]
+fn a_note_in_an_older_encoding_is_read_with_a_warning_not_to_edit_it() {
+    let (scope, f) = scope(None);
+    fs::write(f.workspace.path().join("old.md"), b"Le caf\xe9 pr\xe9f\xe9r\xe9\ndeux").unwrap();
+    fs::write(f.workspace.path().join("image.md"), b"\xff\0\0").unwrap();
+    let server = server(scope);
+
+    let read = call(&server, "note_read", json!({ "note": "old.md", "limit": 1 })).unwrap();
+    assert!(read.starts_with("Le café préféré\n[2 lines; continue at offset 2]\n["), "{read}");
+    assert!(read.contains("windows-1252") && read.contains("Do not edit"), "{read}");
+    let refused = call(&server, "note_read", json!({ "note": "image.md" })).unwrap_err();
+    assert_eq!(refused, "could not read image.md: the file is not text");
+    let found = call(&server, "workspace_search", json!({ "query": "préféré" })).unwrap();
+    assert!(found.contains("old.md"), "{found}");
+}
+
+#[test]
 fn nothing_outside_the_workspace_can_be_named() {
     let (scope, f) = scope(None);
     let outside = tempfile::tempdir().unwrap();

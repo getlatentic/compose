@@ -53,6 +53,15 @@ describe("a note that is not UTF-8", () => {
     expect(await readAs.inputValue()).toBe("UTF-16LE");
   });
 
+  it("is found by search, by its own letters", async () => {
+    const app = await launch({ files: { "Alpha.md": "# Alpha\n", "Menu.md": CAFE } });
+    await app.page.getByRole("button", { name: "Search notes" }).click();
+    await app.page.getByRole("textbox", { name: "Search workspace" }).fill("café préféré");
+    await app.page.getByRole("dialog", { name: "Search workspace" }).getByRole("button", { name: /Menu\.md/ }).click();
+    await expect.poll(() => shownText(app).innerText()).toContain("Le café préféré");
+    expect(await bytes(app, "Menu.md")).toEqual(CAFE);
+  });
+
   it("becomes an ordinary note once converted", async () => {
     const app = await launch({ files: { "Menu.md": CAFE } });
     await open(app, "Menu.md");

@@ -10,6 +10,7 @@ use crate::cli::comment_commands::{self, CommentsCommand};
 use crate::cli::gather::notes_in_folder;
 use crate::cli::search_commands::{self, SearchArgs};
 use crate::files::list_versions;
+use crate::files::other_encodings::{read_text, Conversion};
 
 /// Lines `note_read` returns when not told how many.
 const DEFAULT_LINES: usize = 200;
@@ -83,16 +84,26 @@ fn note_ls(scope: &ToolScope, args: &Args) -> Result<String, String> {
 
 fn note_read(scope: &ToolScope, args: &Args) -> Result<String, String> {
     let name = args.required("note")?;
-    let content = std::fs::read_to_string(ToolScope::within(&scope.view, name)?).map_err(|error| match error.kind() {
+    let read = read_text(&ToolScope::within(&scope.view, name)?).map_err(|error| match error.kind() {
         ErrorKind::NotFound => format!("there is no note {name}; note_ls lists them"),
+        ErrorKind::InvalidData => format!("could not read {name}: {error}"),
         kind => format!("could not read {name}: {kind}"),
     })?;
+    let content = read.text;
     let total = content.lines().count();
     let first = args.number("offset").unwrap_or(1).max(1);
     let shown: Vec<&str> = content.lines().skip(first - 1).take(args.number("limit").unwrap_or(DEFAULT_LINES)).collect();
     let next = first + shown.len();
     let more = if next <= total { format!("\n[{total} lines; continue at offset {next}]") } else { String::new() };
-    Ok(format!("{}{more}", shown.join("\n")))
+    let converted = read.conversion.map(converted_line).unwrap_or_default();
+    Ok(format!("{}{more}{converted}", shown.join("\n")))
+}
+
+/// An edit would mix UTF-8 into a file that is not.
+fn converted_line(conversion: Conversion) -> String {
+    format!(
+        "\n[this file is not UTF-8: {conversion}. Do not edit it; ask the writer to open it and choose Convert to UTF-8 first]"
+    )
 }
 
 fn note_versions(scope: &ToolScope, args: &Args) -> Result<String, String> {
