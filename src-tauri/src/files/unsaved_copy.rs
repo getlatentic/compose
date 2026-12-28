@@ -70,27 +70,22 @@ fn holds(file: &Path, content: &str) -> bool {
     std::fs::read(file).is_ok_and(|bytes| bytes == content.as_bytes())
 }
 
-/// Keeps what Compose could not save of `note`, unless its file holds it.
+/// Keeps what Compose could not save of `note`, even when its file holds the
+/// same: a slow save of another text may still end.
 fn keep_unsaved(note: &Path, content: &str) -> Result<(), FileError> {
-    if holds(note, content) {
-        return Ok(());
-    }
     let copy = keep_beside(note, UNSAVED, content.as_bytes())?;
     copies().push((note.to_owned(), copy));
-    // A slow save of the text may have ended while the copy was made.
-    if holds(note, content) {
-        saved(note, content);
-    }
     Ok(())
 }
 
 /// `content` is now in `note`: a copy made because that save was slow to end
 /// holds nothing more, and goes.
 pub(super) fn saved(note: &Path, content: &str) {
-    let made: Vec<_> = copies().extract_if(.., |(of, _)| of == note).collect();
-    for (_, copy) in made {
-        if holds(&copy, content) {
-            let _ = std::fs::remove_file(copy);
+    let of_note: Vec<PathBuf> =
+        copies().iter().filter(|(of, _)| of == note).map(|(_, copy)| copy.clone()).collect();
+    for copy in of_note {
+        if holds(&copy, content) && std::fs::remove_file(&copy).is_ok() {
+            copies().retain(|(_, other)| *other != copy);
         }
     }
 }
@@ -173,11 +168,19 @@ mod tests {
         std::fs::write(&note, "before").expect("note");
         keep_unsaved(&note, "mine").expect("copy");
         assert_eq!(names(dir.path()), ["Plan (unsaved changes).md", "Plan.md"]);
+        crate::files::write_at(&note, "older mine", None).expect("a save begun before");
         crate::files::write_at(&note, "mine", None).expect("late save");
         assert_eq!(names(dir.path()), ["Plan.md"]);
+    }
 
-        keep_unsaved(&note, "mine").expect("already saved");
-        assert_eq!(names(dir.path()), ["Plan.md"]);
+    #[test]
+    fn a_text_typed_back_to_what_the_file_holds_outlives_a_late_save_of_another() {
+        let dir = tempfile::tempdir().expect("dir");
+        let note = dir.path().join("Plan.md");
+        std::fs::write(&note, "before").expect("note");
+        keep_unsaved(&note, "before").expect("copy");
+        crate::files::write_at(&note, "undone", None).expect("late save");
+        assert_eq!(std::fs::read_to_string(dir.path().join("Plan (unsaved changes).md")).unwrap(), "before");
     }
 
     #[test]
