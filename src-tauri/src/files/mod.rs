@@ -15,6 +15,7 @@ pub(crate) mod other_encodings;
 mod rename_exclusive;
 pub mod diff;
 pub(crate) mod new_note;
+pub(crate) mod unsaved_copy;
 pub(crate) mod icloud;
 pub mod starter;
 pub mod trash;
@@ -224,6 +225,33 @@ pub fn workspace_read_file(
     read_file(&registry, &workspace_id, &relative_path)
 }
 
+/// A write that expects no time is the user's choice of their text over what is
+/// in the file. That text goes in the history, where it can be had back, or
+/// beside the note when it is too big or not text the history can hold.
+fn keep_replaced_text(
+    registry: &WorkspaceRegistry,
+    metadata: &MetadataStore,
+    workspace_id: &str,
+    relative_path: &str,
+    replaced: Option<&WorkspaceFileContent>,
+) -> Result<(), FileError> {
+    if let Some(replaced) = replaced {
+        metadata.record_document_written(
+            workspace_id,
+            relative_path,
+            &replaced.content,
+            replaced.last_modified_ms,
+            replaced.content.len() as u64,
+        )?;
+        return Ok(());
+    }
+    let note = registry.resolve_workspace_path(workspace_id, relative_path)?;
+    if note.is_file() {
+        unsaved_copy::keep_replaced(&note)?;
+    }
+    Ok(())
+}
+
 #[tauri::command(async)]
 pub fn workspace_write_file(
     workspace_id: String,
@@ -243,6 +271,9 @@ pub fn workspace_write_file(
         db::validate_document_transaction(&base.content, &content, &changes)?;
         Some(base)
     };
+    if expected_last_modified_ms.is_none() {
+        keep_replaced_text(&registry, &metadata, &workspace_id, &relative_path, base.as_ref())?;
+    }
     let result = write_file(
         &registry,
         &workspace_id,

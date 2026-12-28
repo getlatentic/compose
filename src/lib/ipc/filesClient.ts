@@ -245,6 +245,15 @@ export async function duplicatePath(workspaceId: string, relativePath: string): 
   return invokeFile<DuplicatedItem>("workspace_duplicate", { workspaceId, relativePath });
 }
 
+/** Keep text typed in a note, that another program changed too, in a new file
+ *  beside it. The browser preview has no real filesystem and no other program. */
+export async function keepUnsaved(workspaceId: string, relativePath: string, content: string): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  await invokeFile<null>("workspace_keep_unsaved", { workspaceId, relativePath, content });
+}
+
 /** Move a folder, with everything in it, to `toRelative`. Refused when that
  *  name is taken or lies inside the folder. False in the browser preview. */
 export async function moveFolder(workspaceId: string, fromRelative: string, toRelative: string): Promise<boolean> {

@@ -1,6 +1,6 @@
 import { flushActiveEditor } from "../../lib/editor/editorFlush";
-import { writeFile as writeFileIpc } from "../../lib/ipc/filesClient";
-import type { WorkspaceStoreGet } from "./types";
+import { saveBuffer } from "./saveBuffer";
+import type { WorkspaceStoreGet, WorkspaceStoreSet } from "./types";
 
 /**
  * Write the unsaved edits of files about to be deleted, so the trashed copy
@@ -10,6 +10,7 @@ import type { WorkspaceStoreGet } from "./types";
  * user asked for, and the backend still snapshots what is on disk.
  */
 export async function saveBeforeRemoval(
+  set: WorkspaceStoreSet,
   get: WorkspaceStoreGet,
   workspaceId: string,
   removes: (relativePath: string) => boolean,
@@ -23,9 +24,11 @@ export async function saveBeforeRemoval(
     ([path, buffer]) => buffer.dirty && removes(path),
   );
   await Promise.all(
-    dirty.map(([path, buffer]) =>
-      writeFileIpc(workspaceId, path, buffer.content, buffer.conflict ? null : buffer.lastModifiedMs, buffer.pendingChanges)
-        .catch(() => undefined),
-    ),
+    dirty.map(async ([path]) => {
+      const save = () => saveBuffer(set, get, workspaceId, path, { replaceOther: true });
+      // The first try may find that another program changed the file. The
+      // backend keeps that text in the note's history when the second replaces it.
+      await save().catch(save).catch(() => undefined);
+    }),
   );
 }

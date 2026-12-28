@@ -162,7 +162,6 @@ export interface WorkspaceState {
   setNewNoteDir: (dir: string) => void;
   deleteActiveFile: () => Promise<void>;
   deleteFile: (relativePath: string) => Promise<void>;
-  dismissConflict: (relativePath: string) => void;
   handleFsEvent: (workspaceId: string, event: WorkspaceFsEvent) => Promise<void>;
   /** One reconciling scan (storm-guarded, min-interval on repeats) — the
    * consistency fallback behind watcher gaps and window-focus refreshes. */

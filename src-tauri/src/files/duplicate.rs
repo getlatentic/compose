@@ -43,7 +43,7 @@ pub(crate) fn copy_name(name: &str, is_file: bool, n: u32) -> String {
 }
 
 /// `("archive.tar", ".gz")`. A name whose only dot leads it has no extension.
-fn split_extension(name: &str) -> (&str, &str) {
+pub(super) fn split_extension(name: &str) -> (&str, &str) {
     match name.rfind('.') {
         Some(dot) if dot > 0 => name.split_at(dot),
         _ => (name, ""),

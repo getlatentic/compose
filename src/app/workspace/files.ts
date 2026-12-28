@@ -2,7 +2,7 @@ import type { DocumentTextChange } from "../../features/comments/commentModel";
 import type { ExternalFilesList } from "../../lib/ipc/externalFilesClient";
 import { removeFileContext } from "./chatContext";
 import { closeWorkspaceFileTab } from "./tabs";
-import type { Workspace, WorkspaceFileEntry } from "./types";
+import type { Workspace, WorkspaceFileEntry, WorkspaceFileBuffer } from "./types";
 
 /**
  * A workspace's files and their buffers, as scans and saves change them.
@@ -185,9 +185,12 @@ export function markBufferDirty(
   };
 }
 
+/** Records that `saved` is in the file. Text typed while it was being written
+ *  is not, so the buffer stays unsaved then. */
 export function markBufferSaved(
   workspace: Workspace,
   relativePath: string,
+  saved: Pick<WorkspaceFileBuffer, "content" | "pendingChanges">,
   lastModifiedMs: number,
 ): Workspace {
   const existing = workspace.fileContents[relativePath];
@@ -196,7 +199,7 @@ export function markBufferSaved(
   }
   const files = workspace.files.map((entry) =>
     entry.relativePath === relativePath
-      ? { ...entry, lastModifiedMs, sizeBytes: existing.content.length }
+      ? { ...entry, lastModifiedMs, sizeBytes: saved.content.length }
       : entry,
   );
   return {
@@ -207,9 +210,9 @@ export function markBufferSaved(
       [relativePath]: {
         ...existing,
         conflict: false,
-        dirty: false,
+        dirty: existing.content !== saved.content,
         lastModifiedMs,
-        pendingChanges: [],
+        pendingChanges: existing.pendingChanges.slice(saved.pendingChanges.length),
       },
     },
     lastSavedAt: new Date(),
@@ -229,23 +232,6 @@ export function markBufferConflict(
     fileContents: {
       ...workspace.fileContents,
       [relativePath]: { ...existing, conflict: true },
-    },
-  };
-}
-
-export function dismissBufferConflict(
-  workspace: Workspace,
-  relativePath: string,
-): Workspace {
-  const existing = workspace.fileContents[relativePath];
-  if (!existing) {
-    return workspace;
-  }
-  return {
-    ...workspace,
-    fileContents: {
-      ...workspace.fileContents,
-      [relativePath]: { ...existing, conflict: false },
     },
   };
 }

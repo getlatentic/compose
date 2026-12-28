@@ -5,11 +5,11 @@ import {
   externalRemove,
 } from "../../lib/ipc/externalFilesClient";
 import { LOOSE_WORKSPACE_ID } from "../workspace/workspaces";
-import { applyExternalFiles, looseEntries, markBufferSaved } from "../workspace/files";
+import { applyExternalFiles, looseEntries } from "../workspace/files";
 import { closeWorkspaceFileTab, openWorkspaceFile, reorderOpenTabs } from "../workspace/tabs";
 import type { Workspace } from "../workspace/types";
 import { flushActiveEditor } from "../../lib/editor/editorFlush";
-import { writeBufferFor } from "./bufferIo";
+import { saveBuffer } from "./saveBuffer";
 import { loadBufferIfMissing } from "./bufferLoader";
 import { commitOutgoingFile, settleLooseFocus } from "./editorHandoff";
 import { selectLooseWorkspace } from "./activeWorkspace";
@@ -136,15 +136,12 @@ export const createLooseFilesSlice = (
     const loose = looseWorkspaceOf(get);
     const buffer = loose?.fileContents[absolutePath];
     if (loose && buffer?.dirty && !buffer.conflict) {
-      try {
-        const result = await writeBufferFor(loose, absolutePath, buffer);
-        set((state) => ({
-          workspaces: updateWorkspace(state.workspaces, LOOSE_WORKSPACE_ID, (item) =>
-            markBufferSaved(item, absolutePath, result.lastModifiedMs),
-          ),
-        }));
-      } catch {
-        // The remove still proceeds — the user asked to stop tracking.
+      // A failed write does not keep the file: the user asked to stop tracking
+      // it. One that found the file changed does, as its text is only here.
+      await saveBuffer(set, get, LOOSE_WORKSPACE_ID, absolutePath).catch(() => undefined);
+      if (looseWorkspaceOf(get)?.fileContents[absolutePath]?.conflict) {
+        showErrorToast("This file changed on disk. Choose which text to keep, or remove it again.");
+        return;
       }
     }
 

@@ -103,7 +103,8 @@ describe("typing the editor has not handed over yet, when the active file change
     await act(async () => {
       await useWorkspaceStore.getState().renameActiveFile("c.md");
     });
-    expect(ws().fileContents["c.md"]).toMatchObject({ content: "typed alpha\n", dirty: true });
+    expect(ws().fileContents["c.md"].content).toBe("typed alpha\n");
+    expect(files.writeFile).toHaveBeenCalledExactlyOnceWith("ws", "c.md", "typed alpha\n", 1, expect.anything());
     expect(ws().fileContents["a.md"]).toBeUndefined();
   });
 

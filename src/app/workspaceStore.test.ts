@@ -782,7 +782,7 @@ describe("workspace store", () => {
       });
       const buffer = useWorkspaceStore.getState().activeWorkspace()?.fileContents["a.md"];
       expect(buffer?.content).toBe("# Hello");
-      expect(buffer?.lastModifiedMs).toBe(100); // unchanged ⇒ reload skipped
+      expect(buffer).toMatchObject({ dirty: false, conflict: false, lastModifiedMs: 200 });
     });
 
     it("handleFsEvent reloads when the disk content genuinely differs", async () => {

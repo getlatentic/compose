@@ -5,7 +5,7 @@ import { acceptWorkspaceSuggestion, appendAppliedChanges, appendAssistantSuggest
 import { addFileContextItem, createLlmContextSnapshots, missingFileContextPaths, removeContextItem, renameContextItemPath, setCommentChatContext, setCurrentTabContext } from "./chatContext";
 import { appendAssistantNotice, appendAssistantText, appendUserChatMessage, assistantMessageContentForRun, finalizeRun, markRunStreaming, resetChatThread, setAssistantActivity, setAssistantSession, setAssistantStats, startRun } from "./chatRun";
 import { appendAssistantThinking, endAssistantToolCall, startAssistantToolCall } from "./chatTrace";
-import { applyFileBuffer, applyFileSnapshot, applyScanResult, applyUneditedFileBuffer, dismissBufferConflict, markBufferConflict, markBufferDirty, markBufferSaved, removeDeletedFile, removeWorkspaceFolder } from "./files";
+import { applyFileBuffer, applyFileSnapshot, applyScanResult, applyUneditedFileBuffer, markBufferDirty, markBufferSaved, removeDeletedFile, removeWorkspaceFolder } from "./files";
 import { applyFsEvent } from "./fsEvents";
 import { closeWorkspaceFileTab, isActiveFilePresent, openWorkspaceFile, reorderOpenTabs, resolveOpenTabs } from "./tabs";
 import { documentRef, documentRefPath } from "./documents";
@@ -504,26 +504,6 @@ describe("workspace model", () => {
     expect(next.fileContents["a.md"].content).toBe("# A edited");
   });
 
-  it("applyFsEvent auto-reloads a dirty buffer when the change is agent-driven", () => {
-    const workspace = workspaceWithFiles("/tmp/alpha", ["a.md"]);
-    const opened = applyFileBuffer(openWorkspaceFile(workspace, "a.md"), "a.md", {
-      content: "# A",
-      lastModifiedMs: 1_000,
-    });
-    const dirty = markBufferDirty(opened, "a.md", "# A edited");
-
-    // agentEdit = true ⇒ the agent's own intended edit, so no conflict banner;
-    // we reload to the new content instead (undoable via version history).
-    const { workspace: next, effect } = applyFsEvent(
-      dirty,
-      { kind: "modified", lastModifiedMs: 5_000, relativePath: "a.md" },
-      true,
-    );
-
-    expect(effect).toEqual({ type: "reloadFile", relativePath: "a.md" });
-    expect(next.fileContents["a.md"].conflict).toBe(false);
-  });
-
   it("applyFsEvent on a clean buffer requests a reload", () => {
     const workspace = workspaceWithFiles("/tmp/alpha", ["a.md"]);
     const opened = applyFileBuffer(openWorkspaceFile(workspace, "a.md"), "a.md", {
@@ -609,7 +589,7 @@ describe("workspace model", () => {
     });
     const dirty = markBufferDirty(opened, "a.md", "# A edited");
 
-    const saved = markBufferSaved(dirty, "a.md", 7_777);
+    const saved = markBufferSaved(dirty, "a.md", dirty.fileContents["a.md"], 7_777);
 
     expect(saved.fileContents["a.md"].dirty).toBe(false);
     expect(saved.fileContents["a.md"].lastModifiedMs).toBe(7_777);
@@ -636,7 +616,7 @@ describe("workspace model", () => {
       { range: { start: 0, end: 5 }, text: "ALPHA" },
     ]);
 
-    const saved = markBufferSaved(second, "a.md", 2_000);
+    const saved = markBufferSaved(second, "a.md", second.fileContents["a.md"], 2_000);
     expect(saved.fileContents["a.md"].pendingChanges).toEqual([]);
   });
 
@@ -1127,19 +1107,6 @@ describe("workspace model", () => {
       status: "accepted",
       updatedAt: 300,
     });
-  });
-
-  it("dismissBufferConflict clears the conflict flag", () => {
-    const workspace = workspaceWithFiles("/tmp/alpha", ["a.md"]);
-    const opened = applyFileBuffer(openWorkspaceFile(workspace, "a.md"), "a.md", {
-      content: "# A",
-      lastModifiedMs: 1_000,
-    });
-    const conflicted = markBufferConflict(opened, "a.md");
-    expect(conflicted.fileContents["a.md"].conflict).toBe(true);
-
-    const dismissed = dismissBufferConflict(conflicted, "a.md");
-    expect(dismissed.fileContents["a.md"].conflict).toBe(false);
   });
 
   it("serialize → hydrate round-trips content, trace, and stats", () => {

@@ -18,10 +18,6 @@ import { appendUserChatMessage, finalizeRun, startRun, type FinalizeRunOptions }
 import { createLlmContextSnapshots, missingFileContextPaths } from "../workspace/chatContext";
 import { createPromptWithContext } from "../workspace/prompt";
 import {
-  beginAgentEditWindow,
-  endAgentEditWindow,
-} from "../agentEditWindow";
-import {
   editGuardFor,
   harnessCapabilitiesOf,
   harnessDisplayName,
@@ -227,14 +223,7 @@ export async function runSendChatPrompt(
   let releaseSubscription: (() => void) | null = null;
   let llmThreadId: string | null = null;
   let completionPersisted = false;
-  // Set when a snapshot-mode run opens the agent-edit window (below); closed
-  // here on the run's terminal event so the window can't leak on error.
-  let agentEditWindowOpen = false;
   const finalize = (options: FinalizeRunOptions) => {
-    if (agentEditWindowOpen) {
-      agentEditWindowOpen = false;
-      endAgentEditWindow(workspaceId);
-    }
     // Flush queued stream events synchronously so persistedRunBody
     // sees every token. Then queue the terminal finalize updater
     // and flush again so it lands in the same tick — no dangling
@@ -311,16 +300,6 @@ export async function runSendChatPrompt(
       feedback: reviewFeedback,
     });
 
-    // Snapshot mode edits the user's real files mid-run; open the agent-edit
-    // window so the file watcher attributes those changes to this run (and
-    // auto-reloads instead of conflicting). Closed on the run's terminal
-    // event (`finalize`, which fires on exit/error/cancel) — idempotent, so
-    // the trailing `exited` after an `error` won't double-close.
-    if (editGuard === "snapshot") {
-      beginAgentEditWindow(workspaceId);
-      agentEditWindowOpen = true;
-    }
-
     releaseSubscription = await subscribeHarnessRun(runId, (event) => {
       persister.noteEvent();
       handleHarnessRunEvent(event, runId, updateWorkspaceForRun, finalize, ({ cancelled }) => {
@@ -379,10 +358,6 @@ export async function runSendChatPrompt(
       // The run never started — no streaming events to drain, but
       // still flush + dispose so the error state lands in this tick
       // and the batcher doesn't leak a pending rAF.
-      if (agentEditWindowOpen) {
-        agentEditWindowOpen = false;
-        endAgentEditWindow(workspaceId);
-      }
       updateThread((current) => ({ ...current, runError: message, runState: "error" }));
       batched.flushNow();
       batched.dispose();

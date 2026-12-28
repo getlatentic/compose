@@ -6,6 +6,7 @@ import { moveFolder as moveFolderIpc } from "../../lib/ipc/filesClient";
 import { movedPath, moveWorkspacePaths } from "../workspace/movePaths";
 import { updateWorkspace } from "./internals";
 import { persistComments, persistTabs } from "./persistence";
+import { openNotesIn, saveMoved, withoutWrites } from "./saveBuffer";
 
 function folderName(path: string): string {
   return path.slice(path.lastIndexOf("/") + 1);
@@ -34,7 +35,10 @@ export const createMoveFolderSlice = (
     await saveLargeDocuments();
     await get().saveAllDirtyBuffers();
     try {
-      if (!(await moveFolderIpc(workspace.id, folderPath, target))) {
+      const moved = await withoutWrites(workspace.id, openNotesIn(get, workspace.id, folderPath), () =>
+        moveFolderIpc(workspace.id, folderPath, target),
+      );
+      if (!moved) {
         return;
       }
     } catch (error) {
@@ -51,6 +55,7 @@ export const createMoveFolderSlice = (
         entry.kind === "file" && entry.workspaceId === workspace.id ? { ...entry, id: move(entry.id) } : entry,
       ),
     }));
+    saveMoved(set, get, workspace.id, openNotesIn(get, workspace.id, target));
     persistTabs(get().workspaces, workspace.id);
     persistComments(get().workspaces, workspace.id, showErrorToast);
     void get().rebuildWorkspaceIndex(workspace.id);

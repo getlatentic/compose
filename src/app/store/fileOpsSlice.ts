@@ -18,6 +18,7 @@ import { newNoteFolder, nextUntitledPath, updateWorkspace } from "./internals";
 import { persistComments, persistTabs } from "./persistence";
 import { pruneNavHistory, renameNavHistory } from "./navigation";
 import { saveBeforeRemoval } from "./saveBeforeRemoval";
+import { openNotesIn, saveMoved, withoutWrites } from "./saveBuffer";
 import { offerUndoDelete, offerUndoDeleteFolder } from "./undoDelete";
 
 /** Notes being created, keyed `${workspaceId}\n${path}`: a second "New note"
@@ -106,9 +107,11 @@ export const createFileOpsSlice = (
       return;
     }
     const prefix = `${folderPath}/`;
-    await saveBeforeRemoval(get, workspace.id, (path) => path.startsWith(prefix));
+    await saveBeforeRemoval(set, get, workspace.id, (path) => path.startsWith(prefix));
     try {
-      const trashedName = await deleteFolderIpc(workspace.id, folderPath);
+      const trashedName = await withoutWrites(workspace.id, openNotesIn(get, workspace.id, folderPath), () =>
+        deleteFolderIpc(workspace.id, folderPath),
+      );
       set((state) => ({
         workspaces: updateWorkspace(state.workspaces, workspace.id, (item) =>
           removeWorkspaceFolder(item, folderPath),
@@ -153,10 +156,10 @@ export const createFileOpsSlice = (
       return;
     }
 
-    await saveBeforeRemoval(get, workspace.id, (path) => path === relativePath);
+    await saveBeforeRemoval(set, get, workspace.id, (path) => path === relativePath);
 
     try {
-      await deleteFileIpc(workspace.id, relativePath);
+      await withoutWrites(workspace.id, [relativePath], () => deleteFileIpc(workspace.id, relativePath));
       set((state) => ({
         // Deleting a BACKGROUND file never steals focus: the tab (if any)
         // closes in place and the active tab stays put.
@@ -213,13 +216,14 @@ export const createFileOpsSlice = (
     // are written there before the file moves.
     await saveLargeDocuments();
     try {
-      await renameFileIpc(workspace.id, from, trimmed);
+      await withoutWrites(workspace.id, [from], () => renameFileIpc(workspace.id, from, trimmed));
       set((state) => ({
         workspaces: updateWorkspace(state.workspaces, workspace.id, (item) =>
           moveWorkspacePaths(item, from, trimmed, Date.now()),
         ),
         ...renameNavHistory(state, workspace.id, from, trimmed),
       }));
+      saveMoved(set, get, workspace.id, [trimmed]);
       persistTabs(get().workspaces, workspace.id);
       persistComments(get().workspaces, workspace.id, showErrorToast);
       void get().rebuildWorkspaceIndex(workspace.id);

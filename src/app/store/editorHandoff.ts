@@ -17,7 +17,7 @@ export function commitOutgoingFile(get: WorkspaceStoreGet, next: { id: string; p
   }
   flushActiveEditor();
   if (get().focusedWorkspace()?.fileContents[outgoing.activeFilePath]?.dirty) {
-    void get().saveActiveFile();
+    void get().saveActiveFile({ implicit: true });
   }
 }
 

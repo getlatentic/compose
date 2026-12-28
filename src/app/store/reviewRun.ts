@@ -49,6 +49,8 @@ async function readClosedNotes(workspace: Workspace): Promise<NoteTexts> {
  * conversation says it did, and its own proposal replaces them once it lands.
  */
 export async function startReviewRun({ set, get, workspace, runId, editGuard, feedback }: ReviewRunStart): Promise<ReviewRun> {
+  // The agent reads the files, so it must find what is on screen in them.
+  await get().saveAllDirtyBuffers();
   const waiting =
     editGuard === "clone" ? waitingProposals(workspace, await readClosedNotes(workspace)) : NO_WAITING_PROPOSALS;
   return {
