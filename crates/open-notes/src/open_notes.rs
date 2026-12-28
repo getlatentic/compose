@@ -98,7 +98,16 @@ impl<H: Host> OpenNotes<H> {
     /// view keeps it.
     pub fn discard(&self, note: NoteId, view: ViewId) {
         let Some(open) = self.0.note(note) else { return };
-        locked(&open.live).detach(view);
+        let is_last = {
+            let mut live = locked(&open.live);
+            live.detach(view);
+            !live.has_views()
+        };
+        let NoteState { is_asking, is_gone, .. } = open.state();
+        if is_last && is_asking && !is_gone {
+            // A save may have put this text in the file before it was asked.
+            self.resolve(note, Choice::Theirs);
+        }
         let _turn = locked(&open.file_turn);
         self.0.drop_unseen(&open);
     }
@@ -213,6 +222,7 @@ impl<H: Host> OpenNotes<H> {
         drop(turns);
         for (note, before) in notes.iter().zip(&before) {
             self.0.tell_state(note, before);
+            self.0.let_go_if_gone(note);
         }
         done
     }
@@ -297,6 +307,13 @@ impl<H: Host> Shared<H> {
         };
         if is_kept {
             self.drop_unseen(note);
+        }
+    }
+
+    /// The file may go when no view is left to close the note.
+    pub(crate) fn let_go_if_gone(&self, note: &Note) {
+        if note.place().is_gone {
+            self.let_go(note);
         }
     }
 

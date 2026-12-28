@@ -568,3 +568,42 @@ fn typing_in_a_folder_that_takes_no_files_is_on_the_disk() {
     let names: Vec<_> = fs::read_dir(&desk.folder).unwrap().map(|entry| entry.unwrap().file_name()).collect();
     assert_eq!(names, ["a.md"], "nothing is left among the user's notes");
 }
+
+#[test]
+fn closing_a_question_without_saving_puts_their_text_back_when_a_save_took_its_place() {
+    let desk = Desk::new(NEVER);
+    let path = desk.write("a.md", "one\n");
+    let opened = desk.open(&path);
+    desk.type_at(&opened, 0, "my ");
+    desk.write("a.md", "their one\n");
+    // The save finds it, with no word of it before.
+    desk.notes.save(opened.note);
+    assert!(desk.notes.state(opened.note).unwrap().is_asking);
+    desk.notes.discard(opened.note, opened.view);
+    assert_eq!(text(&path), "their one\n");
+    assert_eq!(desk.notes.state(opened.note), None);
+    assert_eq!(drafts(&desk), [""; 0]);
+}
+
+#[test]
+fn a_question_nobody_sees_is_handed_over_when_its_file_goes() {
+    for is_ours in [true, false] {
+        let desk = Desk::new(NEVER);
+        let path = desk.write("a.md", "one\n");
+        let opened = desk.open(&path);
+        desk.type_at(&opened, 0, "my ");
+        desk.write("a.md", "their one\n");
+        desk.notes.file_changed(&path);
+        desk.notes.close(opened.note, opened.view);
+        assert!(desk.notes.state(opened.note).is_some(), "it is still to be answered");
+        if is_ours {
+            desk.notes.removing(&path, || fs::remove_file(&path)).unwrap();
+        } else {
+            fs::remove_file(&path).unwrap();
+            desk.notes.file_changed(&path);
+        }
+        assert_eq!(locked(&desk.heard.0).left, ["my one\n"]);
+        desk.write("a.md", "new\n");
+        assert_eq!(desk.open(&path).snapshot.body, "new\n");
+    }
+}

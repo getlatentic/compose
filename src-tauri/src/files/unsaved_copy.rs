@@ -34,6 +34,9 @@ fn keep_beside(note: &Path, label: &str, content: &[u8]) -> Result<PathBuf, File
         .file_name()
         .and_then(|name| name.to_str())
         .ok_or_else(|| FileError::from(format!("{} has no file name", note.display())))?;
+    if let Some(drive) = missing_drive(note) {
+        return Err(FileError::from(format!("{} is not there", drive.display())));
+    }
     let home = home_folder();
     let folders = note.ancestors().skip(1).chain(home.as_deref()).filter(|folder| folder.is_dir());
     let mut failed = FileError::from(format!("no folder is left for {}", note.display()));
@@ -44,6 +47,14 @@ fn keep_beside(note: &Path, label: &str, content: &[u8]) -> Result<PathBuf, File
         }
     }
     Err(failed)
+}
+
+/// The drive the note is on, when it is not connected. The text waits for it:
+/// nobody would look for it in another place.
+fn missing_drive(note: &Path) -> Option<PathBuf> {
+    let name = note.strip_prefix("/Volumes").ok()?.components().next()?;
+    let drive = Path::new("/Volumes").join(name);
+    (!drive.exists()).then_some(drive)
 }
 
 fn home_folder() -> Option<PathBuf> {
@@ -172,6 +183,11 @@ mod tests {
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).expect("mode");
         kept.expect("copy");
         assert_eq!(names(dir.path()), ["Locked", "Plan (unsaved changes).md"]);
+    }
+
+    #[test]
+    fn the_text_of_a_note_on_a_drive_not_connected_waits_for_it() {
+        assert!(keep_unsaved(Path::new("/Volumes/No such drive 7f3a/Plan.md"), "mine").is_err());
     }
 
     #[test]

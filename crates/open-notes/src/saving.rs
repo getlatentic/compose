@@ -142,6 +142,7 @@ impl<H: Host> Shared<H> {
         }
         drop(turn);
         self.tell_state(&note, &before);
+        self.let_go_if_gone(&note);
         if note.state().is_unsaved && !is_gone {
             self.save_soon(&note);
         }
