@@ -13,7 +13,7 @@ describe("creating", () => {
     await app.page.getByRole("menuitem", { name: /New note/ }).click();
 
     await expect.poll(() => app.list()).toEqual(["Alpha.md", "untitled-1.md"]);
-    await expect(app.row("untitled-1.md").isVisible()).resolves.toBe(true);
+    await expect.poll(() => app.row("untitled-1.md").isVisible()).toBe(true);
     expect(await app.read("Alpha.md")).toBe("# Alpha\n");
   });
 
@@ -26,7 +26,7 @@ describe("creating", () => {
     await modal(app.page).getByRole("button", { name: /^(Create|OK|Add|New folder)$/ }).click();
 
     await expect.poll(() => app.list()).toEqual(["Alpha.md", "Projects"]);
-    expect(await app.row("Projects").isVisible()).toBe(true);
+    await expect.poll(() => app.row("Projects").isVisible()).toBe(true);
   });
 });
 
@@ -44,9 +44,9 @@ describe("renaming", () => {
 
     await expect.poll(() => app.list()).toEqual(["Beta.md", "Other.md"]);
     expect(await app.read("Beta.md")).toBe("# Alpha\n\nbody\n");
-    expect(await app.row("Beta.md").isVisible()).toBe(true);
-    expect(await app.row("Alpha.md").count()).toBe(0);
-    expect(await app.page.getByRole("tab", { name: "Beta.md" }).isVisible()).toBe(true);
+    await expect.poll(() => app.row("Beta.md").isVisible()).toBe(true);
+    await expect.poll(() => app.row("Alpha.md").count()).toBe(0);
+    await expect.poll(() => app.page.getByRole("tab", { name: "Beta.md" }).isVisible()).toBe(true);
   });
 
   it("renames when only the letter case changes (note.md to Note.md)", async () => {
@@ -57,8 +57,8 @@ describe("renaming", () => {
     // `list` reads directory entries, so a rename that kept the old case would show here.
     await expect.poll(() => app.list()).toEqual(["Note.md"]);
     expect(await app.read("Note.md")).toBe("keep me\n");
-    expect(await app.row("Note.md").isVisible()).toBe(true);
-    expect(await app.row("note.md").count()).toBe(0);
+    await expect.poll(() => app.row("Note.md").isVisible()).toBe(true);
+    await expect.poll(() => app.row("note.md").count()).toBe(0);
   });
 
   it("refuses a rename onto another note and changes nothing", async () => {
@@ -85,8 +85,8 @@ describe("deleting", () => {
     await confirmDelete(app, "Alpha.md", "Delete");
 
     await expect.poll(() => app.list()).toEqual(["Keep.md"]);
-    expect(await app.row("Alpha.md").count()).toBe(0);
-    expect(await app.row("Keep.md").isVisible()).toBe(true);
+    await expect.poll(() => app.row("Alpha.md").count()).toBe(0);
+    await expect.poll(() => app.row("Keep.md").isVisible()).toBe(true);
     const trashed = await app.trashed();
     expect(trashed).toHaveLength(1);
     expect(trashed[0]).toMatch(/-Alpha\.md$/);
@@ -98,7 +98,7 @@ describe("deleting", () => {
     await confirmDelete(app, "Docs", "Delete folder");
 
     await expect.poll(() => app.list()).toEqual(["Keep.md"]);
-    expect(await app.row("Docs").count()).toBe(0);
+    await expect.poll(() => app.row("Docs").count()).toBe(0);
     expect((await app.trashed()).some((name) => name.endsWith("-Docs"))).toBe(true);
   });
 
