@@ -13,7 +13,7 @@ interface E2eWindow {
 
 export interface LaunchOptions {
   /** Notes to create in the throwaway workspace, by relative path. */
-  files?: Record<string, string>;
+  files?: Record<string, string | Uint8Array>;
   /** Empty folders to create. */
   folders?: string[];
   /** The page to open: the main window, or the quick-note window. */
@@ -118,7 +118,7 @@ export class ComposeApp {
     return (await readdir(join(this.workspaceDir, relative))).sort();
   }
 
-  async write(relative: string, content: string): Promise<void> {
+  async write(relative: string, content: string | Uint8Array): Promise<void> {
     await mkdir(dirname(join(this.workspaceDir, relative)), { recursive: true });
     await writeFile(join(this.workspaceDir, relative), content);
   }

@@ -1,7 +1,7 @@
 //! Text that is not valid UTF-8, read as what it most likely is.
 
 use chardetng::{EncodingDetector, Iso2022JpDetection, Utf8Detection};
-use encoding_rs::{Encoding, UTF_8};
+use encoding_rs::{Encoding, UTF_16BE, UTF_16LE, UTF_8};
 
 /// Text, and how it was read.
 #[derive(Debug, PartialEq, Eq)]
@@ -29,6 +29,14 @@ pub fn decode(bytes: &[u8]) -> Option<Decoded> {
     let mut detector = EncodingDetector::new(Iso2022JpDetection::Deny);
     detector.feed(bytes, true);
     Some(read_as(detector.guess(None, Utf8Detection::Deny), bytes))
+}
+
+/// `bytes` read as the encoding `name`, or `None` when there is no such
+/// encoding or the bytes are not text in it.
+pub fn decode_as(name: &str, bytes: &[u8]) -> Option<Decoded> {
+    let encoding = Encoding::for_label(name.as_bytes())?;
+    let zero_is_text = encoding == UTF_16LE || encoding == UTF_16BE;
+    (zero_is_text || !bytes.contains(&0)).then(|| read_as(encoding, bytes))
 }
 
 fn read_as(encoding: &'static Encoding, bytes: &[u8]) -> Decoded {

@@ -153,6 +153,7 @@ select {
 @include meta.load-css("editor-shell");
 @include meta.load-css("large-document");
 @include meta.load-css("selection-composer");
+@include meta.load-css("encoding-banner");
 @include meta.load-css("welcome");
 @include meta.load-css("chat-messages");
 @include meta.load-css("markdown-preview");

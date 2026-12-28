@@ -22,6 +22,9 @@ const UNGUARDED_BY_DESIGN: Record<string, string> = {
     "the entry points (`externalList`, `externalSaveTabs`) guard; the rest are " +
     "reachable only once an external file exists, which the browser preview " +
     "never has",
+  "textEncodingClient.ts":
+    "reachable only once a file was refused as not UTF-8, which the browser " +
+    "preview's in-memory notes never are",
 };
 
 /** Every module in this folder: a client added later is checked without anyone listing it. */

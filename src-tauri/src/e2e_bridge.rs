@@ -80,6 +80,8 @@ bridge_commands![
     crate::files::move_folder::workspace_move_folder,
     crate::files::workspace_list_versions,
     crate::files::workspace_read_file,
+    crate::text_encoding::text_read_other_encoding,
+    crate::text_encoding::text_convert_to_utf8,
     crate::files::workspace_rename_file,
     crate::files::workspace_restore_version,
     crate::files::workspace_scan,
@@ -160,6 +162,7 @@ fn build_app(profile: &Path) -> Result<App<MockRuntime>, String> {
     builder()
         .manage(registry)
         .manage(metadata)
+        .manage(crate::external::ExternalFilesRegistry::default())
         .manage(QuickNoteImages(profile.join("data").join("quick-notes")))
         .manage(crate::clipboard::ClipboardHistory::default())
         .manage(crate::files::watcher::WatcherManager::default())

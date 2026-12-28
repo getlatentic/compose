@@ -58,6 +58,11 @@ export function EditorRegion() {
     const workspace = selectFocusedWorkspace(state);
     return Boolean(workspace?.activeFilePath) && state.largeFiles[largeFileKey(workspace!.id, workspace!.activeFilePath)] !== undefined;
   });
+  // Shown converted and read-only, so it has no mode, properties or unsaved state.
+  const activeFileIsNotUtf8 = useWorkspaceStore((state) => {
+    const workspace = selectFocusedWorkspace(state);
+    return workspace ? state.notUtf8Files.includes(largeFileKey(workspace.id, workspace.activeFilePath)) : false;
+  });
   const fileCount = useWorkspaceStore((state) => selectActiveWorkspace(state)?.files.length ?? 0);
   // The first scan hasn't landed yet (idle/loading) — render blank, not the
   // empty-folder card, so a fresh open doesn't flash "empty" before its files
@@ -231,7 +236,7 @@ export function EditorRegion() {
           />
         </div>
       )}
-      {activeFileExists && !activeFileIsLarge ? <DocumentStatusBar /> : null}
+      {activeFileExists && !activeFileIsLarge && !activeFileIsNotUtf8 ? <DocumentStatusBar /> : null}
     </main>
   );
 }

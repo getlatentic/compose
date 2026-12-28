@@ -9,7 +9,7 @@ import { CommentsPanel } from "../comments/CommentsPanel";
 import { useConfirm } from "../dialogs/ConfirmProvider";
 import { VersionHistory } from "../history/VersionHistory";
 import { DocumentEditor } from "./DocumentEditor";
-import { NotUtf8Notice } from "./NotUtf8Notice";
+import { OtherEncodingDocument } from "./OtherEncodingDocument";
 import { EMPTY_COMMENTS } from "./useShownDocument";
 
 /**
@@ -117,15 +117,13 @@ export function ActiveDocument() {
   // is, so leaving focus mode brings the panel back.
   const focusMode = useUiStore((state) => state.focusMode);
   const { loaded, inConflict, notUtf8 } = useActiveBuffer(filePath);
-  const ensureActiveBuffer = useWorkspaceStore((state) => state.ensureActiveBuffer);
-  const tryAgain = useCallback(() => void ensureActiveBuffer(), [ensureActiveBuffer]);
 
   const [historyOpen, setHistoryOpen] = useState(false);
   const showHistory = useCallback(() => setHistoryOpen(true), []);
   const closeHistory = useCallback(() => setHistoryOpen(false), []);
   const restored = useCallback(() => void reloadActiveFile(), [reloadActiveFile]);
 
-  if (!loaded) return notUtf8 ? <NotUtf8Notice onTryAgain={tryAgain} /> : <LoadingNote />;
+  if (!loaded) return notUtf8 ? <OtherEncodingDocument key={`${activeWorkspaceId}\n${filePath}`} /> : <LoadingNote />;
 
   const showComments = commentsOpen && commentsEnabled && !focusMode;
   return (

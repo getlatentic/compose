@@ -44,6 +44,7 @@ pub mod quit;
 pub mod review;
 mod system;
 mod system_fonts;
+mod text_encoding;
 mod workspace;
 
 #[cfg(target_os = "macos")]
@@ -162,6 +163,8 @@ pub fn run() {
             files::move_folder::workspace_move_folder,
             files::workspace_list_versions,
             files::workspace_read_file,
+            text_encoding::text_read_other_encoding,
+            text_encoding::text_convert_to_utf8,
             paged::paged_open,
             paged::paged_window,
             paged::paged_window_from,
