@@ -1,3 +1,4 @@
+use notify::event::ModifyKind;
 use notify::{Event, EventKind, RecursiveMode, Watcher};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -278,15 +279,15 @@ fn run_watcher_loop<R: tauri::Runtime>(
                         WatcherEventPayload::control("rescan", workspace_id),
                     );
                 }
+                let renamed = matches!(event.kind, EventKind::Modify(ModifyKind::Name(_)));
                 if let Some(kind) = classify_event_kind(&event.kind) {
                     for path in event.paths {
                         if path == root {
-                            // An event on the root itself: a removal is fatal,
-                            // and a rename-away arrives as a mere Modify(Name) —
-                            // so verify the root is still there at its watched
-                            // path. Gone either way → re-establish (the monitor
-                            // loop waits out a missing root).
-                            if kind == "removed" || !root.exists() {
+                            // The root itself went away: re-establish (the monitor
+                            // loop waits out a missing root). A rename can be
+                            // reported after the root is back at its path, so
+                            // finding it there does not show nothing was missed.
+                            if kind == "removed" || renamed || !root.exists() {
                                 flush_pending(workspace_id, root, app, &mut pending);
                                 return LoopOutcome::StreamBroken;
                             }
