@@ -16,6 +16,7 @@ struct Heard {
     states: Vec<NoteState>,
     saved: Vec<String>,
     replaced: Vec<String>,
+    left: Vec<String>,
 }
 
 #[derive(Clone, Default)]
@@ -36,6 +37,13 @@ impl Host for Listener {
     }
     fn replaced(&self, _: &Path, text: &[u8]) {
         locked(&self.0).replaced.push(String::from_utf8_lossy(text).into_owned());
+    }
+    fn left(&self, _: &Path, text: &str) -> io::Result<()> {
+        locked(&self.0).left.push(text.to_owned());
+        Ok(())
+    }
+    fn may_read(&self, path: &Path) -> bool {
+        path.metadata().is_ok_and(|file| file.len() < 100_000)
     }
 }
 
@@ -349,7 +357,7 @@ fn loses_nothing_when_both_write_at_once() {
         scope.spawn(|| {
             for mark in 0..150 {
                 let read = text(&path);
-                let found = file::replace(&path, &format!("{read}T{mark}\n")).unwrap();
+                let found = file::replace(&path, &format!("{read}T{mark}\n")).unwrap().unwrap();
                 let found = String::from_utf8(found).unwrap();
                 locked(&overwritten).extend((0..150).filter(|mark| {
                     let typed = format!("M{mark}\n");
@@ -410,4 +418,99 @@ fn a_change_with_no_event_is_found() {
     fs::write(&path, "two\n").unwrap();
     desk.notes.look_at_files();
     assert_eq!(desk.notes.text(opened.note).unwrap(), "two\n");
+}
+
+/// The texts Compose keeps beside the notes, for a crash.
+fn drafts(desk: &Desk) -> Vec<String> {
+    let entries = fs::read_dir(&desk.folder).unwrap().map(|entry| entry.unwrap().path());
+    entries.filter(|path| path.to_string_lossy().contains(file::BESIDE)).map(|path| text(&path)).collect()
+}
+
+#[test]
+fn a_new_file_where_a_closed_note_was_deleted_is_another_note() {
+    let desk = Desk::new(NEVER);
+    let path = desk.write("Untitled.md", "old\n");
+    let opened = desk.open(&path);
+    desk.notes.removing(&path, || fs::remove_file(&path)).unwrap();
+    desk.type_at(&opened, 0, "late ");
+    desk.notes.close(opened.note, opened.view);
+    desk.write("Untitled.md", "new\n");
+    let new = desk.open(&path);
+    assert_eq!((new.snapshot.body.as_str(), new.state), ("new\n", NoteState::default()));
+    assert_eq!(locked(&desk.heard.0).left, ["late old\n"]);
+    assert_eq!(drafts(&desk), [""; 0]);
+}
+
+#[test]
+fn discarded_typing_is_not_saved_by_a_save_that_waits() {
+    let desk = Desk::new(SOON);
+    let path = desk.write("a.md", "one\n");
+    let opened = desk.open(&path);
+    desk.type_at(&opened, 0, "x");
+    desk.notes.discard(opened.note, opened.view);
+    std::thread::sleep(SOON.longest * 2);
+    assert_eq!(text(&path), "one\n");
+}
+
+#[test]
+fn typing_that_cannot_go_in_the_file_is_on_the_disk() {
+    let desk = Desk::new(SOON);
+    let path = desk.write("a.md", "one\n");
+    let opened = desk.open(&path);
+    desk.type_at(&opened, 0, "my ");
+    desk.write("a.md", "their one\n");
+    desk.notes.file_changed(&path);
+    assert!(desk.notes.state(opened.note).unwrap().is_asking);
+    desk.type_at(&opened, 0, "more of ");
+    eventually(|| drafts(&desk) == ["more of my one\n"]);
+    desk.notes.resolve(opened.note, Choice::Mine);
+    assert_eq!(text(&path), "more of my one\n");
+    assert_eq!(drafts(&desk), [""; 0]);
+
+    desk.notes.removing(&path, || fs::remove_file(&path)).unwrap();
+    desk.type_at(&opened, 0, "still ");
+    eventually(|| drafts(&desk) == ["still more of my one\n"]);
+    assert_eq!(desk.notes.save_all().len(), 1);
+    desk.notes.is_kept(&path);
+    assert_eq!(drafts(&desk), [""; 0]);
+}
+
+#[test]
+fn typing_leaves_no_draft_while_it_can_be_saved() {
+    let desk = Desk::new(NEVER);
+    let path = desk.write("a.md", "one\n");
+    let opened = desk.open(&path);
+    desk.type_at(&opened, 0, "x");
+    desk.notes.look_at_files();
+    desk.notes.save(opened.note);
+    assert_eq!(drafts(&desk), [""; 0]);
+}
+
+#[test]
+fn a_note_goes_where_its_file_went_when_the_move_failed_later() {
+    let desk = Desk::new(NEVER);
+    let path = desk.write("a.md", "one\n");
+    let to = desk.folder.join("b.md");
+    let opened = desk.open(&path);
+    let moved = desk.notes.moving(&path, &to, || {
+        fs::rename(&path, &to).unwrap();
+        Err::<(), _>("no history")
+    });
+    assert_eq!(moved, Err("no history"));
+    desk.type_at(&opened, 0, "x");
+    desk.notes.save(opened.note);
+    assert_eq!(text(&to), "xone\n");
+    assert!(!path.exists());
+}
+
+#[test]
+fn a_file_that_grew_too_large_is_left_alone_until_a_save() {
+    let desk = Desk::new(NEVER);
+    let path = desk.write("a.md", "one\n");
+    let opened = desk.open(&path);
+    let large = "line\n".repeat(50_000);
+    fs::write(&path, &large).unwrap();
+    desk.notes.file_changed(&path);
+    assert_eq!(desk.notes.text(opened.note).unwrap(), "one\n");
+    assert_eq!(desk.notes.state(opened.note), Some(NoteState::default()));
 }

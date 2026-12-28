@@ -179,3 +179,73 @@ fn a_file_outside_every_folder_opens_with_the_images_beside_it() {
     commands::live_note_open(file, window, app.state(), app.state(), app.state()).unwrap();
     assert!(app.asset_protocol_scope().is_allowed(&image));
 }
+
+#[test]
+fn a_note_renamed_in_letter_case_alone_stays_one_note() {
+    let desk = desk();
+    let path = desk.write("plan.md", "one\n");
+    let opened = desk.live.open("main", &path).unwrap();
+    let to = desk.folder.join("Plan.md");
+    desk.live.moving(&path, &to, || std::fs::rename(&path, &to)).unwrap();
+    assert_eq!(desk.live.open("main", &to).unwrap().note, opened.note);
+    desk.type_first(&opened, "x");
+    desk.live.notes.save(opened.note);
+    assert_eq!(std::fs::read_to_string(&to).unwrap(), "xone\n");
+    assert_eq!((desk.versions(0, "Plan.md"), desk.versions(0, "plan.md")), (1, 0));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_to_a_note_elsewhere_has_a_history_and_moves_alone() {
+    let desk = desk();
+    let elsewhere = TempDir::new().unwrap();
+    let file = elsewhere.path().canonicalize().unwrap().join("real.md");
+    std::fs::write(&file, "one\n").unwrap();
+    let link = desk.folder.join("link.md");
+    std::os::unix::fs::symlink(&file, &link).unwrap();
+    let opened = desk.live.open("main", &link).unwrap();
+    desk.type_first(&opened, "x");
+    desk.live.notes.save(opened.note);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "xone\n");
+    assert_eq!(desk.versions(0, "link.md"), 1);
+
+    let moved = desk.folder.join("moved.md");
+    desk.live.moving(&link, &moved, || std::fs::rename(&link, &moved)).unwrap();
+    desk.type_first(&desk.live.open("main", &moved).unwrap(), "y");
+    desk.live.notes.save(opened.note);
+    assert!(moved.is_symlink());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "yxone\n");
+    assert_eq!((desk.versions(0, "link.md"), desk.versions(0, "moved.md")), (1, 1));
+}
+
+#[test]
+fn a_text_goes_beside_the_note_when_its_history_fails() {
+    let desk = desk();
+    let path = desk.write("a.md", "one\n");
+    let keeping = Keeping::failing();
+    keeping.replaced(&path, b"theirs").unwrap();
+    assert_eq!(std::fs::read_to_string(desk.folder.join("a (replaced).md")).unwrap(), "theirs");
+}
+
+#[test]
+fn typing_a_crash_left_of_a_deleted_note_is_in_a_file_one_can_see() {
+    let desk = desk();
+    let path = desk.write("a.md", "one\n");
+    desk.write(".gone.md.compose-1", "typed\n");
+    desk.live.open("main", &path).unwrap();
+    assert_eq!(std::fs::read_to_string(desk.folder.join("gone (unsaved changes).md")).unwrap(), "typed\n");
+}
+
+#[test]
+fn what_a_crash_left_a_moment_ago_is_taken_later() {
+    let desk = desk();
+    let path = desk.write("a.md", "one\n");
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let young = desk.write(&format!(".a.md.compose-{now}"), "typed\n");
+    desk.live.open("main", &path).unwrap();
+    assert!(young.exists());
+    std::fs::rename(&young, desk.folder.join(".a.md.compose-1")).unwrap();
+    desk.live.open("main", &path).unwrap();
+    assert!(!desk.folder.join(".a.md.compose-1").exists());
+    assert_eq!(desk.versions(0, "a.md"), 1);
+}

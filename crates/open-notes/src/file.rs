@@ -12,17 +12,32 @@ pub(crate) const BESIDE: &str = ".compose-";
 
 /// Puts `text` in the file at `note` and gives what the file had at that very
 /// moment, which another program may have written since it was last read.
+/// `None` when that cannot be read: it stays beside the note, where
+/// [`take_leftovers`](crate::take_leftovers) finds it.
 /// Fails with `NotFound`, and makes no file, when there is none.
-pub(crate) fn replace(note: &Path, text: &str) -> io::Result<Vec<u8>> {
+pub(crate) fn replace(note: &Path, text: &str) -> io::Result<Option<Vec<u8>>> {
     let permissions = fs::metadata(note)?.permissions();
     let beside = path_beside(note)?;
-    let replaced = write_new(&beside, text, Some(permissions)).and_then(|()| swap(&beside, note));
-    let replaced = replaced.and_then(|()| fs::read(&beside));
-    // After a swap this is the old text, which the caller has now.
-    let removed = fs::remove_file(&beside);
-    let replaced = replaced?;
-    removed?;
-    Ok(replaced)
+    if let Err(error) = write_new(&beside, text, Some(permissions)).and_then(|()| swap(&beside, note)) {
+        // It has our own text, which the caller has too.
+        let _ = fs::remove_file(&beside);
+        return Err(error);
+    }
+    let Ok(replaced) = fs::read(&beside) else { return Ok(None) };
+    // One that stays is found as a leftover.
+    let _ = fs::remove_file(&beside);
+    Ok(Some(replaced))
+}
+
+/// Puts `text` in a file beside `note`, to be found as a leftover if Compose
+/// stops before it is removed.
+pub(crate) fn keep_draft(note: &Path, text: &str) -> io::Result<PathBuf> {
+    let permissions = fs::metadata(note).ok().map(|note| note.permissions());
+    let draft = path_beside(note)?;
+    write_new(&draft, text, permissions).inspect_err(|_| {
+        let _ = fs::remove_file(&draft);
+    })?;
+    Ok(draft)
 }
 
 /// Makes the file at `note`, and its folder, for a note whose file is gone.
@@ -82,11 +97,13 @@ fn swap(beside: &Path, note: &Path) -> io::Result<()> {
 }
 
 /// Some network drives cannot swap. A write by another program between the
-/// first step and the second is lost.
+/// first step and the last is lost. Both texts are on the disk at every step.
 fn swap_in_steps(beside: &Path, note: &Path) -> io::Result<()> {
-    let old = fs::read(note)?;
-    fs::rename(beside, note)?;
-    fs::write(beside, old)
+    let old = path_beside(note)?;
+    fs::copy(note, &old).and_then(|_| fs::rename(beside, note)).inspect_err(|_| {
+        let _ = fs::remove_file(&old);
+    })?;
+    fs::rename(old, beside)
 }
 
 #[cfg(test)]
@@ -105,7 +122,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let note = dir.path().join("Ìwé.md");
         fs::write(&note, "old").unwrap();
-        assert_eq!(replace(&note, "new").unwrap(), b"old");
+        assert_eq!(replace(&note, "new").unwrap().unwrap(), b"old");
         assert_eq!(fs::read_to_string(&note).unwrap(), "new");
         assert_eq!(names(dir.path()), ["Ìwé.md"]);
     }
@@ -121,6 +138,22 @@ mod tests {
         assert_eq!(fs::read_to_string(&beside).unwrap(), "old");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn leaves_what_it_cannot_read_beside_the_note() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let note = dir.path().join("a.md");
+        fs::write(&note, "theirs").unwrap();
+        fs::set_permissions(&note, fs::Permissions::from_mode(0o200)).unwrap();
+        assert_eq!(replace(&note, "mine").unwrap(), None);
+        let left = names(dir.path()).into_iter().find(|name| name.contains(BESIDE)).unwrap();
+        for (path, text) in [(dir.path().join(left), "theirs"), (note, "mine")] {
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+            assert_eq!(fs::read_to_string(path).unwrap(), text);
+        }
+    }
+
     #[test]
     fn makes_no_file_for_a_note_that_is_gone() {
         let dir = tempfile::tempdir().unwrap();
@@ -134,7 +167,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let note = dir.path().join("ẹ".repeat(84) + ".md");
         fs::write(&note, "old").unwrap();
-        assert_eq!(replace(&note, "new").unwrap(), b"old");
+        assert_eq!(replace(&note, "new").unwrap().unwrap(), b"old");
     }
 
     #[cfg(unix)]

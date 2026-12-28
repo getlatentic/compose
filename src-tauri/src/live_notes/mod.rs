@@ -15,7 +15,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Runtime};
 
 use crate::document_kind::DocumentKind;
-use crate::files::{read_at, unsaved_copy, FileError};
+use crate::files::{icloud, read_at, too_large_to_hold, unsaved_copy, FileError};
 use keeping::Keeping;
 
 /// Tells a window what happened to a note it shows.
@@ -76,6 +76,7 @@ impl LiveNotes {
 
     fn open(&self, label: &str, path: &Path) -> Result<Opened, FileError> {
         self.clear_leftovers(path);
+        self.keeping.known_as(path);
         let opened = self.notes.open(path, |path| read_at(path).map(|file| file.content))?;
         locked(&self.views).entry(label.to_owned()).or_default().push((opened.note, opened.view));
         Ok(opened)
@@ -129,7 +130,11 @@ impl LiveNotes {
 
     /// Runs `work`, which moves the file or folder `from` to `to`.
     pub fn moving<T, E>(&self, from: &Path, to: &Path, work: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
-        self.notes.moving(&real(from), &real(to), work)
+        // Not what a link leads to: the link itself moves. And on a disk that takes
+        // them for one name, `Plan.md` is not to be found as the `plan.md` it was.
+        let done = self.notes.moving(&in_real_folder(from), &in_real_folder(to), work)?;
+        self.keeping.known_as(to);
+        Ok(done)
     }
 
     /// Saves every note before Compose ends. What cannot be saved goes in a new
@@ -137,22 +142,25 @@ impl LiveNotes {
     pub fn save_for_quit(&self) {
         self.quitting.call_once(|| {
             for (path, text) in self.notes.save_all() {
-                if let Err(error) = unsaved_copy::keep_unsaved(&path, &text) {
-                    eprintln!("live note: could not keep what was typed in {}: {error}", path.display());
+                match unsaved_copy::keep_unsaved(&path, &text) {
+                    Ok(()) => self.notes.is_kept(&path),
+                    Err(error) => eprintln!("live note: could not keep what was typed in {}: {error}", path.display()),
                 }
             }
         });
     }
 
-    /// Once for each folder: a save under way has a file there too.
+    /// Until a folder has none left: one of a crash a moment ago is taken later.
     fn clear_leftovers(&self, note: &Path) {
         let Some(folder) = note.parent().map(real) else { return };
-        if !locked(&self.cleared).insert(folder.clone()) {
+        if locked(&self.cleared).contains(&folder) {
             return;
         }
-        let keep = |note: &Path, text: &[u8]| self.keeping.replaced(note, text).map_err(|error| std::io::Error::other(error.to_string()));
-        if let Err(error) = open_notes::take_leftovers(&folder, keep) {
-            eprintln!("live note: could not clear {}: {error}", folder.display());
+        let keep = |note: &Path, text: &[u8]| self.keeping.left(note, text).map_err(|error| std::io::Error::other(error.to_string()));
+        match open_notes::take_leftovers(&folder, keep) {
+            Ok(true) => _ = locked(&self.cleared).insert(folder),
+            Ok(false) => {}
+            Err(error) => eprintln!("live note: could not clear {}: {error}", folder.display()),
         }
     }
 }
@@ -193,14 +201,29 @@ impl Host for InApp {
             eprintln!("live note: could not keep what {} had: {error}", path.display());
         }
     }
+
+    fn left(&self, path: &Path, text: &str) -> std::io::Result<()> {
+        unsaved_copy::keep_unsaved(path, text).map_err(|error| std::io::Error::other(error.to_string()))
+    }
+
+    /// Reading one that is only in iCloud would wait for the download, and so
+    /// would every save of the note.
+    fn may_read(&self, path: &Path) -> bool {
+        too_large_to_hold(path).is_none() && !icloud::is_dataless(path)
+    }
 }
 
 /// The path an open note is known by. One that is to be made has a real folder.
 fn real(path: &Path) -> PathBuf {
-    path.canonicalize().unwrap_or_else(|_| match (path.parent(), path.file_name()) {
+    path.canonicalize().unwrap_or_else(|_| in_real_folder(path))
+}
+
+/// `path` by its own name, whatever is there, in the folder's real place.
+fn in_real_folder(path: &Path) -> PathBuf {
+    match (path.parent(), path.file_name()) {
         (Some(folder), Some(name)) if !folder.as_os_str().is_empty() => real(folder).join(name),
         _ => path.to_owned(),
-    })
+    }
 }
 
 fn locked<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {

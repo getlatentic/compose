@@ -50,6 +50,10 @@ pub(crate) struct Place {
     pub(crate) path: PathBuf,
     pub(crate) is_gone: bool,
     pub(crate) error: Option<String>,
+    /// Has the text while it cannot go in the file, in case Compose stops.
+    pub(crate) draft: Option<PathBuf>,
+    /// The user wants none of its text: nothing more is saved.
+    pub(crate) is_dropped: bool,
 }
 
 impl Note {
@@ -57,7 +61,7 @@ impl Note {
         Self {
             id,
             file_turn: Mutex::default(),
-            place: Mutex::new(Place { path, is_gone: false, error: None }),
+            place: Mutex::new(Place { path, is_gone: false, error: None, draft: None, is_dropped: false }),
             live: Mutex::new(LiveNote::open(format, text)),
             saver: Saver::default(),
         }
