@@ -2,6 +2,7 @@ import { EditorState } from "@codemirror/state";
 import { fileText, keepLineEndings, parseFrontmatter } from "@latentic/live-markdown";
 
 import type { Workspace, WorkspaceDocumentSuggestion, WorkspaceRewriteSuggestion } from "../../app/workspace/types";
+import { editorText } from "../../lib/editor/editorText";
 import type { SandboxFile } from "../../lib/ipc/harnessRunClient";
 import { fileReviewOf, rewriteRecord } from "./reviewRecord";
 import { liveEdits, type FileReview } from "./liveEdits";
@@ -43,7 +44,7 @@ function hasDecisions(suggestion: WorkspaceRewriteSuggestion): boolean {
 function rewriteContent(suggestion: WorkspaceRewriteSuggestion, live: string | undefined): string | null {
   if (suggestion.originalText === null || suggestion.newText === null) return null;
   const decided = hasDecisions(suggestion);
-  if (!decided && (live === undefined || live === suggestion.originalText)) return suggestion.newText;
+  if (!decided && (live === undefined || editorText(live) === editorText(suggestion.originalText))) return suggestion.newText;
   if (live === undefined) return null;
   const { body } = parseFrontmatter(live);
   if (!live.endsWith(body)) return decided ? null : suggestion.newText;

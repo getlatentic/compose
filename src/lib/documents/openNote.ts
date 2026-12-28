@@ -2,6 +2,7 @@ import { ChangeSet } from "@codemirror/state";
 import { SharedDocument } from "@latentic/live-markdown";
 import { textChange } from "@latentic/live-markdown/codemirror/core/textDiff";
 
+import { editorText } from "../editor/editorText";
 import type { KeptText, LiveNote, NoteNews, NoteState } from "../ipc/liveNotesClient";
 
 /** How long the text may be ahead of what the page is told, as one types. */
@@ -33,6 +34,8 @@ export class OpenNote {
   private isFromOutside = false;
   private isDiscarded = false;
   private isOpen = false;
+  /** The app could not be told of the last typing. */
+  private hasFailed = false;
   private telling: ReturnType<typeof setTimeout> | undefined;
 
   /** `onChange` is told at once how the note stands, and soon what is typed. */
@@ -53,15 +56,27 @@ export class OpenNote {
         },
         (state) => this.stands(state),
       );
-    this.document = new SharedDocument({ view, start, push, since, listen }, { onHead: () => this.refresh(), onError });
+    this.document = new SharedDocument({ view, start, push, since, listen }, {
+      onHead: () => this.refresh(),
+      onError: (error) => {
+        this.hasFailed = true;
+        onError(error);
+      },
+    });
     // It is read, and goes on in step, before an editor shows it.
     this.document.stateFor({}, () => []);
     this.isOpen = true;
   }
 
-  /** The whole text of the file, with what is typed so far. */
+  /** The front matter, as it is in {@link content}. */
+  get head(): string {
+    return editorText(this.document.head);
+  }
+
+  /** The whole text of the file, with what is typed so far, and "\n" for every
+   *  line break. The app keeps the ones the file has. */
   get content(): string {
-    return this.document.head + this.document.body;
+    return this.head + this.document.body;
   }
 
   get state(): NoteState {
@@ -75,7 +90,8 @@ export class OpenNote {
   /** Closing it now would not put its text in its file. */
   get isStuck(): boolean {
     const { isAsking, isGone, error } = this.standing;
-    return isAsking || (this.isUnsaved && (isGone || error !== null));
+    const isUnsent = this.hasFailed && !this.document.isSettled;
+    return isAsking || isUnsent || (this.isUnsaved && (isGone || error !== null));
   }
 
   /** Tells at once what is typed so far. */
@@ -98,7 +114,7 @@ export class OpenNote {
 
   /** Changes a stretch of {@link content} below the front matter. */
   replace({ from, to, insert }: { from: number; to: number; insert: string }): void {
-    const { length } = this.document.head;
+    const { length } = this.head;
     this.document.edit({ from: from - length, to: to - length, insert });
     this.refresh();
   }
@@ -143,9 +159,10 @@ export class OpenNote {
       return null;
     }
     const { error } = await this.save();
+    const { isSettled } = this.document;
     this.document.close();
     await this.live.close();
-    return error;
+    return error ?? (isSettled ? null : "the last of what you typed did not reach the app");
   }
 
   private stands(state: NoteState): void {

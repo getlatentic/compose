@@ -274,7 +274,7 @@ export function acceptWorkspaceSuggestion(
   const mapper = new PositionMapper(note.content);
   const from = mapper.byteToCodeUnit(range.start);
   // The front matter is changed in the properties, not as text.
-  if (mapper.sliceByByteRange(range) !== originalText || from < note.document.head.length) {
+  if (mapper.sliceByByteRange(range) !== originalText || from < note.head.length) {
     return stale("Source changed since this edit was suggested.");
   }
   const changed = shiftWorkspaceComments(workspace, filePath, [{ range, text: replacement }], timestamp);

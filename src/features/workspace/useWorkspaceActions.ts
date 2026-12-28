@@ -11,7 +11,7 @@ import {
   importFolderFromPicker,
   type ImportedFile,
 } from "../../lib/workspace/folderImport";
-import { stuckNotes } from "../../lib/workspace/unsavedBuffers";
+import { stuckBuffers } from "../../lib/workspace/unsavedBuffers";
 import { useConfirm } from "../dialogs/ConfirmProvider";
 import { useWorkspaceStore } from "../../app/workspaceStore";
 import { showAddedWorkspace } from "./showAddedWorkspace";
@@ -142,7 +142,7 @@ export function useWorkspaceActions(): WorkspaceActions {
     const workspace = useWorkspaceStore
       .getState()
       .workspaces.find((item) => item.id === workspaceId);
-    const stuck = workspace ? stuckNotes(workspace) : [];
+    const stuck = workspace ? stuckBuffers(workspace) : [];
     if (workspace && stuck.length > 0) {
       const confirmed = await confirm({
         title: "Remove workspace with unsaved changes?",
@@ -155,7 +155,7 @@ export function useWorkspaceActions(): WorkspaceActions {
       if (!confirmed) {
         return;
       }
-      for (const note of stuck) note.discard();
+      for (const { note } of stuck) note?.discard();
     }
     try {
       const list = await removeWorkspace(workspaceId);

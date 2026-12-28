@@ -40,7 +40,7 @@ function workspaceWithFiles(path: string, files: string[]): Workspace {
 /** `path` open with this text, as far as the model reads a note. */
 function withNote(workspace: Workspace, path: string, content: string, head = ""): Workspace {
   const state = { isUnsaved: false, isAsking: false, isGone: false, error: null };
-  const note = { content, isUnsaved: false, state, document: { head } } as unknown as OpenNote;
+  const note = { content, isUnsaved: false, state, head } as unknown as OpenNote;
   return applyNote(workspace, path, note);
 }
 
