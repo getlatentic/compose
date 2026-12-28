@@ -1,6 +1,7 @@
 //! `compose` as a command to type: a link from a folder on the PATH to the
 //! program inside the app, made from Settings or `compose install-command`.
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -127,19 +128,16 @@ fn remove_links(dirs: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
     Ok(locked)
 }
 
-/// Run a shell `script` as an administrator, which macOS asks the person to
-/// allow. `path` reaches the script quoted, as `quoted form of (item 1)`.
-fn as_administrator(script: &str, path: &Path) -> Result<(), String> {
-    let apple = format!("do shell script {script} with administrator privileges");
-    let output = std::process::Command::new("/usr/bin/osascript")
-        .args(["-e", "on run argv", "-e", &apple, "-e", "end run"])
-        .arg(path)
-        .output()
-        .map_err(|error| format!("could not ask for permission: {error}"))?;
-    if output.status.success() {
-        return Ok(());
-    }
-    Err(format!("not allowed: {}", String::from_utf8_lossy(&output.stderr).trim()))
+/// Put a link to `$1` at `$2`.
+const MAKE_LINK: &str = r#"/bin/mkdir -p "${2%/*}" && /bin/ln -sfn "$1" "$2""#;
+const REMOVE_LINKS: &str = r#"/bin/rm "$@""#;
+
+#[cfg(target_os = "macos")]
+use super::administrator::run as as_administrator;
+
+#[cfg(not(target_os = "macos"))]
+fn as_administrator(_: &str, _: &'static str, _: &[&OsStr]) -> Result<(), String> {
+    Err("installing the command is only supported on macOS".to_owned())
 }
 
 fn this_program() -> Result<PathBuf, String> {
@@ -163,20 +161,23 @@ pub fn install() -> Result<PathBuf, String> {
         Ok(link) => Ok(link),
         Err(LinkError::Other(message)) => Err(message),
         Err(LinkError::NeedsAdmin) => {
-            check_free(&Path::new(LINK_DIR).join(NAME))?;
-            let script = format!("\"mkdir -p {LINK_DIR} && ln -sfn \" & quoted form of (item 1 of argv) & \" {LINK_DIR}/{NAME}\"");
-            as_administrator(&script, &program)?;
-            Ok(Path::new(LINK_DIR).join(NAME))
+            let link = Path::new(LINK_DIR).join(NAME);
+            check_free(&link)?;
+            let prompt = format!("Compose wants to add the \u{201c}{NAME}\u{201d} command to {LINK_DIR}.");
+            as_administrator(&prompt, MAKE_LINK, &[program.as_os_str(), link.as_os_str()])?;
+            Ok(link)
         }
     }
 }
 
 /// Take the command away again.
 pub fn remove() -> Result<(), String> {
-    for link in remove_links(&link_dirs())? {
-        as_administrator("\"rm \" & quoted form of (item 1 of argv)", &link)?;
+    let locked = remove_links(&link_dirs())?;
+    if locked.is_empty() {
+        return Ok(());
     }
-    Ok(())
+    let links: Vec<&OsStr> = locked.iter().map(|link| link.as_os_str()).collect();
+    as_administrator(&format!("Compose wants to remove the \u{201c}{NAME}\u{201d} command."), REMOVE_LINKS, &links)
 }
 
 /// What Settings shows about the command.
@@ -307,6 +308,22 @@ mod tests {
         std::fs::create_dir(&own).unwrap();
         std::fs::write(theirs.join(NAME), "#!/bin/sh").unwrap();
         assert!(matches!(link_without_asking(&[theirs, own], &program), Err(LinkError::Other(_))));
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn an_administrator_makes_the_folder_replaces_an_old_link_and_removes_it() {
+        use crate::cli::administrator::tests::run_without_permission;
+        let root = tempfile::tempdir().unwrap();
+        let (old, new) = (app(root.path(), "Old"), app(root.path(), "It's \"New\" $HOME"));
+        let link = root.path().join("not there yet/bin").join(NAME);
+        for program in [&old, &new] {
+            run_without_permission(MAKE_LINK, &[program.as_os_str(), link.as_os_str()]).unwrap();
+            assert_eq!(std::fs::read_link(&link).unwrap(), *program);
+        }
+        run_without_permission(REMOVE_LINKS, &[link.as_os_str()]).unwrap();
+        assert!(link.symlink_metadata().is_err());
+        assert!(new.exists());
     }
 
     #[test]
