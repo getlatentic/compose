@@ -30,7 +30,8 @@ function render(props: { composerHeight: number; messages: WorkspaceChatMessage[
       <ChatMessageList
         callbacks={callbacks}
         composerHeight={props.composerHeight}
-        contextFileLabel={null}
+        contextFile={null}
+        openFilePath=""
         messages={props.messages}
         onUseSuggestion={noop}
         runState="idle"
