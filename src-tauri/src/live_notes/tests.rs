@@ -258,13 +258,21 @@ fn typing_a_crash_left_is_in_a_file_beside_the_note_after_the_next_launch() {
     desk.type_first(&opened, "mine ");
     std::fs::write(&path, "theirs\n").unwrap();
     desk.live.file_changed(&path);
-    desk.live.notes.save(opened.note);
+    // The save that the typing waits for has been.
+    std::thread::sleep(SOON.longest * 4);
     let drafts = desk._dirs[1].path().join(DRAFTS);
     assert_eq!(open_notes::drafts_left(&drafts).unwrap().len(), 1);
 
-    let _next = LiveNotes::with(desk.app.handle(), SOON, drafts.clone());
+    // A crash ends the first run. Here it goes on, so the next has its own copy.
+    let left = desk._dirs[1].path().join("left");
+    std::fs::create_dir(&left).unwrap();
+    for draft in open_notes::drafts_left(&drafts).unwrap() {
+        // One may go as a newer takes its place.
+        let _ = std::fs::copy(&draft, left.join(draft.file_name().unwrap()));
+    }
+    let _next = LiveNotes::with(desk.app.handle(), SOON, left.clone());
     let end = std::time::Instant::now() + Duration::from_secs(5);
-    while !open_notes::drafts_left(&drafts).unwrap().is_empty() {
+    while !open_notes::drafts_left(&left).unwrap().is_empty() {
         assert!(std::time::Instant::now() < end);
         std::thread::sleep(Duration::from_millis(5));
     }
