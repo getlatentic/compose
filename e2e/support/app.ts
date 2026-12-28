@@ -8,7 +8,7 @@ import { nativeStub } from "./nativeStubs";
 import { TAURI_SHIM } from "./tauriShim";
 
 interface E2eWindow {
-  __e2e: { menuLabels(): string[]; chooseMenuItem(label: string): void };
+  __e2e: { emit(event: string, payload: unknown): void; menuLabels(): string[]; chooseMenuItem(label: string): void };
 }
 
 export interface LaunchOptions {
@@ -121,6 +121,13 @@ export class ComposeApp {
   async write(relative: string, content: string | Uint8Array): Promise<void> {
     await mkdir(dirname(join(this.workspaceDir, relative)), { recursive: true });
     await writeFile(join(this.workspaceDir, relative), content);
+  }
+
+  /** What the file watcher sends after another app saved `relativePath`; the bridge has no watcher. */
+  async reportChange(relativePath: string): Promise<void> {
+    const { mtimeMs } = await stat(join(this.workspaceDir, relativePath));
+    const payload = { workspaceId: this.workspaceId, kind: "modified", relativePath, lastModifiedMs: Math.floor(mtimeMs) };
+    await this.page.evaluate(([event, sent]) => (window as unknown as E2eWindow).__e2e.emit(event as string, sent), ["workspace_fs", payload]);
   }
 
   async close(): Promise<void> {

@@ -3,6 +3,7 @@ import { PaneTabs, type EditorTab, type TabArea } from "./PaneTabs";
 import { DocumentStatusBar } from "./DocumentStatusBar";
 import { LargeDocument } from "../large-document/LargeDocument";
 import { largeFileKey } from "../../app/store/internals";
+import { selectActiveRefusals } from "../../app/store/notUtf8";
 import { WELCOME_NOTE_CONTENT, WELCOME_NOTE_NAME } from "./welcomeNote";
 import { WorkspaceWelcome } from "../workspace/WorkspaceWelcome";
 import { MAC_TRAFFIC_LIGHTS_INSET } from "../workspace/WorkspaceSidebar";
@@ -59,10 +60,7 @@ export function EditorRegion() {
     return Boolean(workspace?.activeFilePath) && state.largeFiles[largeFileKey(workspace!.id, workspace!.activeFilePath)] !== undefined;
   });
   // Shown converted and read-only, so it has no mode, properties or unsaved state.
-  const activeFileIsNotUtf8 = useWorkspaceStore((state) => {
-    const workspace = selectFocusedWorkspace(state);
-    return workspace ? state.notUtf8Files.includes(largeFileKey(workspace.id, workspace.activeFilePath)) : false;
-  });
+  const activeFileIsNotUtf8 = useWorkspaceStore((state) => selectActiveRefusals(state) > 0);
   const fileCount = useWorkspaceStore((state) => selectActiveWorkspace(state)?.files.length ?? 0);
   // The first scan hasn't landed yet (idle/loading) — render blank, not the
   // empty-folder card, so a fresh open doesn't flash "empty" before its files

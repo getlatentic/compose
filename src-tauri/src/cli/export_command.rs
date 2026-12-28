@@ -159,7 +159,7 @@ mod tests {
         let dir = tempdir().unwrap();
         fs::write(dir.path().join("good.md"), "kept words").unwrap();
         fs::write(dir.path().join("latin.md"), b"Le caf\xe9 pr\xe9f\xe9r\xe9").unwrap();
-        fs::write(dir.path().join("image.md"), b"\xff\0").unwrap();
+        fs::write(dir.path().join("image.md"), b"\xff\0\0").unwrap();
         let out = dir.path().join("out.html");
 
         let written = run(&args(vec![dir.path().to_path_buf()], out.clone(), Format::Html), &MainThread::new(|_| Ok(())));

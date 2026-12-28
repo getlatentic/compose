@@ -20,7 +20,7 @@ function showExternalFile(path: string) {
   useWorkspaceStore.setState({
     workspaces: [workspace as never],
     focusedArea: "loose",
-    notUtf8Files: [largeFileKey("loose", path)],
+    notUtf8Files: { [largeFileKey("loose", path)]: 1 },
     ensureActiveBuffer,
   });
   render(<ActiveDocument />, { wrapper: ConfirmProvider });
@@ -56,6 +56,10 @@ it("offers the encoding in use even when it is not a common one", async () => {
 it("a file that is not text is read again on request", async () => {
   ipc.readOtherEncoding.mockRejectedValue(new FileNotUtf8Error());
   showExternalFile("/docs/image.md");
-  fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+  const tryAgain = await screen.findByRole("button", { name: "Try again" });
+  ensureActiveBuffer.mockClear();
+  fireEvent.click(tryAgain);
+  expect(ensureActiveBuffer).toHaveBeenCalledOnce();
+  useWorkspaceStore.setState({ notUtf8Files: { [largeFileKey("loose", "/docs/image.md")]: 2 } });
   await waitFor(() => expect(ipc.readOtherEncoding).toHaveBeenCalledTimes(2));
 });

@@ -16,7 +16,9 @@ import {
   scanFolders,
   scanWorkspace,
 } from "../../lib/ipc/filesClient";
+import { loadBufferIfMissing } from "./bufferLoader";
 import {
+  largeFileKey,
   updateWorkspace,
 } from "./internals";
 
@@ -116,7 +118,10 @@ export const createFsEventsSlice = (
       }));
     }
 
-    if (effect.type === "reloadFile") {
+    if (event.kind === "modified" && get().notUtf8Files[largeFileKey(workspaceId, event.relativePath)] !== undefined) {
+      // It has no buffer to reload: read it again, as it may be UTF-8 now.
+      await loadBufferIfMissing(set, get, workspaceId, event.relativePath);
+    } else if (effect.type === "reloadFile") {
       try {
         const fileBuffer = await readFileIpc(workspaceId, effect.relativePath);
         // Self-write guard (Zettlr does the same — see Zettlr PR #4760).

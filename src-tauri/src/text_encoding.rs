@@ -89,10 +89,12 @@ fn read_converted(absolute: &Path, encoding: Option<&str>) -> Result<ConvertedTe
 }
 
 fn convert(absolute: &Path, encoding: &str, expected_last_modified_ms: i64) -> Result<(String, WorkspaceWriteResult), FileError> {
-    let read = read_converted(absolute, Some(encoding))?;
-    if read.last_modified_ms != expected_last_modified_ms {
-        return Err(FileError::Conflict { latest_last_modified_ms: read.last_modified_ms });
+    // Before decoding: a changed file may not be text in the encoding shown.
+    let latest_last_modified_ms = mtime_ms(&std::fs::metadata(absolute)?)?;
+    if latest_last_modified_ms != expected_last_modified_ms {
+        return Err(FileError::Conflict { latest_last_modified_ms });
     }
+    let read = read_converted(absolute, Some(encoding))?;
     let written = write_at(absolute, &read.content, Some(expected_last_modified_ms))?;
     Ok((read.content, written))
 }
@@ -137,6 +139,9 @@ mod tests {
             assert!(matches!(refused, Err(FileError::Conflict { .. })), "{refused:?}");
         }
         assert_eq!(std::fs::read(&path).unwrap(), LATIN1);
+        std::fs::write(&path, b"\xff\xfea\0").unwrap();
+        let refused = convert(&path, shown.encoding, shown.last_modified_ms - 1);
+        assert!(matches!(refused, Err(FileError::Conflict { .. })), "{refused:?}");
     }
 
     #[test]

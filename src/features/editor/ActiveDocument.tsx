@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { selectFocusedWorkspace } from "../../app/store/activeWorkspace";
-import { largeFileKey } from "../../app/store/internals";
+import { selectActiveRefusals } from "../../app/store/notUtf8";
 import { useUiStore } from "../../app/store/uiStore";
 import { useWorkspaceStore } from "../../app/workspaceStore";
 import { documentCapabilities } from "../../app/workspace/documents";
@@ -73,10 +73,7 @@ function useActiveBuffer(filePath: string): { loaded: boolean; inConflict: boole
     const workspace = selectFocusedWorkspace(state);
     return Boolean(workspace?.activeFilePath && workspace.fileContents[workspace.activeFilePath]?.conflict);
   });
-  const notUtf8 = useWorkspaceStore((state) => {
-    const workspace = selectFocusedWorkspace(state);
-    return workspace ? state.notUtf8Files.includes(largeFileKey(workspace.id, filePath)) : false;
-  });
+  const notUtf8 = useWorkspaceStore((state) => selectActiveRefusals(state) > 0);
   const ensureActiveBuffer = useWorkspaceStore((state) => state.ensureActiveBuffer);
   useEffect(() => {
     if (filePath && !loaded) void ensureActiveBuffer();

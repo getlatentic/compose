@@ -76,6 +76,28 @@ describe("a note that is not UTF-8", () => {
     expect(await bytes(app, "Menu.md")).toEqual(theirs);
   });
 
+  it("is read afresh after a change made in another app, whatever its encoding is now", async () => {
+    const app = await launch({ files: { "Menu.md": CAFE } });
+    await open(app, "Menu.md");
+    await convertButton(app).waitFor();
+    await app.write("Menu.md", new Uint8Array([0xff, 0xfe, ...Buffer.from("Le thé\n", "utf16le")]));
+    await convertButton(app).click();
+    await expect.poll(() => shownText(app).innerText()).toContain("Le thé");
+    expect(await app.page.getByLabel("Read as").inputValue()).toBe("UTF-16LE");
+    await convertButton(app).click();
+    await expect.poll(() => app.read("Menu.md")).toBe("Le thé\n");
+  });
+
+  it("opens by itself once another app saves it as UTF-8", async () => {
+    const app = await launch({ files: { "Menu.md": CAFE } });
+    await open(app, "Menu.md");
+    await convertButton(app).waitFor();
+    await app.write("Menu.md", "Le thé, corrigé\n");
+    await app.reportChange("Menu.md");
+    await expect.poll(() => app.page.locator(".cm-content[contenteditable=true]").innerText()).toContain("Le thé, corrigé");
+    expect(await convertButton(app).count()).toBe(0);
+  });
+
   it("asks before converting when some characters would be lost", async () => {
     const damaged = new Uint8Array([...Buffer.from("Ọjọ́ dára púpọ̀ "), 0xe1, 0x0a]);
     const app = await launch({ files: { "Damaged.md": damaged } });
