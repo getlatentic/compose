@@ -35,7 +35,7 @@ const LOOSE = "/Users/me/Downloads/gone.md";
 function store(over: Record<string, unknown>) {
   let state = {
     largeFiles: {} as Record<string, number>,
-    notUtf8Files: [] as string[],
+    notUtf8Files: {} as Record<string, number>,
     focusedArea: "loose",
     workspaces: [
       {
@@ -134,7 +134,9 @@ describe("a file that is not UTF-8 text", () => {
     await loadBufferIfMissing(set, get, "ws", "old.md");
     expect(workspace().openFilePaths).toEqual(["old.md"]);
     expect(workspace().fileContents).toEqual({});
-    expect(notUtf8Files()).toEqual(["ws\nold.md"]);
+    expect(notUtf8Files()).toEqual({ "ws\nold.md": 1 });
+    await loadBufferIfMissing(set, get, "ws", "old.md");
+    expect(notUtf8Files()).toEqual({ "ws\nold.md": 2 });
     expect(toast.showErrorToast).not.toHaveBeenCalled();
   });
 
@@ -145,6 +147,6 @@ describe("a file that is not UTF-8 text", () => {
     ipc.readFile.mockResolvedValueOnce({ content: "caf\u00e9", lastModifiedMs: 2 });
     await loadBufferIfMissing(set, get, "ws", "old.md");
     expect(Object.keys(workspace().fileContents)).toEqual(["old.md"]);
-    expect(notUtf8Files()).toEqual([]);
+    expect(notUtf8Files()).toEqual({});
   });
 });

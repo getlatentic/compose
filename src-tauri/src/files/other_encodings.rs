@@ -1,7 +1,7 @@
 //! Text that is not valid UTF-8, read as what it most likely is.
 
 use chardetng::{EncodingDetector, Iso2022JpDetection, Utf8Detection};
-use encoding_rs::{Encoding, UTF_8};
+use encoding_rs::{Encoding, UTF_16BE, UTF_16LE, UTF_8};
 
 /// Text, and how it was read.
 #[derive(Debug, PartialEq, Eq)]
@@ -19,9 +19,9 @@ pub fn decode(bytes: &[u8]) -> Option<Decoded> {
     if let Some((encoding, _)) = Encoding::for_bom(bytes) {
         return Some(read_as(encoding, bytes));
     }
-    // No text encoding without a byte order mark holds a zero byte.
+    // UTF-16 is the only encoding whose text holds zero bytes.
     if bytes.contains(&0) {
-        return None;
+        return utf16_without_mark(bytes);
     }
     if is_mostly_utf8(bytes) {
         return Some(read_as(UTF_8, bytes));
@@ -29,6 +29,30 @@ pub fn decode(bytes: &[u8]) -> Option<Decoded> {
     let mut detector = EncodingDetector::new(Iso2022JpDetection::Deny);
     detector.feed(bytes, true);
     Some(read_as(detector.guess(None, Utf8Detection::Deny), bytes))
+}
+
+/// `bytes` read as the encoding `name`, or `None` when there is no such
+/// encoding or the bytes are not text in it.
+pub fn decode_as(name: &str, bytes: &[u8]) -> Option<Decoded> {
+    let encoding = Encoding::for_label(name.as_bytes())?;
+    let zero_is_text = encoding == UTF_16LE || encoding == UTF_16BE;
+    (zero_is_text || !bytes.contains(&0)).then(|| read_as(encoding, bytes))
+}
+
+/// UTF-16 text in either byte order, or `None` when the bytes are something
+/// else. A plain character's zero byte is its second in little-endian order
+/// and its first in big-endian. Other files hold control characters or
+/// impossible pairs when read this way.
+fn utf16_without_mark(bytes: &[u8]) -> Option<Decoded> {
+    let zeros_at = |position: usize| bytes.iter().skip(position).step_by(2).filter(|byte| **byte == 0).count();
+    let encoding = match (zeros_at(0), zeros_at(1)) {
+        (first, second) if second > 10 * first => UTF_16LE,
+        (first, second) if first > 10 * second => UTF_16BE,
+        _ => return None,
+    };
+    let decoded = read_as(encoding, bytes);
+    let is_text = !decoded.damaged && !decoded.text.chars().any(|c| c.is_control() && !matches!(c, '\t' | '\n' | '\r'));
+    is_text.then_some(decoded)
 }
 
 fn read_as(encoding: &'static Encoding, bytes: &[u8]) -> Decoded {
@@ -77,6 +101,15 @@ mod tests {
     }
 
     #[test]
+    fn utf16_without_a_byte_order_mark_is_recognised_either_way_round() {
+        let text = "Le café, déjà vu\n";
+        let little: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let big: Vec<u8> = text.encode_utf16().flat_map(u16::to_be_bytes).collect();
+        assert_eq!(text_and_encoding(&little), (text.to_owned(), "UTF-16LE"));
+        assert_eq!(text_and_encoding(&big), (text.to_owned(), "UTF-16BE"));
+    }
+
+    #[test]
     fn one_damaged_letter_does_not_spoil_the_other_letters_of_a_utf8_note() {
         let mut bytes = "Ọjọ́ dára púpọ̀ ".as_bytes().to_vec();
         bytes.push(0xe1);
@@ -86,6 +119,8 @@ mod tests {
 
     #[test]
     fn a_file_that_is_not_text_is_not_decoded() {
-        assert_eq!(decode(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"), None);
+        for bytes in [&b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"[..], b"\xff\0\0", b"\xff\0\0\0", b"\x00\xd8a\0", b"a\0\x01\0"] {
+            assert_eq!(decode(bytes), None, "{bytes:?}");
+        }
     }
 }

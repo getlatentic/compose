@@ -303,7 +303,7 @@ pub(crate) fn resolve_target(workspaces: &[(String, PathBuf)], raw: &Path) -> Op
     }
 }
 
-fn require_registered(registry: &ExternalFilesRegistry, path: &str) -> Result<(), FileError> {
+pub(crate) fn require_registered(registry: &ExternalFilesRegistry, path: &str) -> Result<(), FileError> {
     if registry.is_registered(path).map_err(FileError::from)? {
         return Ok(());
     }

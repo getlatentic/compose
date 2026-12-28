@@ -24,7 +24,7 @@
     "coverage:rust": "cd src-tauri && cargo llvm-cov --workspace --summary-only",
     "check": "pnpm build && pnpm lint:css && pnpm test && pnpm test:rust && pnpm lint:rust",
     "test:browser": "vitest run --config vitest.browser.config.ts",
-    "build:e2e-bridge": "cargo build -p compose --features e2e-bridge --bin e2e-bridge",
+    "build:e2e-bridge": "cargo build -p compose --features e2e-bridge --bin e2e-bridge --bin e2e-native",
     "test:e2e": "vitest run --config vitest.e2e.config.ts"
   },
   "dependencies": {

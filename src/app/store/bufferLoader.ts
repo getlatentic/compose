@@ -13,6 +13,11 @@ import { persistTabs } from "./persistence";
  *  read of the same file. */
 const loadingBuffers = new Set<string>();
 
+function without(files: Record<string, number>, key: string): Record<string, number> {
+  const { [key]: _removed, ...rest } = files;
+  return rest;
+}
+
 /** The single buffer loader: read a file's content into its buffer if it isn't
  *  loaded yet. `selectFile` uses it on a tab click; an editor effect uses it for
  *  every other path that points `activeFilePath` at an unread file — closing or
@@ -45,7 +50,7 @@ export async function loadBufferIfMissing(
       workspaces: updateWorkspace(state.workspaces, workspaceId, (item) =>
         applyFileBuffer(item, path, buffer),
       ),
-      notUtf8Files: state.notUtf8Files.filter((file) => file !== key),
+      notUtf8Files: without(state.notUtf8Files, key),
     }));
   } catch (error) {
     // Not a failure: the file is shown a window at a time, and its tab stays.
@@ -57,7 +62,7 @@ export async function loadBufferIfMissing(
     // The tab stays and says why it shows no text. Nothing is remembered that
     // stops the next read: the file may have been saved as UTF-8 since.
     if (error instanceof FileNotUtf8Error) {
-      set((state) => ({ notUtf8Files: [...state.notUtf8Files.filter((file) => file !== key), key] }));
+      set((state) => ({ notUtf8Files: { ...state.notUtf8Files, [key]: (state.notUtf8Files[key] ?? 0) + 1 } }));
       return;
     }
     // A tab whose file is GONE (deleted externally, stale restored tab) must

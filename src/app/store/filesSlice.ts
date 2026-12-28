@@ -89,5 +89,5 @@ export const createFilesSlice = (
     persistTabs(get().workspaces, workspace.id);
   },
   largeFiles: {},
-  notUtf8Files: [],
+  notUtf8Files: {},
 });
