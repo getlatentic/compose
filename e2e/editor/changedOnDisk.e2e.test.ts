@@ -53,8 +53,8 @@ describe("a note changed on disk while it has unsaved typing", () => {
 
   it("keeps the typing in the history when an earlier version is restored instead", async () => {
     const app = await typedWhileChanged("first ");
-    // The other program's text is not in the history yet, so "first " is newest.
-    await restore(app, 0);
+    // The other program's text is the newest version: it is in the file.
+    await restore(app, 1);
     await expect.poll(() => app.read("Doc.md")).toBe("base\nfirst ");
     await restore(app, 1);
     await expect.poll(() => app.read("Doc.md")).toBe("base\nfirst mine");
@@ -73,8 +73,10 @@ describe("a note changed on disk while it has unsaved typing", () => {
     await app.page.evaluate(() =>
       (window as unknown as { __e2e: { emit(event: string, payload: unknown): void } }).__e2e.emit("save-before-quit", null),
     );
-    await expect.poll(() => app.list()).toEqual(["Doc (unsaved changes).md", "Doc.md"]);
-    await expect.poll(() => app.read("Doc (unsaved changes).md")).toBe("base\nmine");
+    await expect.poll(() => app.calls.some(({ cmd }) => cmd === "quit_saved")).toBe(true);
+    await app.bridge.quit();
+    expect(await app.list()).toEqual(["Doc (unsaved changes).md", "Doc.md"]);
+    expect(await app.read("Doc (unsaved changes).md")).toBe("base\nmine");
     expect(await app.read("Doc.md")).toBe("theirs\n");
   });
 });

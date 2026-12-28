@@ -27,6 +27,8 @@ export class ComposeApp {
   workspaceId = "";
   /** What the Save dialog answers next: a path, or null for Cancel. */
   savePath: string | null = null;
+  /** Files the system asked Compose to open and it has not taken yet. */
+  private toOpen: string[] = [];
 
   private constructor(
     readonly page: Page,
@@ -56,6 +58,8 @@ export class ComposeApp {
     await bridge.mustCall("setup_complete_onboarding");
 
     await page.exposeFunction("__e2eInvoke", (cmd: string, args: Record<string, unknown>) => app.route(cmd, args));
+    // One that comes while the page loads or closes has nobody to hear it.
+    bridge.onEvent = (event, payload) => void app.emit(event, payload).catch(() => undefined);
     await page.addInitScript(TAURI_SHIM);
     await page.goto(`${baseUrl}/${options.entry ?? "index.html"}`);
     return app;
@@ -65,6 +69,7 @@ export class ComposeApp {
   private async route(cmd: string, args: Record<string, unknown>): Promise<{ ok: unknown } | { err: unknown }> {
     this.calls.push({ cmd, args });
     if (cmd === "plugin:dialog|save") return { ok: this.savePath };
+    if (cmd === "drain_pending_open_urls") return { ok: this.toOpen.splice(0) };
     if (cmd === "document_export_pdf") return exportPdfNatively(join(this.root, "profile"), args);
     const stub = nativeStub(cmd);
     if (stub) return { ok: stub(args) };
@@ -123,11 +128,23 @@ export class ComposeApp {
     await writeFile(join(this.workspaceDir, relative), content);
   }
 
-  /** What the file watcher sends after another app saved `relativePath`; the bridge has no watcher. */
+  /** Open a file as Finder does: `path` is in the run's own folder, beside the workspace. */
+  async openFromFinder(path: string): Promise<void> {
+    this.toOpen.push(join(this.root, path));
+    await this.emit("compose:open-external-file", null);
+  }
+
+  /** An event from the app to its window. */
+  private async emit(event: string, payload: unknown): Promise<void> {
+    await this.page.evaluate(([name, sent]) => (window as unknown as E2eWindow).__e2e.emit(name as string, sent), [event, payload]);
+  }
+
+  /** What the file watcher does after another app saved `relativePath`; the bridge has no watcher. */
   async reportChange(relativePath: string): Promise<void> {
     const { mtimeMs } = await stat(join(this.workspaceDir, relativePath));
     const payload = { workspaceId: this.workspaceId, kind: "modified", relativePath, lastModifiedMs: Math.floor(mtimeMs) };
-    await this.page.evaluate(([event, sent]) => (window as unknown as E2eWindow).__e2e.emit(event as string, sent), ["workspace_fs", payload]);
+    await this.bridge.mustCall("live_notes_look_at_files");
+    await this.emit("workspace_fs", payload);
   }
 
   async close(): Promise<void> {

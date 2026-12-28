@@ -28,14 +28,21 @@ export class Bridge {
   private readonly ready: Promise<void>;
   private failure: Error | null = null;
 
+  /** Told of each event the app sends its windows. */
+  onEvent: (event: string, payload: unknown) => void = () => {};
+
   constructor(profileDir: string) {
     this.child = spawn(bridgeBinaryPath(), [profileDir], { stdio: ["pipe", "pipe", "pipe"] });
     const lines = createInterface({ input: this.child.stdout });
     this.ready = new Promise<void>((resolve) => {
       lines.on("line", (line) => {
-        const message = JSON.parse(line) as { id?: number; ready?: boolean; ok?: unknown; err?: unknown };
+        const message = JSON.parse(line) as { id?: number; ready?: boolean; ok?: unknown; err?: unknown; event?: string; payload?: unknown };
         if (message.ready) {
           resolve();
+          return;
+        }
+        if (message.event !== undefined) {
+          this.onEvent(message.event, message.payload);
           return;
         }
         const entry = message.id === undefined ? undefined : this.pending.get(message.id);
@@ -76,6 +83,13 @@ export class Bridge {
   async hosts(cmd: string): Promise<boolean> {
     const reply = await this.call(cmd, {});
     return !("err" in reply && typeof reply.err === "string" && /not found/i.test(reply.err));
+  }
+
+  /** The app quits: its last work is done when this ends. */
+  async quit(): Promise<void> {
+    const ended = new Promise((resolve) => this.child.once("exit", resolve));
+    this.child.stdin.end();
+    await ended;
   }
 
   close(): void {
