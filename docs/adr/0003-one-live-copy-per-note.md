@@ -85,12 +85,14 @@ has to do it. It only applies an edit written against the newest text.
 
 - **Front matter.** The live copy alone decides where the body starts, and
   windows show the body they are given. A window that decided for itself could
-  put every edit in the wrong place.
+  put every edit in the wrong place. The place is found when the note opens and
+  then kept, so blank lines or fields typed at the top of the body stay there.
+  A new head reaches the windows as an update.
 - **Positions.** CodeMirror counts UTF-16 units and Rust counts bytes. The rope
   converts between them. Tests use Yoruba tone marks and emoji.
 - **Recent edits** are kept until every window has them, up to 8 MB. A window
-  further behind gets the whole text again, with its unsent edits put back. It
-  loses only its undo list for that note.
+  further behind gets the whole text again, and how many of its edits are in it, so
+  it puts back only the others. It loses only its undo list for that note.
 - **Letting go.** With no view left and nothing unsaved, the copy is dropped.
 - **Locks.** One lock for each note. It is never held while reading or writing
   a file or telling a window.
@@ -108,8 +110,14 @@ A save must not replace text it has not seen:
 1. Write the new text beside the note.
 2. Swap the two files in one step (`renamex_np` with `RENAME_SWAP`).
 3. Look at the file that came out. If it is the one we knew, delete it.
-4. If it is not, another app got there first. Treat it as an outside edit. When
-   it changed the same lines as we did, swap the files back and ask.
+4. If it is not, another app got there first. Put its text in version history,
+   and treat it as an outside edit. When it changed the same lines as we did,
+   the file keeps our text while Compose asks.
+
+One save runs at a time, and a file read is not trusted if a save overlapped it.
+The read may have the older text, which would look like another app undoing the
+newer. `start_reading` before the read lets the live copy tell, and it answers
+`ReadAgain`.
 
 Some network drives cannot swap. There the save checks and then replaces, as
 it does today. If Compose stops between steps 2 and 3, the old file is still
@@ -126,6 +134,8 @@ three texts: the one it last knew on disk, the new one on disk, and its own.
   right beside a changed line asks, because either could belong first.
 - **Same lines:** saving stops and Compose asks: keep mine, or use the other.
   The text not chosen goes into version history first.
+- **Changed again while Compose asks:** a change away from the lines in question
+  is in either answer. Any other new text takes the place of the one asked about.
 - **Deleted file:** autosave does not bring it back, as today. ⌘S does.
 - **Renamed in Compose:** the live copy moves with the file.
 
@@ -156,18 +166,15 @@ copy, the file and another app, with messages in any order.
 
 | Run | States | Result |
 | --- | --- | --- |
-| Two windows, one edit each, one outside edit | 332,031 | Holds |
-| One window, two edits, two outside edits | 44,675 | Holds |
+| Two windows, one edit each, one outside edit | 2,901,413 | Holds |
+| One window, two edits, two outside edits | 490,039 | Holds |
+| Same rules, but a read that a save overlapped is trusted | stopped at the fault | **A saved edit is undone** |
 | Same rules, but the save replaces as it does today | stopped at the fault | **An outside edit is lost** |
 | Live copy takes edits against an old version | stopped at the fault | **Fails**, as it should |
 
 What holds: no typed edit is lost, no outside edit is lost, no edit is applied
 twice, all windows have the same text in the same order, and once typing stops
 the windows and the file agree.
-
-A larger run (two windows, two edits each, one outside edit) reached 2.5
-million states without a fault, but was stopped before the end. It proves
-nothing.
 
 The model does not cover:
 

@@ -16,6 +16,7 @@ mod history;
 mod line_endings;
 mod merge;
 mod note;
+mod outside;
 #[cfg(test)]
 mod note_tests;
 #[cfg(test)]
@@ -29,4 +30,4 @@ mod random_windows;
 
 pub use edits::{BadEdits, Edits};
 pub use history::{Update, ViewId};
-pub use note::{Choice, LiveNote, Outside, Pushed, Saved, Saving, Snapshot};
+pub use note::{Choice, LiveNote, Outside, Pushed, Reading, Snapshot};

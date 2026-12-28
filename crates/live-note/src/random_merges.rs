@@ -95,7 +95,7 @@ fn changes_to_different_lines_both_stay_and_others_are_asked_about() {
             }
         }
         let mut note = edited(&original.concat(), &mine.text());
-        let outcome = note.outside(&theirs.text());
+        let outcome = note.found(&theirs.text());
         match expected(&original, &theirs, &mine) {
             _ if theirs.text() == original.concat() => assert_eq!(outcome, Outside::Same, "seed {seed}"),
             Some(both) => {
@@ -124,13 +124,13 @@ fn changes_to_different_lines_both_stay_and_others_are_asked_about() {
 #[test]
 fn the_same_change_made_twice_is_one_change() {
     let mut note = edited("a\nb\nc\nd\n", "a\nc\nx\nd!\n");
-    assert_eq!(note.outside("a\nc\nx\nd!\n"), Outside::Merged);
+    assert_eq!(note.found("a\nc\nx\nd!\n"), Outside::Merged);
     assert_eq!(note.to_save(), None, "the file has it");
     let mut note = edited("a\nb\nc\nd\n", "a\nc\nd!\n");
-    assert_eq!(note.outside("A\nc\nd\n"), Outside::Conflict, "one of the two changed more there");
+    assert_eq!(note.found("A\nc\nd\n"), Outside::Conflict, "one of the two changed more there");
     let mut note = edited("a\nb\nc\nd\n", "a\nc\nd!\n");
-    assert_eq!(note.outside("a\nc\nd\ne\n"), Outside::Conflict, "a line put in beside a change");
+    assert_eq!(note.found("a\nc\nd\ne\n"), Outside::Conflict, "a line put in beside a change");
     let mut note = edited("a\nb\nc\nd\n", "a\nc\nd\n");
-    assert_eq!(note.outside("a\nc\nD\n"), Outside::Merged);
+    assert_eq!(note.found("a\nc\nD\n"), Outside::Merged);
     assert_eq!(note.file_text(), "a\nc\nD\n");
 }

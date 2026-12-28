@@ -25,7 +25,7 @@ struct Hunk {
 /// What turns `mine` into a text with both changes to `ancestor`. `None` when
 /// they changed the same lines in different ways.
 pub(crate) fn merge(ancestor: &str, theirs: &str, mine: &str) -> Option<Vec<LineChange>> {
-    let [ancestor, theirs, mine] = [ancestor, theirs, mine].map(|text| text.split_inclusive('\n').collect::<Vec<_>>());
+    let [ancestor, theirs, mine] = [ancestor, theirs, mine].map(lines);
     let their_hunks = compare(&ancestor, &theirs);
     let my_hunks = compare(&ancestor, &mine);
     let mut changes = Vec::new();
@@ -45,6 +45,29 @@ pub(crate) fn merge(ancestor: &str, theirs: &str, mine: &str) -> Option<Vec<Line
         changes.push(LineChange { lines: start..start + their_hunk.old.len(), insert: new_lines.concat() });
     }
     Some(changes)
+}
+
+/// Whether no place of `ancestor` changed in both, not even in the same way.
+pub(crate) fn changed_apart(ancestor: &str, a: &str, b: &str) -> bool {
+    let [ancestor, a, b] = [ancestor, a, b].map(lines);
+    let others = compare(&ancestor, &b);
+    compare(&ancestor, &a).iter().all(|hunk| !others.iter().any(|other| same_place(&hunk.old, &other.old)))
+}
+
+/// The lines both texts have, by their number in each.
+pub(crate) fn same_lines(a: &str, b: &str) -> Vec<(usize, usize)> {
+    let [a, b] = [a, b].map(lines);
+    let deadline = Some(Instant::now() + LONGEST_COMPARISON);
+    capture_diff_slices_deadline(Algorithm::Myers, &a, &b, deadline)
+        .iter()
+        .map(|operation| operation.as_tag_tuple())
+        .filter(|(tag, ..)| *tag == DiffTag::Equal)
+        .flat_map(|(_, a, b)| a.zip(b))
+        .collect()
+}
+
+fn lines(text: &str) -> Vec<&str> {
+    text.split_inclusive('\n').collect()
 }
 
 /// Changes to neighbouring lines are to different places. Lines put in right

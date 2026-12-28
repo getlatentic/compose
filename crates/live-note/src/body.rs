@@ -6,7 +6,7 @@ use ropey::Rope;
 
 use crate::edits::{BadEdits, Edits, Replacement};
 use crate::line_endings::{Ending, LineEndings};
-use crate::merge::LineChange;
+use crate::merge::{same_lines, LineChange};
 
 /// Cloning shares the text, so keeping one to go back to costs nothing.
 #[derive(Debug, Clone)]
@@ -21,16 +21,16 @@ impl Body {
         Self { text: Rope::from(text), endings }
     }
 
+    pub(crate) fn is_empty(&self) -> bool {
+        self.text.len_chars() == 0
+    }
+
     pub(crate) fn text(&self) -> String {
         self.text.to_string()
     }
 
     pub(crate) fn file_text(&self) -> String {
         self.endings.write(&self.text)
-    }
-
-    pub(crate) fn same_text(&self, other: &Body) -> bool {
-        self.text == other.text
     }
 
     pub(crate) fn endings(&self) -> &LineEndings {
@@ -41,10 +41,27 @@ impl Body {
         self.endings = endings;
     }
 
-    /// New lines end this way from now on, and so do the lines that end in
-    /// the usual way now.
-    pub(crate) fn set_usual_ending(&mut self, usual: Ending) {
-        self.endings.usual = usual;
+    /// Ends each line that `theirs` has too the way it does there, and new lines
+    /// in its usual way.
+    pub(crate) fn take_endings(&mut self, theirs: &Body) {
+        if self.endings.are_all_the_same_as(&theirs.endings) {
+            return;
+        }
+        let was_usual = self.endings.usual;
+        let usual = theirs.endings.usual;
+        let mut breaks = self.endings.all(&self.text);
+        for (_, ending) in &mut breaks {
+            if *ending == was_usual {
+                *ending = usual;
+            }
+        }
+        let their_breaks = theirs.endings.all(&theirs.text);
+        for (mine, their) in same_lines(&self.text(), &theirs.text()) {
+            if let (Some(mine), Some(their)) = (breaks.get_mut(mine), their_breaks.get(their)) {
+                mine.1 = their.1;
+            }
+        }
+        self.endings = LineEndings::new(usual, breaks.into_iter());
     }
 
     /// Takes the edits whole, or leaves the text as it was.

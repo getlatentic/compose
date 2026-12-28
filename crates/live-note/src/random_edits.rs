@@ -23,15 +23,26 @@ fn typed(text: &str) -> Vec<Unit> {
     text.encode_utf16().map(|unit| if unit == 10 { Unit::Break(None) } else { Unit::Utf16(unit) }).collect()
 }
 
+/// With each break as the file has it when `usual` is given, and "\n" if not.
 fn text(units: &[Unit], usual: Option<&str>) -> String {
-    let units: Vec<u16> = units
-        .iter()
-        .flat_map(|unit| match unit {
-            Unit::Utf16(unit) => vec![*unit],
-            Unit::Break(ending) => usual.map_or("\n", |usual| ending.unwrap_or(usual)).encode_utf16().collect(),
-        })
-        .collect();
-    String::from_utf16(&units).expect("whole chars")
+    let mut text = Vec::new();
+    let mut after_cr = false;
+    for unit in units {
+        let ending = match (unit, usual) {
+            (Unit::Utf16(unit), _) => {
+                text.push(*unit);
+                after_cr = false;
+                continue;
+            }
+            (Unit::Break(_), None) => "\n",
+            // The two would be read as one break.
+            (Unit::Break(Some("\n")), Some("\r")) if after_cr => "\r",
+            (Unit::Break(ending), Some(usual)) => ending.unwrap_or(usual),
+        };
+        text.extend(ending.encode_utf16());
+        after_cr = ending == "\r";
+    }
+    String::from_utf16(&text).expect("whole chars")
 }
 
 fn edit(units: &mut Vec<Unit>, edits: &Edits) {
@@ -75,5 +86,22 @@ fn edits_that_do_not_fit_change_nothing() {
         assert!(note.push(view, 0, vec![bad]).is_err(), "{sent}");
         assert_eq!(note.snapshot(), before);
         assert!(!note.is_unsaved());
+    }
+}
+
+#[test]
+fn a_saved_note_opens_with_the_lines_it_was_saved_with() {
+    for seed in 0..300 {
+        let mut random = Random::new(seed);
+        let text: String = (0..12).map(|_| random.pick(&["a", "", "b"]).to_string() + random.pick(&["\n", "\r\n", "\r"])).collect();
+        let mut note = LiveNote::open(text);
+        let (view, _) = note.attach();
+        for version in 0..20 {
+            let body = note.snapshot().body;
+            note.push(view, version, vec![random.edits(&body)]).unwrap();
+            let body = note.snapshot().body;
+            let saved = note.file_text();
+            assert_eq!(LiveNote::open(saved.clone()).snapshot().body, body, "seed {seed}, edit {version}: {saved:?}");
+        }
     }
 }

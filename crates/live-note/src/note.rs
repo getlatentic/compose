@@ -6,32 +6,54 @@ use serde::Serialize;
 
 use crate::body::Body;
 use crate::edits::{BadEdits, Edits};
-use crate::head;
+use crate::head::{self, FileText};
 use crate::history::{History, Update, ViewId};
-use crate::line_endings::{Ending, LineEndings};
+use crate::line_endings::Ending;
 use crate::merge::{merge, LineChange};
+use crate::outside::{changed_apart, read_body, with_change, Change};
 
 #[derive(Debug)]
 pub struct LiveNote {
     head: String,
     body: Body,
     history: History,
-    /// The version each view is known to have.
-    views: BTreeMap<ViewId, u64>,
+    views: BTreeMap<ViewId, View>,
     next_view: u64,
-    /// The file's text, as last read or written.
-    file: String,
+    /// The file, as last read or written.
+    file: FileText,
+    writing: Option<Writing>,
     conflict: Option<Conflict>,
     /// Goes up with every change to what the file should hold.
     revision: u64,
     saved_revision: u64,
+    /// Goes up with every change to `file`. See [`Reading`].
+    file_version: u64,
 }
 
-/// Another program changed the lines changed here. `file` has its text.
+#[derive(Debug, Default, Clone, Copy)]
+struct View {
+    /// The version it is known to have.
+    seen: u64,
+    /// How many of its edits were taken.
+    taken: u64,
+}
+
+/// The text a save is putting in the file.
+#[derive(Debug)]
+struct Writing {
+    file: FileText,
+    revision: u64,
+}
+
+/// Another program changed the lines changed here.
 #[derive(Debug)]
 struct Conflict {
-    /// The file's text both changes started from.
-    ancestor: String,
+    theirs: FileText,
+    /// The text both changes started from. `None` when it could be one of two,
+    /// and then only the user can end the question.
+    ancestor: Option<FileText>,
+    /// A save put the text from here in the file, in place of `theirs`.
+    replaced: bool,
 }
 
 /// All a view needs to start, or to start again.
@@ -50,43 +72,31 @@ pub enum Pushed {
     Taken { version: u64 },
     /// Nothing was taken. The view moves its edits over these and pushes again.
     Behind { updates: Vec<Update> },
-    /// Nothing was taken, and the edits the view lacks are gone.
-    TooFarBehind { snapshot: Snapshot },
+    /// Nothing was taken, and the updates the view lacks are gone. `taken` is how
+    /// many edits it ever sent are in the snapshot: those it must not send again.
+    TooFarBehind { snapshot: Snapshot, taken: u64 },
 }
 
-/// What a change to the file meant.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A read of the file, from [`LiveNote::start_reading`]. A save, or another
+/// read, can change what is known of the file before it ends. Its text may then
+/// be the older one, which would look like another program undoing the newer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Reading {
+    file_version: u64,
+}
+
+/// What a text found in the file meant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outside {
-    /// The file has the text it was known to have.
+    /// It is the text the file was known to have.
     Same,
-    /// The change is in the live copy. The views have the versions after the one
-    /// before to be told of; there may be none, when only the head changed.
+    /// The change is in the live copy, and every view is to be told of it.
     Merged,
     /// The same lines changed here. Saving stops until [`LiveNote::resolve`].
     Conflict,
-}
-
-/// The text to write, from [`LiveNote::to_save`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Saving {
-    text: String,
-    revision: u64,
-}
-
-impl Saving {
-    pub fn text(&self) -> &str {
-        &self.text
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Saved {
-    /// The file has the text written. An edit another program made just before
-    /// is merged, and is saved next.
-    Done,
-    /// The write took the place of a change to the same lines. The file it
-    /// replaced goes back, and the user is asked.
-    PutBack,
+    /// Nothing can be told from it. Read the file again, after the save if one is
+    /// under way.
+    ReadAgain,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,30 +107,31 @@ pub enum Choice {
 
 impl LiveNote {
     pub fn open(file_text: String) -> Self {
-        let (head, body) = head::split(&file_text);
+        let file = FileText::read(file_text);
         Self {
-            head: head.to_owned(),
-            body: read_body(head, body),
+            head: file.head().to_owned(),
+            body: read_body(&file),
             history: History::default(),
             views: BTreeMap::new(),
             next_view: 1,
-            file: file_text,
+            file,
+            writing: None,
             conflict: None,
             revision: 0,
             saved_revision: 0,
+            file_version: 0,
         }
     }
 
-    /// The file's text, as last read or written.
     #[cfg(test)]
     pub(crate) fn known_file(&self) -> &str {
-        &self.file
+        self.file.text()
     }
 
     pub fn attach(&mut self) -> (ViewId, Snapshot) {
         let view = ViewId(self.next_view);
         self.next_view += 1;
-        self.views.insert(view, self.history.version());
+        self.views.insert(view, View { seen: self.history.version(), taken: 0 });
         (view, self.snapshot())
     }
 
@@ -131,7 +142,7 @@ impl LiveNote {
 
     /// Whether nothing would be lost by letting the live copy go.
     pub fn is_done(&self) -> bool {
-        self.views.is_empty() && !self.is_unsaved() && self.conflict.is_none()
+        self.views.is_empty() && !self.is_unsaved() && self.writing.is_none() && !self.is_asking()
     }
 
     pub fn snapshot(&self) -> Snapshot {
@@ -147,7 +158,10 @@ impl LiveNote {
         self.has_seen(view, version);
         match self.history.since(version) {
             Some(updates) => Pushed::Behind { updates },
-            None => Pushed::TooFarBehind { snapshot: self.snapshot() },
+            None => Pushed::TooFarBehind {
+                snapshot: self.snapshot(),
+                taken: self.views.get(&view).map_or(0, |view| view.taken),
+            },
         }
     }
 
@@ -161,25 +175,26 @@ impl LiveNote {
         for edit in &edits {
             body.apply(edit)?;
         }
-        if !edits.is_empty() {
-            self.body = body;
-            self.revision += 1;
-        }
         self.has_seen(view, version);
-        for edits in edits {
-            self.history.push(Update { by: Some(view), edits });
+        if let Some(view) = self.views.get_mut(&view) {
+            view.taken += edits.len() as u64;
         }
+        self.body = body;
+        for edits in edits {
+            self.record(Update { by: Some(view), edits, head: None });
+        }
+        self.part_head_from_body();
         Ok(Pushed::Taken { version: self.history.version() })
     }
 
-    /// Puts `head` in place of the front matter. The last one set wins.
+    /// Puts `head` in place of the front matter, and every view is to be told of
+    /// it. The last one set wins.
     pub fn set_head(&mut self, head: String) -> Result<(), BadEdits> {
         if !head::is_head(&head) {
             return Err(BadEdits);
         }
         if head != self.head {
-            self.head = head;
-            self.revision += 1;
+            self.change(Some(head), Vec::new());
         }
         Ok(())
     }
@@ -188,145 +203,157 @@ impl LiveNote {
         self.revision != self.saved_revision
     }
 
-    /// The text to write now. `None` when the file has it, and while the user is
-    /// asked which text to keep.
-    pub fn to_save(&mut self) -> Option<Saving> {
-        if self.conflict.is_some() || !self.is_unsaved() {
+    /// Whether the user is to say which text to keep.
+    pub fn is_asking(&self) -> bool {
+        self.conflict.is_some()
+    }
+
+    /// The text to write now. [`saved`](Self::saved) or
+    /// [`not_saved`](Self::not_saved) must follow it. `None` when the file has the
+    /// text, while another save is under way, and while the user is asked.
+    pub fn to_save(&mut self) -> Option<String> {
+        if self.is_asking() || self.writing.is_some() || !self.is_unsaved() {
             return None;
         }
-        let text = self.file_text();
-        if text == self.file {
+        let file = FileText::join(&self.head, &self.body.file_text());
+        if file == self.file {
             self.saved_revision = self.revision;
             return None;
         }
-        Some(Saving { text, revision: self.revision })
+        let text = file.text().to_owned();
+        self.writing = Some(Writing { file, revision: self.revision });
+        Some(text)
     }
 
-    /// `saving` is in the file, in place of `replaced`.
-    pub fn saved(&mut self, saving: Saving, replaced: &str) -> Saved {
-        // The user may have been asked while the text was being written. It must
-        // not stay in the file then, whatever it replaced.
-        let asked = self.conflict.is_some();
-        if self.outside(replaced) == Outside::Conflict || asked {
-            return Saved::PutBack;
-        }
-        self.saved_revision = saving.revision;
-        self.file = saving.text;
-        Saved::Done
-    }
-
-    /// Another program left the file with `file_text`.
-    pub fn outside(&mut self, file_text: &str) -> Outside {
-        if file_text == self.file {
+    /// The text to save is in the file, in place of `replaced`. When that is not
+    /// the text the file was known to have, another program had just written it.
+    /// The answer says what that meant, and the caller puts `replaced` in the
+    /// history, as the file does not have it now.
+    pub fn saved(&mut self, replaced: String) -> Outside {
+        let Some(Writing { file, revision }) = self.writing.take() else { return Outside::ReadAgain };
+        let before = std::mem::replace(&mut self.file, file);
+        self.file_version += 1;
+        self.saved_revision = revision;
+        if replaced == before.text() || replaced == self.file.text() {
             return Outside::Same;
         }
-        // While the user is asked, a newer text takes the place of the one they
-        // were asked about, and is compared from where both began.
+        let theirs = before.later(replaced);
+        if self.take_change(&before, &theirs) {
+            return Outside::Merged;
+        }
+        self.conflict = Some(Conflict { theirs, ancestor: Some(before), replaced: true });
+        Outside::Conflict
+    }
+
+    /// The save failed, and the file has the text it had.
+    pub fn not_saved(&mut self) {
+        self.writing = None;
+    }
+
+    /// To be called before the file is read for [`outside`](Self::outside).
+    pub fn start_reading(&self) -> Reading {
+        Reading { file_version: self.file_version }
+    }
+
+    /// `text` was in the file.
+    pub fn outside(&mut self, reading: Reading, text: String) -> Outside {
+        if self.writing.is_some() || reading.file_version != self.file_version {
+            return Outside::ReadAgain;
+        }
+        if text == self.file.text() {
+            return Outside::Same;
+        }
+        let theirs = self.file.later(text);
+        let known = std::mem::replace(&mut self.file, theirs.clone());
+        self.file_version += 1;
         let ancestor = match self.conflict.take() {
-            Some(conflict) => conflict.ancestor,
-            None => self.file.clone(),
+            None => Some(known),
+            // A newer text takes the place of the one asked about, and is compared
+            // from where both changes began.
+            Some(asked) if !asked.replaced => asked.ancestor,
+            // The other program went on from the text saved here, or wrote its own
+            // again. A change away from the lines asked about is the first.
+            Some(asked) if changed_apart(&known, &theirs, &asked.theirs) => {
+                if self.take_change(&known, &theirs) {
+                    let with_both = with_change(&known, &theirs, &asked.theirs).expect("the changes are apart");
+                    self.conflict = Some(Conflict { theirs: with_both, ..asked });
+                    return Outside::Merged;
+                }
+                Some(known)
+            }
+            Some(_) => None,
         };
-        self.take_outside(&ancestor, file_text)
+        if ancestor.as_ref().is_some_and(|ancestor| self.take_change(ancestor, &theirs)) {
+            return Outside::Merged;
+        }
+        self.conflict = Some(Conflict { theirs, ancestor, replaced: false });
+        Outside::Conflict
     }
 
     /// The user chose which text to keep. Gives the other one, for the history.
     /// `None` when they were not asked.
     pub fn resolve(&mut self, choice: Choice) -> Option<String> {
-        self.conflict.take()?;
-        self.revision += 1;
-        match choice {
-            Choice::Mine => Some(self.file.clone()),
-            Choice::Theirs => {
-                let mine = self.file_text();
-                self.replace_all(&self.file.clone());
-                Some(mine)
-            }
+        let Conflict { theirs, .. } = self.conflict.take()?;
+        if choice == Choice::Mine {
+            self.revision += 1;
+            return Some(theirs.text().to_owned());
         }
+        let mine = self.file_text();
+        let new = read_body(&theirs);
+        let my_body = self.body.text();
+        // From `mine` itself, so there is nothing to disagree with.
+        let changes = merge(&my_body, &new.text(), &my_body).unwrap_or_default();
+        self.change(Some(theirs.head().to_owned()), changes);
+        self.body.set_endings(new.endings().clone());
+        Some(mine)
     }
 
-    fn take_outside(&mut self, ancestor: &str, theirs: &str) -> Outside {
-        self.file = theirs.to_owned();
+    /// Makes the change from `before` to `after` here too. `false`, with nothing
+    /// changed, when the same place changed here.
+    fn take_change(&mut self, before: &FileText, after: &FileText) -> bool {
+        let Some(Change { head, lines, theirs }) = Change::onto(before, after, &self.head, &self.body) else { return false };
+        self.change(Some(head), lines);
+        self.body.take_endings(&theirs);
+        true
+    }
+
+    /// A change no view has yet.
+    fn change(&mut self, head: Option<String>, lines: Vec<LineChange>) {
         self.revision += 1;
-        let before = SplitText::read(ancestor);
-        let after = SplitText::read(theirs);
-        let head = merged_head(&before.head, &after.head, &self.head);
-        let changes = merge(&before.body.text(), &after.body.text(), &self.body.text());
-        let (Some(head), Some(changes)) = (head, changes) else {
-            self.conflict = Some(Conflict { ancestor: ancestor.to_owned() });
-            return Outside::Conflict;
-        };
-        self.head = head;
-        self.change_lines(changes);
-        self.take_endings(before.body.endings(), &after.body);
-        Outside::Merged
-    }
-
-    fn replace_all(&mut self, file_text: &str) {
-        let new = SplitText::read(file_text);
-        let mine = self.body.text();
-        // Nothing changed here since `mine`, so there is nothing to disagree with.
-        let changes = merge(&mine, &new.body.text(), &mine).unwrap_or_default();
-        self.head = new.head;
-        self.change_lines(changes);
-        self.body.set_endings(new.body.endings().clone());
-    }
-
-    fn change_lines(&mut self, changes: Vec<LineChange>) {
-        if changes.is_empty() {
+        let head = head.filter(|head| *head != self.head);
+        if head.is_none() && lines.is_empty() {
             return;
         }
-        let edits = self.body.edits_for(changes);
+        let edits = self.body.edits_for(lines);
         self.body.apply(&edits).expect("edits made from the text fit it");
-        self.history.push(Update { by: None, edits });
+        self.head = head.clone().unwrap_or_else(|| self.head.clone());
+        self.record(Update { by: None, edits, head });
+        self.part_head_from_body();
     }
 
-    /// With edits here as well, a line another program added gets the usual
-    /// ending even if it had another.
-    fn take_endings(&mut self, before: &LineEndings, theirs: &Body) {
-        if self.body.same_text(theirs) {
-            self.body.set_endings(theirs.endings().clone());
-        } else if theirs.endings().usual != before.usual {
-            self.body.set_usual_ending(theirs.endings().usual);
+    fn record(&mut self, update: Update) {
+        self.revision += 1;
+        self.history.push(update);
+    }
+
+    /// Front matter at the very end of a file may have no line break after it. The
+    /// first text typed below must not run into it.
+    fn part_head_from_body(&mut self) {
+        if head::needs_break(&self.head) && !self.body.is_empty() {
+            let ending = Ending::of_head(&self.head).text();
+            self.change(Some(self.head.clone() + ending), Vec::new());
         }
     }
 
     fn has_seen(&mut self, view: ViewId, version: u64) {
-        if let Some(seen) = self.views.get_mut(&view) {
-            *seen = (*seen).max(version.min(self.history.version()));
+        if let Some(view) = self.views.get_mut(&view) {
+            view.seen = view.seen.max(version.min(self.history.version()));
         }
         self.forget_seen();
     }
 
     fn forget_seen(&mut self) {
-        let seen_by_all = self.views.values().min().copied();
+        let seen_by_all = self.views.values().map(|view| view.seen).min();
         self.history.forget_before(seen_by_all.unwrap_or(self.history.version()));
-    }
-}
-
-struct SplitText {
-    head: String,
-    body: Body,
-}
-
-impl SplitText {
-    fn read(file_text: &str) -> Self {
-        let (head, body) = head::split(file_text);
-        Self { head: head.to_owned(), body: read_body(head, body) }
-    }
-}
-
-/// A body with no line break of its own ends new lines as its head does.
-fn read_body(head: &str, body: &str) -> Body {
-    let usual = if head.contains("\r\n") { Ending::CrLf } else { Ending::Lf };
-    Body::read(body, usual)
-}
-
-fn merged_head(before: &str, theirs: &str, mine: &str) -> Option<String> {
-    if theirs == before || theirs == mine {
-        Some(mine.to_owned())
-    } else if mine == before {
-        Some(theirs.to_owned())
-    } else {
-        None
     }
 }

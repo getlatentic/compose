@@ -13,9 +13,19 @@ pub struct ViewId(pub(crate) u64);
 /// One edit the live copy took, which raised its version by one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Update {
-    /// The view it was typed in. `None` for another program's edit.
+    /// The view it was typed in. `None` when no view has it already: another
+    /// program's edit, or a new head.
     pub by: Option<ViewId>,
     pub edits: Edits,
+    /// The head from now on, when it changed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
+}
+
+impl Update {
+    fn size(&self) -> usize {
+        self.edits.size() + self.head.as_ref().map_or(0, String::len)
+    }
 }
 
 /// How much is kept for a view that falls behind. One further behind is sent
@@ -37,7 +47,7 @@ impl History {
 
     pub(crate) fn push(&mut self, update: Update) {
         self.version += 1;
-        self.size += update.edits.size();
+        self.size += update.size();
         self.recent.push_back(update);
         while self.size > MOST_KEPT {
             self.drop_oldest();
@@ -60,7 +70,7 @@ impl History {
 
     fn drop_oldest(&mut self) {
         if let Some(update) = self.recent.pop_front() {
-            self.size -= update.edits.size();
+            self.size -= update.size();
         }
     }
 }
@@ -72,7 +82,7 @@ mod tests {
 
     fn typed(length: usize) -> Update {
         let insert = "x".repeat(length);
-        Update { by: None, edits: Edits::new(0, vec![Replacement { from: 0, to: 0, insert }]) }
+        Update { by: None, edits: Edits::new(0, vec![Replacement { from: 0, to: 0, insert }]), head: None }
     }
 
     #[test]
