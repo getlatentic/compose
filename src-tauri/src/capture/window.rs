@@ -6,8 +6,9 @@
 use std::sync::Mutex;
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
+use super::placement::{self, Screen};
 use super::shortcut::View;
 
 pub(super) const LABEL: &str = "capture";
@@ -129,19 +130,21 @@ fn hide_and_return_focus(app: &AppHandle) {
     platform::return_focus();
 }
 
-/// Centred across the screen the pointer is on, a fifth of the way down — where
-/// the user is looking, whichever display that is.
+/// Where the user is looking, whichever display that is: see `placement`.
 fn place_where_the_pointer_is(window: &WebviewWindow) -> tauri::Result<()> {
-    let pointer = window.cursor_position()?;
-    let Some(monitor) = window.monitor_from_point(pointer.x, pointer.y)? else {
-        return window.center();
-    };
-    let area = monitor.work_area();
+    let screens: Vec<Screen> = window
+        .available_monitors()?
+        .iter()
+        .map(|monitor| Screen::new(*monitor.position(), *monitor.size(), monitor.work_area(), monitor.scale_factor()))
+        .collect();
+    let pointer_scale = window.primary_monitor()?.map_or(1.0, |primary| primary.scale_factor());
+    let pointer = window.cursor_position()?.to_logical(pointer_scale);
     // The size the user left it at, which may differ from the one it opened with.
-    let width = window.outer_size().map(|size| size.width as i32).unwrap_or((WIDTH * monitor.scale_factor()).round() as i32);
-    let x = area.position.x + (area.size.width as i32 - width) / 2;
-    let y = area.position.y + area.size.height as i32 / 5;
-    window.set_position(PhysicalPosition::new(x, y))
+    let width = window.outer_size()?.to_logical::<f64>(window.scale_factor()?).width;
+    match placement::beside_the_pointer(&screens, pointer, width) {
+        Some(position) => window.set_position(position),
+        None => window.center(),
+    }
 }
 
 #[cfg(target_os = "macos")]

@@ -9,6 +9,7 @@ mod images;
 pub mod notes;
 #[cfg(target_os = "macos")]
 mod panel;
+mod placement;
 mod shortcut;
 pub(crate) mod text;
 mod window;
