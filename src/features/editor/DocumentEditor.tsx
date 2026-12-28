@@ -27,7 +27,7 @@ export function DocumentEditor({ onShowVersionHistory }: { onShowVersionHistory?
   useMarkDocumentShown();
 
   if (note.plainText) {
-    return <PlainTextDocument note={note} fileActions={fileActions} exportDialog={exportDialog} />;
+    return <PlainTextDocument note={note} fileActions={fileActions} exportDialog={exportDialog} onChange={typeInPainted} />;
   }
   return <MarkdownDocument note={note} fileActions={fileActions} exportDialog={exportDialog} onChange={typeInPainted} />;
 }

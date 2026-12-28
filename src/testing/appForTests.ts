@@ -3,6 +3,7 @@ import { parseFrontmatter } from "@latentic/live-markdown";
 
 import type { KeptText, LiveNote, NoteNews, NoteState, PushedEdits } from "../lib/ipc/liveNotesClient";
 import { FileNotFoundError } from "../lib/workspace/fileErrors";
+import { isPlainTextPath } from "../lib/documents/documentKind";
 import type { TextFile } from "../lib/ipc/textEncodingClient";
 
 /**
@@ -20,8 +21,8 @@ const SAVED: NoteState = { isUnsaved: false, isAsking: false, isGone: false, err
 const keyOf = (file: TextFile): string => (file.kind === "external" ? file.path : `${file.workspaceId}/${file.relativePath}`);
 const isAt = (key: string, place: string): boolean => key === place || key.startsWith(`${place}/`);
 
-function split(content: string): { head: string; body: Text } {
-  const { body } = parseFrontmatter(content);
+function split(key: string, content: string): { head: string; body: Text } {
+  const body = isPlainTextPath(key) ? content : parseFrontmatter(content).body;
   return { head: content.slice(0, content.length - body.length), body: Text.of(body.split("\n")) };
 }
 
@@ -42,7 +43,7 @@ class NoteForTests {
     public key: string,
     content: string,
   ) {
-    ({ head: this.head, body: this.body } = split(content));
+    ({ head: this.head, body: this.body } = split(this.key, content));
     this.onDisk = content;
   }
 
@@ -57,7 +58,7 @@ class NoteForTests {
 
   /** Text no view has typed takes the place of what is here. */
   replace(content: string): void {
-    const next = split(content);
+    const next = split(this.key, content);
     const edits = ChangeSet.of({ from: 0, to: this.body.length, insert: next.body }, this.body.length);
     this.head = next.head;
     this.body = next.body;

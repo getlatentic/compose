@@ -87,6 +87,31 @@ describe("typing in the text a launch painted", () => {
     expect(app.files.get("ws/a.md")).toContain("two typed");
   });
 
+  it("is in the note once a save that came while it opened has ended", async () => {
+    const read = held();
+    app.reading = read.promise;
+    const opening = store().ensureActiveBuffer();
+    store().typeInPaintedFile("ws", "a.md", PAINTED.replace("two", "two typed"));
+    let hasSaved = false;
+    const saving = store().saveActiveFile().then(() => (hasSaved = true));
+    await settled();
+    expect(hasSaved).toBe(false);
+    read.release();
+    await Promise.all([opening, saving]);
+    expect(app.files.get("ws/a.md")).toContain("two typed");
+    expect(app.openings).toEqual(["ws/a.md"]);
+  });
+
+  it("goes in a plain-text file as it was typed, whatever it starts with", async () => {
+    await openWorkspaces({ files: { "a.txt": PAINTED }, open: [] });
+    const open = { ...workspace(), openFilePaths: ["a.txt"], activeFilePath: "a.txt" };
+    useWorkspaceStore.setState({ workspaces: [applyPaintedFile(open, "a.txt", PAINTED)] });
+    const typed = PAINTED.replace("draft", "done").replace("two", "2");
+    store().typeInPaintedFile("ws", "a.txt", typed);
+    await store().saveAllDirtyBuffers();
+    expect(app.files.get("ws/a.txt")).toBe(typed);
+  });
+
   it("changes nothing when there was none", async () => {
     await store().ensureActiveBuffer();
     await app.autosave();

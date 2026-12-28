@@ -44,16 +44,22 @@ describe("the plain-text editor", () => {
     expect(viewIn(container).state.doc.toString()).toBe("milk\nbread");
   });
 
-  it("shows the text as written, and takes no typing, until the live copy is there", async () => {
+  it("takes typing in the text as written, and goes on in the live copy where the caret was", async () => {
     const text = "---\ntitle: x\n---\n**not bold**\n";
-    const { container, rerender } = render(<PlainTextEditor text={text} />);
-    expect(viewIn(container).state.doc.toString()).toBe(text);
-    expect(viewIn(container).state.readOnly).toBe(true);
+    const onChange = vi.fn();
+    const { container, rerender } = render(<PlainTextEditor text={text} filePath="/n.txt" onChange={onChange} />);
+    const painted = viewIn(container);
+    expect(painted.state.doc.toString()).toBe(text);
+    painted.focus();
+    painted.dispatch({ changes: { from: 0, insert: "ab" }, selection: { anchor: 2 }, userEvent: "input.type" });
+    expect(onChange).toHaveBeenLastCalledWith(`ab${text}`);
 
-    const { document } = await open("milk");
-    rerender(<PlainTextEditor document={document} text={text} />);
-    expect(viewIn(container).state.doc.toString()).toBe("milk");
-    expect(viewIn(container).state.readOnly).toBe(false);
+    const { document } = await open(`ab${text}`);
+    rerender(<PlainTextEditor document={document} text={text} filePath="/n.txt" onChange={onChange} />);
+    const view = viewIn(container);
+    expect(container.querySelectorAll(".cm-editor")).toHaveLength(1);
+    expect(view.state.selection.main.head).toBe(2);
+    expect(view.hasFocus).toBe(true);
   });
 
   it("keeps its undo when the file is shown again", async () => {

@@ -114,6 +114,8 @@ export async function saveNotesIn(get: WorkspaceStoreGet, workspaceId: string, p
  *  was there. */
 export function carryTyping(note: OpenNote, { painted, content }: WorkspaceFileBuffer): void {
   if (painted === undefined || painted === content) return;
-  const body = (text: string) => parseFrontmatter(text).body.replace(/\r\n?/g, "\n");
+  // A note with no head may be plain text, which has none whatever it looks like.
+  const { head } = note.document;
+  const body = (text: string) => (head === "" ? text : parseFrontmatter(text).body).replace(/\r\n?/g, "\n");
   note.takeTyping(body(painted), body(content));
 }

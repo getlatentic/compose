@@ -18,6 +18,7 @@ import {
   selectLooseWorkspace,
 } from "../../app/store/activeWorkspace";
 import { isActiveFilePresent, resolveOpenTabs } from "../../app/workspace/tabs";
+import { isStuck } from "../../lib/workspace/unsavedBuffers";
 import { flushActiveEditor } from "../../lib/editor/editorFlush";
 import { useWindowDrag } from "../../lib/runtime/useWindowDrag";
 import { ActiveDocument } from "./ActiveDocument";
@@ -138,7 +139,7 @@ export function EditorRegion() {
       const close = area === "loose" ? closeLooseTab : closeFileTab;
       const buffer = container?.fileContents[filePath];
       // An open note is saved as it closes, unless it cannot be.
-      if (buffer?.note ? !buffer.note.isStuck : !buffer?.dirty) {
+      if (!buffer || !isStuck(buffer)) {
         close(filePath);
         return;
       }
@@ -150,7 +151,7 @@ export function EditorRegion() {
           danger: true,
         });
         if (confirmed) {
-          buffer?.note?.discard();
+          buffer.note?.discard();
           close(filePath);
         }
       })();

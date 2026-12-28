@@ -11,10 +11,12 @@ interface PlainTextDocumentProps {
   readonly note: ShownDocument;
   readonly fileActions: ReactNode;
   readonly exportDialog: ReactNode;
+  /** What is typed in `note.content`, while the note has no live copy. */
+  readonly onChange: (text: string) => void;
 }
 
 /** A plain-text note keeps the file actions but none of the formatting. */
-export function PlainTextDocument({ note, fileActions, exportDialog }: PlainTextDocumentProps) {
+export function PlainTextDocument({ note, fileActions, exportDialog, onChange }: PlainTextDocumentProps) {
   const focusMode = useUiStore((state) => state.focusMode);
   const toolbar = useMemo(() => <CodeMirrorToolbar view={null} mode="source" fileActions={fileActions} />, [fileActions]);
   return (
@@ -22,6 +24,8 @@ export function PlainTextDocument({ note, fileActions, exportDialog }: PlainText
       <PlainTextEditor
         document={note.document}
         text={note.content}
+        filePath={note.activeFilePath}
+        onChange={onChange}
         onFlushReady={registerShownEditor}
         onAfterContentSwap={markTabSwitchEnd}
         toolbar={focusMode ? undefined : toolbar}
