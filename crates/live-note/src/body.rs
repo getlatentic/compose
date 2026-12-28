@@ -42,7 +42,8 @@ impl Body {
     }
 
     /// Ends each line that `theirs` has too the way it does there, and new lines
-    /// in its usual way.
+    /// in its usual way. A line only here changes with the others when no line
+    /// there has its ending any more.
     pub(crate) fn take_endings(&mut self, theirs: &Body) {
         if self.endings.are_all_the_same_as(&theirs.endings) {
             return;
@@ -50,12 +51,12 @@ impl Body {
         let was_usual = self.endings.usual;
         let usual = theirs.endings.usual;
         let mut breaks = self.endings.all(&self.text);
-        for (_, ending) in &mut breaks {
-            if *ending == was_usual {
+        let their_breaks = theirs.endings.all(&theirs.text);
+        if their_breaks.iter().all(|(_, ending)| *ending != was_usual) {
+            for (_, ending) in breaks.iter_mut().filter(|(_, ending)| *ending == was_usual) {
                 *ending = usual;
             }
         }
-        let their_breaks = theirs.endings.all(&theirs.text);
         for (mine, their) in same_lines(&self.text(), &theirs.text()) {
             if let (Some(mine), Some(their)) = (breaks.get_mut(mine), their_breaks.get(their)) {
                 mine.1 = their.1;

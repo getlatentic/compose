@@ -1,7 +1,7 @@
 //! Another program's change to the file, made again on top of a text from here.
 
 use crate::body::Body;
-use crate::head::FileText;
+use crate::head::{needs_break, FileText};
 use crate::line_endings::Ending;
 use crate::merge::{self, LineChange};
 
@@ -28,10 +28,13 @@ impl Change {
 /// `text` with the change from `before` to `after` made in it too.
 pub(crate) fn with_change(before: &FileText, after: &FileText, text: &FileText) -> Option<FileText> {
     let mut body = read_body(text);
-    let Change { head, lines, theirs } = Change::onto(before, after, text.head(), &body)?;
+    let Change { mut head, lines, theirs } = Change::onto(before, after, text.head(), &body)?;
     let edits = body.edits_for(lines);
     body.apply(&edits).expect("edits made from the text fit it");
     body.take_endings(&theirs);
+    if needs_break(&head) && !body.is_empty() {
+        head.push_str(Ending::of_head(&head).text());
+    }
     Some(FileText::join(&head, &body.file_text()))
 }
 

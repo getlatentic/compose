@@ -134,8 +134,9 @@ three texts: the one it last knew on disk, the new one on disk, and its own.
   right beside a changed line asks, because either could belong first.
 - **Same lines:** saving stops and Compose asks: keep mine, or use the other.
   The text not chosen goes into version history first.
-- **Changed again while Compose asks:** a change away from the lines in question
-  is in either answer. Any other new text takes the place of the one asked about.
+- **Changed again while Compose asks:** the new text takes the place of the one
+  asked about. When a save had put our text in the file, a change to other lines
+  of it is in either answer.
 - **Deleted file:** autosave does not bring it back, as today. ⌘S does.
 - **Renamed in Compose:** the live copy moves with the file.
 

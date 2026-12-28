@@ -309,3 +309,22 @@ fn what_was_typed_is_not_put_in_twice_after_a_question() {
     assert_eq!(note.found("a\nmy b\nx\ny\n\nc\n"), Outside::Conflict);
     assert_eq!(note.snapshot().body, "A\nmy more\nb\n\nc\n");
 }
+
+#[test]
+fn a_text_given_back_keeps_its_front_matter() {
+    let mut note = LiveNote::open("---\nk: 1\n---\n".to_owned());
+    note.set_head("---\nk: 3\n---\n".to_owned()).unwrap();
+    note.to_save().expect("unsaved");
+    assert_eq!(note.saved("---\nk: 2\n---".to_owned()), Outside::Conflict);
+    assert_eq!(note.found("---\nk: 3\n---\nd\n"), Outside::Merged);
+    assert_eq!(note.resolve(Choice::Mine).as_deref(), Some("---\nk: 2\n---\nd\n"));
+}
+
+#[test]
+fn a_line_only_here_keeps_its_ending_while_others_still_have_it() {
+    let mut note = LiveNote::open("a\r\nb\r\nc\n".to_owned());
+    let (view, _) = note.attach();
+    note.push(view, 0, edits(r#"[1,[0,"x"],5]"#)).unwrap();
+    assert_eq!(note.found("a\r\nb\r\nc\nd\ne\n"), Outside::Merged);
+    assert_eq!(note.file_text(), "ax\r\nb\r\nc\nd\ne\n");
+}

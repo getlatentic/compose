@@ -255,7 +255,8 @@ impl LiveNote {
         Reading { file_version: self.file_version }
     }
 
-    /// `text` was in the file.
+    /// `text` was in the file. On a conflict the caller puts it in the history: a
+    /// newer text can take its place before the user answers.
     pub fn outside(&mut self, reading: Reading, text: String) -> Outside {
         if self.writing.is_some() || reading.file_version != self.file_version {
             return Outside::ReadAgain;
@@ -274,10 +275,11 @@ impl LiveNote {
             // The other program went on from the text saved here, or wrote its own
             // again. A change away from the lines asked about is the first.
             Some(asked) if changed_apart(&known, &theirs, &asked.theirs) => {
-                if self.take_change(&known, &theirs) {
-                    let with_both = with_change(&known, &theirs, &asked.theirs).expect("the changes are apart");
-                    self.conflict = Some(Conflict { theirs: with_both, ..asked });
-                    return Outside::Merged;
+                if let Some(with_both) = with_change(&known, &theirs, &asked.theirs) {
+                    if self.take_change(&known, &theirs) {
+                        self.conflict = Some(Conflict { theirs: with_both, ..asked });
+                        return Outside::Merged;
+                    }
                 }
                 Some(known)
             }
