@@ -365,6 +365,21 @@ describe("removing an external file from the list", () => {
     expect(store().focusedArea).toBe("workspace");
   });
 
+  it("keeps what was typed after the file was opened again meanwhile", async () => {
+    const removal = held<{ files: never[]; openPaths: never[]; activePath: string }>();
+    external.externalRemove.mockReturnValueOnce(removal.promise);
+    const removed = store().removeLooseFile(path);
+    await pause(5);
+    const again = openWorkspaceFile(applyFileBuffer(loose(), path, { content: "n\n", lastModifiedMs: 1 }), path);
+    useWorkspaceStore.setState({ workspaces: [ws(), again] });
+    store().updateFileContent(LOOSE_WORKSPACE_ID, path, "typed again\n");
+    await act(async () => {
+      removal.release({ files: [], openPaths: [], activePath: "" });
+      await removed;
+    });
+    expect(external.externalKeepUnsaved).toHaveBeenLastCalledWith(path, "typed again\n");
+  });
+
   it("keeps the file in the list when the copy fails", async () => {
     external.externalKeepUnsaved.mockRejectedValueOnce(new Error("read-only"));
     await act(() => store().removeLooseFile(path));

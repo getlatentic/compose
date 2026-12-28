@@ -184,10 +184,11 @@ export const createLooseFilesSlice = (
       showErrorToast(error instanceof Error ? error.message : "Could not remove file");
       return;
     }
+    // It may have been opened again meanwhile, and typed in.
+    const kept = await keepUnsavedBeside(get, absolutePath);
     set((state) => ({
       workspaces: updateWorkspace(state.workspaces, LOOSE_WORKSPACE_ID, (item) => ({
-        // It may have been opened again meanwhile.
-        ...closeWorkspaceFileTab(item, absolutePath),
+        ...(kept ? closeWorkspaceFileTab(item, absolutePath) : item),
         files: looseEntries(registered.files),
       })),
       // Back/Forward must not resurrect the removed file — a loose nav
