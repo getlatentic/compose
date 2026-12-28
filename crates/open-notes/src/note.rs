@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
-use live_note::{LiveNote, Update};
+use live_note::{Format, LiveNote, Update};
 use serde::{Deserialize, Serialize};
 
 use crate::saver::Saver;
@@ -53,12 +53,12 @@ pub(crate) struct Place {
 }
 
 impl Note {
-    pub(crate) fn new(id: NoteId, path: PathBuf, text: String) -> Self {
+    pub(crate) fn new(id: NoteId, path: PathBuf, format: Format, text: String) -> Self {
         Self {
             id,
             file_turn: Mutex::default(),
             place: Mutex::new(Place { path, is_gone: false, error: None }),
-            live: Mutex::new(LiveNote::open(text)),
+            live: Mutex::new(LiveNote::open(format, text)),
             saver: Saver::default(),
         }
     }

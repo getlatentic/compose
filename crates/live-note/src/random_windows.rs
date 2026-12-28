@@ -9,7 +9,7 @@
 use std::collections::VecDeque;
 
 use crate::edits::{Edits, Replacement};
-use crate::random::Random;
+use crate::random::{open_note, Random};
 use crate::{head, Choice, LiveNote, Outside, Pushed, Reading, Snapshot, Update, ViewId};
 
 /// Text put at a place in the body, in UTF-16 units.
@@ -290,7 +290,7 @@ const FILES: &[&str] = &[
 fn run(seed: u64) -> bool {
     let mut random = Random::new(seed);
     let text = random.pick(FILES).to_string();
-    let mut note = LiveNote::open(text.clone());
+    let mut note = open_note(text.clone());
     let mut file = File { text, save: Save::Idle, read: Read::Idle, history: Vec::new(), asked: false, asked_about: None, while_asking: Vec::new() };
     let mut windows: Vec<Window> = (0..1 + random.below(3)).map(|_| Window::open(&mut note)).collect();
     let mut words: Vec<String> = Vec::new();

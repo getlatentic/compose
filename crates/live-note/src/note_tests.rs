@@ -1,5 +1,6 @@
 use crate::edits::Edits;
-use crate::{Choice, LiveNote, Outside, Pushed};
+use crate::random::open_note;
+use crate::{Choice, Format, LiveNote, Outside, Pushed};
 
 fn edits(sent: &str) -> Vec<Edits> {
     vec![serde_json::from_str(sent).expect("edits")]
@@ -21,9 +22,27 @@ impl LiveNote {
 }
 
 #[test]
+fn a_plain_text_file_is_shown_whole() {
+    let mut note = LiveNote::open(Format::PlainText, "\u{feff}---\nk: v\n---\nbody\n".to_owned());
+    assert_eq!(note.snapshot().body, "---\nk: v\n---\nbody\n");
+    assert_eq!(note.file_text(), "\u{feff}---\nk: v\n---\nbody\n");
+    note.set_head("---\nk: w\n---\n".to_owned()).unwrap_err();
+    assert_eq!(note.found("---\nk: w\n---\nbody\n"), Outside::Merged);
+    assert_eq!(note.snapshot().body, "---\nk: w\n---\nbody\n");
+}
+
+#[test]
+fn front_matter_another_program_adds_to_a_plain_text_file_is_in_its_body() {
+    let mut note = LiveNote::open(Format::PlainText, "body\n".to_owned());
+    assert_eq!(note.found("---\nk: v\n---\nbody\n"), Outside::Merged);
+    assert_eq!(note.snapshot().head, "");
+    assert_eq!(note.snapshot().body, "---\nk: v\n---\nbody\n");
+}
+
+#[test]
 fn opening_a_note_changes_nothing_in_it() {
     for text in ["", "a", "a\r\nb\nc\rd", "\u{feff}---\r\nk: v\r\n---\r\n\r\nbody\r\n", "---\nk: v\n---\n\n\n", "\n\n---\nk: v\n---\n"] {
-        let mut note = LiveNote::open(text.to_owned());
+        let mut note = open_note(text.to_owned());
         assert_eq!(note.file_text(), text);
         assert_eq!(note.to_save(), None);
     }
@@ -31,7 +50,7 @@ fn opening_a_note_changes_nothing_in_it() {
 
 #[test]
 fn a_view_written_against_an_older_text_is_sent_what_it_lacks() {
-    let mut note = LiveNote::open("ab\n".to_owned());
+    let mut note = open_note("ab\n".to_owned());
     let (one, _) = note.attach();
     let (two, _) = note.attach();
     assert_eq!(note.push(one, 0, edits(r#"[1,[0,"X"],2]"#)), Ok(Pushed::Taken { version: 1 }));
@@ -45,7 +64,7 @@ fn a_view_written_against_an_older_text_is_sent_what_it_lacks() {
 
 #[test]
 fn what_is_typed_while_a_save_writes_is_saved_next() {
-    let mut note = LiveNote::open("a\n".to_owned());
+    let mut note = open_note("a\n".to_owned());
     let (view, _) = note.attach();
     note.push(view, 0, edits(r#"[1,[0,"b"],1]"#)).unwrap();
     note.to_save().expect("unsaved");
@@ -57,7 +76,7 @@ fn what_is_typed_while_a_save_writes_is_saved_next() {
 
 #[test]
 fn an_edit_replaced_by_a_save_is_merged_and_saved_next() {
-    let mut note = LiveNote::open("a\nb\nc\n".to_owned());
+    let mut note = open_note("a\nb\nc\n".to_owned());
     let (view, _) = note.attach();
     note.push(view, 0, edits(r#"[[0,"my "],6]"#)).unwrap();
     note.to_save().expect("unsaved");
@@ -67,7 +86,7 @@ fn an_edit_replaced_by_a_save_is_merged_and_saved_next() {
 
 #[test]
 fn a_save_that_replaced_a_change_to_the_same_line_asks() {
-    let mut note = LiveNote::open("a\nb\n".to_owned());
+    let mut note = open_note("a\nb\n".to_owned());
     let (view, _) = note.attach();
     note.push(view, 0, edits(r#"[[0,"my "],4]"#)).unwrap();
     note.to_save().expect("unsaved");
@@ -84,7 +103,7 @@ fn a_save_that_replaced_a_change_to_the_same_line_asks() {
 /// The watcher, the save and another program each take their time.
 #[test]
 fn a_read_that_a_save_overlapped_is_done_again() {
-    let mut note = LiveNote::open("a\n".to_owned());
+    let mut note = open_note("a\n".to_owned());
     let (view, _) = note.attach();
     note.push(view, 0, edits(r#"[1,[0," typed"],1]"#)).unwrap();
     let before = note.start_reading();
@@ -101,7 +120,7 @@ fn a_read_that_a_save_overlapped_is_done_again() {
 
 #[test]
 fn a_failed_save_is_tried_again() {
-    let mut note = LiveNote::open("a\n".to_owned());
+    let mut note = open_note("a\n".to_owned());
     let (view, _) = note.attach();
     note.push(view, 0, edits(r#"[1,[0,"b"],1]"#)).unwrap();
     note.to_save().expect("unsaved");
@@ -112,7 +131,7 @@ fn a_failed_save_is_tried_again() {
 
 #[test]
 fn a_newer_outside_text_takes_the_place_of_the_one_asked_about() {
-    let mut note = LiveNote::open("a\nb\n".to_owned());
+    let mut note = open_note("a\nb\n".to_owned());
     let (view, _) = note.attach();
     note.push(view, 0, edits(r#"[[0,"my "],4]"#)).unwrap();
     assert_eq!(note.found("their a\nb\n"), Outside::Conflict);
@@ -123,7 +142,7 @@ fn a_newer_outside_text_takes_the_place_of_the_one_asked_about() {
 
 #[test]
 fn an_outside_change_touches_only_what_differs() {
-    let mut note = LiveNote::open("one\nthe old word\nthree\n".to_owned());
+    let mut note = open_note("one\nthe old word\nthree\n".to_owned());
     let (view, before) = note.attach();
     assert_eq!(note.found("one\nthe new word\nthree\n"), Outside::Merged);
     let Pushed::Behind { updates } = note.since(view, before.version) else { panic!("gone") };
@@ -132,7 +151,7 @@ fn an_outside_change_touches_only_what_differs() {
 
 #[test]
 fn front_matter_and_text_change_apart() {
-    let mut note = LiveNote::open("---\nk: 1\n---\nbody\n".to_owned());
+    let mut note = open_note("---\nk: 1\n---\nbody\n".to_owned());
     let (view, snapshot) = note.attach();
     assert_eq!(snapshot.body, "body\n");
     note.push(view, 0, edits(r#"[[0,"my "],5]"#)).unwrap();
@@ -145,7 +164,7 @@ fn front_matter_and_text_change_apart() {
 
 #[test]
 fn line_endings_changed_outside_are_kept() {
-    let mut note = LiveNote::open("a\nb\n".to_owned());
+    let mut note = open_note("a\nb\n".to_owned());
     let (view, _) = note.attach();
     assert_eq!(note.found("a\r\nb\r\n"), Outside::Merged);
     note.push(view, 0, edits(r#"[4,[0,"c",""]]"#)).unwrap();
@@ -154,7 +173,7 @@ fn line_endings_changed_outside_are_kept() {
 
 #[test]
 fn a_note_is_let_go_only_when_saved_and_shown_nowhere() {
-    let mut note = LiveNote::open("a\n".to_owned());
+    let mut note = open_note("a\n".to_owned());
     let (view, _) = note.attach();
     note.push(view, 0, edits(r#"[1,[0,"b"],1]"#)).unwrap();
     assert!(!note.is_done());
@@ -166,7 +185,7 @@ fn a_note_is_let_go_only_when_saved_and_shown_nowhere() {
 
 #[test]
 fn what_is_typed_at_the_top_of_the_body_stays_in_the_body() {
-    let mut note = LiveNote::open("---\nk: 1\n---\nbody\n".to_owned());
+    let mut note = open_note("---\nk: 1\n---\nbody\n".to_owned());
     let (view, _) = note.attach();
     note.push(view, 0, edits(r#"[[0,"",""],5]"#)).unwrap();
     save(&mut note);
@@ -175,7 +194,7 @@ fn what_is_typed_at_the_top_of_the_body_stays_in_the_body() {
     assert_eq!(note.found("---\nk: 2\n---\nbody\n"), Outside::Merged);
     assert_eq!(note.snapshot().body, "body\n");
 
-    let mut note = LiveNote::open("body\n".to_owned());
+    let mut note = open_note("body\n".to_owned());
     let (view, _) = note.attach();
     note.push(view, 0, edits(r#"[[0,"---","k: 1","---",""],5]"#)).unwrap();
     save(&mut note);
@@ -187,7 +206,7 @@ fn what_is_typed_at_the_top_of_the_body_stays_in_the_body() {
 
 #[test]
 fn text_never_runs_into_the_front_matter() {
-    let mut note = LiveNote::open("---\r\nk: v\r\n---".to_owned());
+    let mut note = open_note("---\r\nk: v\r\n---".to_owned());
     let (view, _) = note.attach();
     note.push(view, 0, edits(r#"[[0,"body"]]"#)).unwrap();
     assert_eq!(note.file_text(), "---\r\nk: v\r\n---\r\nbody");
@@ -202,17 +221,17 @@ fn two_breaks_never_join_into_one() {
         ("a\r\rb\nc\nd\ne\n", r#"[3,[1],7]"#, "a\n\n\nc\nd\ne\n"),
         ("a\nb\rc\rd\r", r#"[1,[0,"",""],7]"#, "a\r\rb\rc\rd\r"),
     ] {
-        let mut note = LiveNote::open(before.to_owned());
+        let mut note = open_note(before.to_owned());
         let (view, _) = note.attach();
         note.push(view, 0, edits(sent)).unwrap();
         assert_eq!(note.file_text(), after, "{before:?}");
-        assert_eq!(LiveNote::open(note.file_text()).snapshot().body, note.snapshot().body);
+        assert_eq!(open_note(note.file_text()).snapshot().body, note.snapshot().body);
     }
 }
 
 #[test]
 fn a_new_head_reaches_every_view() {
-    let mut note = LiveNote::open("body\n".to_owned());
+    let mut note = open_note("body\n".to_owned());
     let (view, _) = note.attach();
     note.set_head("---\nk: 1\n---\n".to_owned()).unwrap();
     let Pushed::Behind { updates } = note.since(view, 0) else { panic!("gone") };
@@ -221,7 +240,7 @@ fn a_new_head_reaches_every_view() {
 
 #[test]
 fn a_view_too_far_behind_learns_which_of_its_edits_were_taken() {
-    let mut note = LiveNote::open(String::new());
+    let mut note = open_note(String::new());
     let (view, _) = note.attach();
     let paste = format!(r#"[[0,"{}"]]"#, "x".repeat(9 * 1024 * 1024));
     assert_eq!(note.push(view, 0, edits(&paste)), Ok(Pushed::Taken { version: 1 }));
@@ -231,7 +250,7 @@ fn a_view_too_far_behind_learns_which_of_its_edits_were_taken() {
 
 /// `my a` is saved over `their a`, and the user is asked.
 fn asked_about_a_replaced_text() -> LiveNote {
-    let mut note = LiveNote::open("a\nb\nc\n".to_owned());
+    let mut note = open_note("a\nb\nc\n".to_owned());
     let (view, _) = note.attach();
     note.push(view, 0, edits(r#"[[0,"my "],6]"#)).unwrap();
     note.to_save().expect("unsaved");
@@ -259,7 +278,7 @@ fn a_change_made_while_asking_is_in_either_answer() {
 
 #[test]
 fn another_program_that_wrote_the_same_text_is_no_question() {
-    let mut note = LiveNote::open("a\n".to_owned());
+    let mut note = open_note("a\n".to_owned());
     let (view, _) = note.attach();
     note.push(view, 0, edits(r#"[1,[0,"b"],1]"#)).unwrap();
     note.to_save().expect("unsaved");
@@ -272,7 +291,7 @@ fn another_program_that_wrote_the_same_text_is_no_question() {
 fn a_body_added_below_the_front_matter_is_taken_as_it_is() {
     for ending in ["\n", "\r\n"] {
         let head = format!("---{ending}k: 1{ending}---");
-        let mut note = LiveNote::open(head.clone());
+        let mut note = open_note(head.clone());
         let found = format!("{head}{ending}body{ending}");
         assert_eq!(note.found(&found), Outside::Merged);
         assert_eq!((note.file_text(), note.to_save()), (found, None));
@@ -281,15 +300,15 @@ fn a_body_added_below_the_front_matter_is_taken_as_it_is() {
 
 #[test]
 fn a_head_put_above_cr_lines_is_still_a_head() {
-    let mut note = LiveNote::open("---\nk: 1\n---\na\rb\r".to_owned());
+    let mut note = open_note("---\nk: 1\n---\na\rb\r".to_owned());
     note.set_head("---\nk: 2\n---".to_owned()).unwrap();
-    let again = LiveNote::open(note.file_text()).snapshot();
+    let again = open_note(note.file_text()).snapshot();
     assert_eq!((again.head, again.body), (note.snapshot().head, note.snapshot().body));
 }
 
 #[test]
 fn a_line_ending_changed_outside_stays_while_typing() {
-    let mut note = LiveNote::open("a\nb\nc\n".to_owned());
+    let mut note = open_note("a\nb\nc\n".to_owned());
     let (view, _) = note.attach();
     note.push(view, 0, edits(r#"[1,[0,"x"],5]"#)).unwrap();
     assert_eq!(note.found("a\nb\nnew\r\nc\r\n"), Outside::Merged);
@@ -298,7 +317,7 @@ fn a_line_ending_changed_outside_stays_while_typing() {
 
 #[test]
 fn what_was_typed_is_not_put_in_twice_after_a_question() {
-    let mut note = LiveNote::open("a\nb\n\nc\n".to_owned());
+    let mut note = open_note("a\nb\n\nc\n".to_owned());
     let (view, _) = note.attach();
     note.push(view, 0, edits(r#"[2,[0,"my "],5]"#)).unwrap();
     note.to_save().expect("unsaved");
@@ -312,7 +331,7 @@ fn what_was_typed_is_not_put_in_twice_after_a_question() {
 
 #[test]
 fn a_text_given_back_keeps_its_front_matter() {
-    let mut note = LiveNote::open("---\nk: 1\n---\n".to_owned());
+    let mut note = open_note("---\nk: 1\n---\n".to_owned());
     note.set_head("---\nk: 3\n---\n".to_owned()).unwrap();
     note.to_save().expect("unsaved");
     assert_eq!(note.saved("---\nk: 2\n---".to_owned()), Outside::Conflict);
@@ -322,7 +341,7 @@ fn a_text_given_back_keeps_its_front_matter() {
 
 #[test]
 fn a_line_only_here_keeps_its_ending_while_others_still_have_it() {
-    let mut note = LiveNote::open("a\r\nb\r\nc\n".to_owned());
+    let mut note = open_note("a\r\nb\r\nc\n".to_owned());
     let (view, _) = note.attach();
     note.push(view, 0, edits(r#"[1,[0,"x"],5]"#)).unwrap();
     assert_eq!(note.found("a\r\nb\r\nc\nd\ne\n"), Outside::Merged);

@@ -86,6 +86,7 @@ bridge_commands![
     crate::live_notes::commands::live_notes_begin,
     crate::live_notes::commands::live_note_open,
     crate::live_notes::commands::live_note_close,
+    crate::live_notes::commands::live_note_discard,
     crate::live_notes::commands::live_note_push,
     crate::live_notes::commands::live_note_since,
     crate::live_notes::commands::live_note_set_head,

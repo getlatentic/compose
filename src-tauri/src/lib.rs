@@ -171,6 +171,7 @@ pub fn run() {
             live_notes::commands::live_notes_begin,
             live_notes::commands::live_note_open,
             live_notes::commands::live_note_close,
+            live_notes::commands::live_note_discard,
             live_notes::commands::live_note_push,
             live_notes::commands::live_note_since,
             live_notes::commands::live_note_set_head,

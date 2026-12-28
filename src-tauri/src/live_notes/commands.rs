@@ -58,6 +58,12 @@ pub fn live_note_close<R: Runtime>(note: NoteId, view: ViewId, window: WebviewWi
     live.close(window.label(), note, view);
 }
 
+/// Closes it without what is unsaved.
+#[tauri::command(async)]
+pub fn live_note_discard<R: Runtime>(note: NoteId, view: ViewId, window: WebviewWindow<R>, live: State<'_, LiveNotes>) {
+    live.discard(window.label(), note, view);
+}
+
 #[tauri::command(async)]
 pub fn live_note_push(note: NoteId, view: ViewId, version: u64, edits: Vec<Edits>, live: State<'_, LiveNotes>) -> Result<Pushed, FileError> {
     let pushed = live.notes.push(note, view, version, edits).ok_or_else(not_open)?;

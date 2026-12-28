@@ -29,5 +29,6 @@ mod random_merges;
 mod random_windows;
 
 pub use edits::{BadEdits, Edits};
+pub use head::Format;
 pub use history::{Update, ViewId};
 pub use note::{Choice, LiveNote, Outside, Pushed, Reading, Snapshot};

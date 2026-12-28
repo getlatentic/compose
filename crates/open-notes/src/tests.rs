@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use live_note::{Choice, Edits, Pushed};
+use live_note::{Choice, Edits, Format, Pushed};
 
 use crate::file;
 use crate::note::locked;
@@ -61,7 +61,7 @@ impl Desk {
     }
 
     fn open(&self, path: &Path) -> Opened {
-        self.notes.open::<io::Error>(path, |path| fs::read_to_string(path)).unwrap()
+        self.notes.open::<io::Error>(path, Format::Markdown, |path| fs::read_to_string(path)).unwrap()
     }
 
     /// Types `text` at the UTF-16 place `at`, with nothing else going on.
@@ -222,6 +222,45 @@ fn brings_back_a_deleted_note_with_nothing_unsaved() {
     desk.notes.file_changed(&path);
     assert_eq!(desk.notes.save(opened.note), Some(NoteState::default()));
     assert_eq!(text(&path), "one\n");
+}
+
+#[test]
+fn a_note_closed_without_saving_is_let_go() {
+    let desk = Desk::new(SOON);
+    let path = desk.write("a.md", "one\n");
+    let opened = desk.open(&path);
+    fs::remove_file(&path).unwrap();
+    desk.notes.file_changed(&path);
+    desk.type_at(&opened, 0, "x");
+    desk.notes.discard(opened.note, opened.view);
+    assert_eq!(desk.notes.state(opened.note), None);
+    assert_eq!(desk.notes.save_all(), []);
+    assert!(!path.exists());
+}
+
+#[test]
+fn a_note_another_window_shows_keeps_its_text_when_one_discards_it() {
+    let desk = Desk::new(SOON);
+    let path = desk.write("a.md", "one\n");
+    let (first, second) = (desk.open(&path), desk.open(&path));
+    desk.type_at(&first, 0, "x");
+    desk.notes.discard(first.note, first.view);
+    assert_eq!(desk.notes.text(second.note).unwrap(), "xone\n");
+    eventually(|| text(&path) == "xone\n");
+}
+
+#[test]
+fn a_question_closed_without_saving_keeps_the_text_of_the_file() {
+    let desk = Desk::new(NEVER);
+    let path = desk.write("a.md", "one\n");
+    let opened = desk.open(&path);
+    desk.type_at(&opened, 0, "my ");
+    fs::write(&path, "their one\n").unwrap();
+    desk.notes.file_changed(&path);
+    assert!(desk.notes.state(opened.note).unwrap().is_asking);
+    desk.notes.discard(opened.note, opened.view);
+    assert_eq!(desk.notes.state(opened.note), None);
+    assert_eq!(text(&path), "their one\n");
 }
 
 #[test]

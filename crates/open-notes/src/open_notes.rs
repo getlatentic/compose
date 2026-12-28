@@ -5,7 +5,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use live_note::{BadEdits, Choice, Edits, LiveNote, Outside, Pushed, Snapshot, ViewId};
+use live_note::{BadEdits, Choice, Edits, Format, LiveNote, Outside, Pushed, Snapshot, ViewId};
 
 use crate::file;
 use crate::note::{locked, News, Note, NoteId, NoteState, Place};
@@ -62,14 +62,14 @@ impl<H: Host> OpenNotes<H> {
 
     /// Shows the note at `path` in one more view. `read` gives the text of its
     /// file, and is not called when the note is open.
-    pub fn open<E: From<io::Error>>(&self, path: &Path, read: impl FnOnce(&Path) -> Result<String, E>) -> Result<Opened, E> {
+    pub fn open<E: From<io::Error>>(&self, path: &Path, format: Format, read: impl FnOnce(&Path) -> Result<String, E>) -> Result<Opened, E> {
         // One note for one file, whatever way leads to it.
         let path = path.canonicalize()?;
         if let Some(opened) = self.0.attach(&path) {
             return Ok(opened);
         }
         let text = read(&path)?;
-        let opened = self.0.attach_new(path, text);
+        let opened = self.0.attach_new(path, format, text);
         // The file may have changed between the read and here.
         self.0.look_at_file(opened.note);
         Ok(opened)
@@ -80,6 +80,23 @@ impl<H: Host> OpenNotes<H> {
         let Some(open) = self.0.note(note) else { return };
         locked(&open.live).detach(view);
         self.0.save(&open, IfGone::Leave);
+        self.0.let_go(note);
+    }
+
+    /// The view is gone, and the user wants none of its unsaved text. Another
+    /// view keeps it.
+    pub fn discard(&self, note: NoteId, view: ViewId) {
+        let Some(open) = self.0.note(note) else { return };
+        let is_last = {
+            let mut live = locked(&open.live);
+            live.detach(view);
+            !live.has_views()
+        };
+        if is_last && open.state().is_asking {
+            self.resolve(note, Choice::Theirs);
+        } else if is_last {
+            self.0.forget(note);
+        }
         self.0.let_go(note);
     }
 
@@ -218,7 +235,7 @@ impl<H: Host> Shared<H> {
         Some(attach_to(note))
     }
 
-    fn attach_new(&self, path: PathBuf, text: String) -> Opened {
+    fn attach_new(&self, path: PathBuf, format: Format, text: String) -> Opened {
         let mut notes = locked(&self.notes);
         // Another window may have opened it since.
         if let Some(note) = notes.by_id.values().find(|note| locked(&note.place).path == path) {
@@ -226,7 +243,7 @@ impl<H: Host> Shared<H> {
         }
         notes.last_id += 1;
         let id = NoteId(notes.last_id);
-        let note = Arc::new(Note::new(id, path, text));
+        let note = Arc::new(Note::new(id, path, format, text));
         let opened = attach_to(&note);
         notes.by_id.insert(id, note);
         opened
@@ -236,6 +253,13 @@ impl<H: Host> Shared<H> {
     fn let_go(&self, id: NoteId) {
         let mut notes = locked(&self.notes);
         if notes.by_id.get(&id).is_some_and(|note| locked(&note.live).is_done()) {
+            notes.by_id.remove(&id);
+        }
+    }
+
+    fn forget(&self, id: NoteId) {
+        let mut notes = locked(&self.notes);
+        if notes.by_id.get(&id).is_some_and(|note| !locked(&note.live).has_views()) {
             notes.by_id.remove(&id);
         }
     }

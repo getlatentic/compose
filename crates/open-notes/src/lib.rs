@@ -13,7 +13,7 @@ mod saver;
 #[cfg(test)]
 mod tests;
 
-pub use live_note::{BadEdits, Choice, Edits, Pushed, Snapshot, Update, ViewId};
+pub use live_note::{BadEdits, Choice, Edits, Format, Pushed, Snapshot, Update, ViewId};
 pub use leftovers::take_leftovers;
 pub use note::{News, NoteId, NoteState};
 pub use open_notes::{Host, OpenNotes, Opened};

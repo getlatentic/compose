@@ -6,7 +6,7 @@ use serde::Serialize;
 
 use crate::body::Body;
 use crate::edits::{BadEdits, Edits};
-use crate::head::{self, FileText};
+use crate::head::{self, FileText, Format};
 use crate::history::{History, Update, ViewId};
 use crate::line_endings::Ending;
 use crate::merge::{merge, LineChange};
@@ -106,8 +106,8 @@ pub enum Choice {
 }
 
 impl LiveNote {
-    pub fn open(file_text: String) -> Self {
-        let file = FileText::read(file_text);
+    pub fn open(format: Format, file_text: String) -> Self {
+        let file = FileText::read(format, file_text);
         Self {
             head: file.head().to_owned(),
             body: read_body(&file),
@@ -138,6 +138,10 @@ impl LiveNote {
     pub fn detach(&mut self, view: ViewId) {
         self.views.remove(&view);
         self.forget_seen();
+    }
+
+    pub fn has_views(&self) -> bool {
+        !self.views.is_empty()
     }
 
     /// Whether nothing would be lost by letting the live copy go.
@@ -190,7 +194,7 @@ impl LiveNote {
     /// Puts `head` in place of the front matter, and every view is to be told of
     /// it. The last one set wins.
     pub fn set_head(&mut self, head: String) -> Result<(), BadEdits> {
-        if !head::is_head(&head) {
+        if !self.file.takes_head(&head) {
             return Err(BadEdits);
         }
         if head != self.head {
@@ -225,7 +229,7 @@ impl LiveNote {
         if self.is_asking() || self.writing.is_some() || !self.is_unsaved() {
             return None;
         }
-        let file = FileText::join(&self.head, &self.body.file_text());
+        let file = self.file.with(&self.head, &self.body.file_text());
         if file == self.file {
             self.saved_revision = self.revision;
             return None;

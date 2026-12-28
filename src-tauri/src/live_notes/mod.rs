@@ -10,10 +10,11 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, Once};
 
-use open_notes::{Host, News, NoteId, NoteState, OpenNotes, Opened, Timing, ViewId};
+use open_notes::{Format, Host, News, NoteId, NoteState, OpenNotes, Opened, Timing, ViewId};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Runtime};
 
+use crate::document_kind::DocumentKind;
 use crate::files::{read_at, unsaved_copy, FileError};
 use keeping::Keeping;
 
@@ -75,16 +76,29 @@ impl LiveNotes {
 
     fn open(&self, label: &str, path: &Path) -> Result<Opened, FileError> {
         self.clear_leftovers(path);
-        let opened = self.notes.open(path, |path| read_at(path).map(|file| file.content))?;
+        let format = match DocumentKind::of(path) {
+            Some(DocumentKind::PlainText) => Format::PlainText,
+            _ => Format::Markdown,
+        };
+        let opened = self.notes.open(path, format, |path| read_at(path).map(|file| file.content))?;
         locked(&self.views).entry(label.to_owned()).or_default().push((opened.note, opened.view));
         Ok(opened)
     }
 
     fn close(&self, label: &str, note: NoteId, view: ViewId) {
+        self.view_left(label, note, view);
+        self.notes.close(note, view);
+    }
+
+    fn discard(&self, label: &str, note: NoteId, view: ViewId) {
+        self.view_left(label, note, view);
+        self.notes.discard(note, view);
+    }
+
+    fn view_left(&self, label: &str, note: NoteId, view: ViewId) {
         if let Some(views) = locked(&self.views).get_mut(label) {
             views.retain(|shown| *shown != (note, view));
         }
-        self.notes.close(note, view);
     }
 
     /// The window closed, or its page starts anew.
