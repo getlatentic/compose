@@ -80,6 +80,15 @@ bridge_commands![
     crate::files::move_folder::workspace_move_folder,
     crate::files::workspace_list_versions,
     crate::files::workspace_read_file,
+    crate::paged::paged_open,
+    crate::paged::paged_window,
+    crate::paged::paged_window_from,
+    crate::paged::paged_window_before,
+    crate::paged::paged_progress,
+    crate::paged::paged_edit,
+    crate::paged::paged_save,
+    crate::paged::paged_changed_on_disk,
+    crate::paged::paged_close,
     crate::text_encoding::text_read_other_encoding,
     crate::text_encoding::text_convert_to_utf8,
     crate::files::workspace_rename_file,
@@ -163,6 +172,7 @@ fn build_app(profile: &Path) -> Result<App<MockRuntime>, String> {
         .manage(registry)
         .manage(metadata)
         .manage(crate::external::ExternalFilesRegistry::default())
+        .manage(crate::paged::PagedDocuments::default())
         .manage(QuickNoteImages(profile.join("data").join("quick-notes")))
         .manage(crate::clipboard::ClipboardHistory::default())
         .manage(crate::files::watcher::WatcherManager::default())

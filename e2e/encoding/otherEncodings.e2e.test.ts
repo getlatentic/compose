@@ -99,3 +99,12 @@ it("a file that is not text says so and offers no conversion", async () => {
   await expect.poll(() => app.page.getByRole("heading", { name: "This file isn't text" }).count()).toBe(1);
   expect(await convertButton(app).count()).toBe(0);
 });
+
+it("a note that is too long or not UTF-8 is restored at launch without an error", async () => {
+  for (const files of [{ "Menu.md": CAFE }, { "Big.md": "A line of a long note.\n".repeat(100_000) }]) {
+    const app = await launch({ files });
+    await app.page.locator(".cm-content").first().waitFor();
+    await app.page.waitForTimeout(1000);
+    expect(await app.page.getByText("Could not restore open file").count(), Object.keys(files)[0]).toBe(0);
+  }
+});

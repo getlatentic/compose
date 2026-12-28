@@ -1,11 +1,11 @@
 import type { WorkspaceState, WorkspaceStoreGet, WorkspaceStoreSet } from "./types";
-import { showErrorToast } from "../../features/toast/toastStore";
 import { useUiStore } from "./uiStore";
 import { LOOSE_WORKSPACE_ID, createLooseWorkspace, createWorkspaceFromPath, hydrateWorkspaceRecords, realWorkspaces } from "../workspace/workspaces";
-import { applyFileBuffer, applyFileSnapshot, applyScanResult, applyUneditedFileBuffer } from "../workspace/files";
+import { applyFileSnapshot, applyScanResult, applyUneditedFileBuffer } from "../workspace/files";
 import { hydrateChatThread } from "../workspace/chatPersistence";
 import { openWorkspaceFile } from "../workspace/tabs";
 import type { WorkspaceListResult } from "../workspace/types";
+import { loadBufferIfMissing } from "./bufferLoader";
 import { useIndexStore } from "./indexStore";
 import {
   loadActiveConversation,
@@ -247,18 +247,7 @@ export const createLifecycleSlice = (
 
       const refreshed = get().workspaces.find((item) => item.id === workspaceId);
       const activeFilePath = refreshed?.activeFilePath ?? "";
-      if (refreshed && activeFilePath && !refreshed.fileContents[activeFilePath]) {
-        try {
-          const buffer = await readFileIpc(workspaceId, activeFilePath);
-          set((state) => ({
-            workspaces: updateWorkspace(state.workspaces, workspaceId, (item) =>
-              applyFileBuffer(item, activeFilePath, buffer),
-            ),
-          }));
-        } catch {
-          showErrorToast(`Could not restore open file: ${activeFilePath}`);
-        }
-      }
+      await loadBufferIfMissing(set, get, workspaceId, activeFilePath);
       // Build the search index off the launch path: for a large workspace the
       // full snapshot build is CPU-heavy and, run inline with load, competes
       // with first paint. Defer to idle — search shows "Indexing…" until it lands.
