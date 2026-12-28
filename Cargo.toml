@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
   "crates/live-note",
+  "crates/open-notes",
   "crates/paged-document",
   "crates/workspace-index",
   "crates/workspace-index-wasm",

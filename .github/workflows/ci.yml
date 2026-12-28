@@ -106,4 +106,4 @@ jobs:
       # own tests run on macOS, and `cargo test` there leaves these out.
       - name: Library tests
         if: matrix.os == 'ubuntu-latest'
-        run: cargo test --no-fail-fast -p live-note -p paged-document -p workspace-index
+        run: cargo test --no-fail-fast -p live-note -p open-notes -p paged-document -p workspace-index

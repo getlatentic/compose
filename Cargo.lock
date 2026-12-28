@@ -3553,6 +3553,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "open-notes"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "live-note",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "openssl"
 version = "0.10.81"
 source = "registry+https://github.com/rust-lang/crates.io-index"

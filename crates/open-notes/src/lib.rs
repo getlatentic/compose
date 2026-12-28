@@ -1,0 +1,18 @@
+//! The notes open now, each with its one live copy.
+//!
+//! A [`LiveNote`](live_note::LiveNote) holds the text and the rules. This gives
+//! it a file: it reads the note, saves it a moment after typing, looks at the
+//! file again when another program wrote to it, and tells the [`Host`] what
+//! every window is to hear.
+
+mod file;
+mod note;
+mod open_notes;
+mod saver;
+#[cfg(test)]
+mod tests;
+
+pub use live_note::{BadEdits, Choice, Edits, Pushed, Snapshot, Update, ViewId};
+pub use note::{News, NoteId, NoteState};
+pub use open_notes::{Host, OpenNotes, Opened};
+pub use saver::Timing;

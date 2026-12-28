@@ -1,0 +1,320 @@
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use live_note::{Choice, Edits, Pushed};
+
+use crate::file;
+use crate::note::locked;
+use crate::{Host, News, NoteId, NoteState, OpenNotes, Opened, Timing};
+
+#[derive(Default)]
+struct Heard {
+    news: Vec<News>,
+    states: Vec<NoteState>,
+    saved: Vec<String>,
+    replaced: Vec<String>,
+}
+
+#[derive(Clone, Default)]
+struct Listener(Arc<Mutex<Heard>>);
+
+impl Host for Listener {
+    fn edited(&self, _: NoteId, news: News) {
+        locked(&self.0).news.push(news);
+    }
+    fn state_changed(&self, _: NoteId, state: NoteState) {
+        locked(&self.0).states.push(state);
+    }
+    fn saved(&self, _: &Path, text: &str) {
+        locked(&self.0).saved.push(text.to_owned());
+    }
+    fn replaced(&self, _: &Path, text: &[u8]) {
+        locked(&self.0).replaced.push(String::from_utf8_lossy(text).into_owned());
+    }
+}
+
+const SOON: Timing = Timing { quiet: Duration::from_millis(20), longest: Duration::from_millis(100) };
+const NEVER: Timing = Timing { quiet: Duration::from_secs(600), longest: Duration::from_secs(600) };
+
+struct Desk {
+    _dir: tempfile::TempDir,
+    folder: PathBuf,
+    notes: OpenNotes<Listener>,
+    heard: Listener,
+}
+
+impl Desk {
+    fn new(timing: Timing) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let heard = Listener::default();
+        let folder = dir.path().canonicalize().unwrap();
+        Self { _dir: dir, folder, notes: OpenNotes::new(heard.clone(), timing), heard }
+    }
+
+    fn write(&self, name: &str, text: &str) -> PathBuf {
+        let path = self.folder.join(name);
+        fs::write(&path, text).unwrap();
+        path
+    }
+
+    fn open(&self, path: &Path) -> Opened {
+        self.notes.open::<io::Error>(path, |path| fs::read_to_string(path)).unwrap()
+    }
+
+    /// Types `text` at the UTF-16 place `at`, with nothing else going on.
+    fn type_at(&self, opened: &Opened, at: usize, text: &str) {
+        assert!(self.try_type_at(opened, at, text));
+    }
+
+    /// `false` when another edit came first.
+    fn try_type_at(&self, opened: &Opened, at: usize, text: &str) -> bool {
+        // Any version past the newest is answered with the whole text.
+        let Pushed::TooFarBehind { snapshot, .. } = self.notes.since(opened.note, opened.view, u64::MAX).unwrap() else { panic!("no text") };
+        let edits = edits(snapshot.body.encode_utf16().count(), at, text);
+        let pushed = self.notes.push(opened.note, opened.view, snapshot.version, vec![edits]).unwrap().unwrap();
+        matches!(pushed, Pushed::Taken { .. })
+    }
+}
+
+fn edits(length: usize, at: usize, text: &str) -> Edits {
+    let mut change = vec![serde_json::json!(0)];
+    change.extend(text.split('\n').map(Into::into));
+    let mut sections = vec![serde_json::Value::from(change)];
+    if at > 0 {
+        sections.insert(0, at.into());
+    }
+    if length > at {
+        sections.push((length - at).into());
+    }
+    serde_json::from_value(sections.into()).unwrap()
+}
+
+fn eventually(what: impl Fn() -> bool) {
+    let end = Instant::now() + Duration::from_secs(5);
+    while !what() {
+        assert!(Instant::now() < end, "it did not happen in time");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+fn text(path: &Path) -> String {
+    fs::read_to_string(path).unwrap()
+}
+
+#[test]
+fn saves_a_moment_after_typing_and_tells_every_window() {
+    let desk = Desk::new(SOON);
+    let path = desk.write("a.md", "one\n");
+    let opened = desk.open(&path);
+    desk.type_at(&opened, 3, " ọ̀rọ̀");
+    eventually(|| text(&path) == "one ọ̀rọ̀\n");
+    eventually(|| desk.notes.state(opened.note) == Some(NoteState::default()));
+    let heard = locked(&desk.heard.0);
+    assert_eq!(heard.news.len(), 1);
+    assert_eq!(heard.saved, ["one ọ̀rọ̀\n"]);
+    assert_eq!(heard.replaced, [""; 0]);
+    assert_eq!(heard.states.iter().map(|state| state.is_unsaved).collect::<Vec<_>>(), [true, false]);
+}
+
+#[test]
+fn saves_while_the_typing_does_not_stop() {
+    let desk = Desk::new(Timing { quiet: Duration::from_secs(600), longest: Duration::from_millis(30) });
+    let path = desk.write("a.md", "one\n");
+    let opened = desk.open(&path);
+    desk.type_at(&opened, 0, "x");
+    eventually(|| text(&path) == "xone\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn is_one_note_whatever_way_leads_to_it() {
+    let desk = Desk::new(NEVER);
+    let path = desk.write("a.md", "one\n");
+    let other = desk.folder.join("link");
+    std::os::unix::fs::symlink(&desk.folder, &other).unwrap();
+    let (first, second) = (desk.open(&path), desk.open(&other.join("a.md")));
+    assert_eq!(first.note, second.note);
+    assert_ne!(first.view, second.view);
+}
+
+#[test]
+fn lets_a_note_go_with_its_last_window_and_saves_it_first() {
+    let desk = Desk::new(NEVER);
+    let path = desk.write("a.md", "one\n");
+    let (first, second) = (desk.open(&path), desk.open(&path));
+    desk.type_at(&first, 0, "x");
+    desk.notes.close(first.note, first.view);
+    assert!(desk.notes.state(second.note).is_some());
+    desk.notes.close(second.note, second.view);
+    assert_eq!(text(&path), "xone\n");
+    assert!(desk.notes.state(second.note).is_none());
+}
+
+#[test]
+fn puts_an_edit_from_another_program_with_ours() {
+    let desk = Desk::new(SOON);
+    let path = desk.write("a.md", "one\n\ntwo\n");
+    let opened = desk.open(&path);
+    desk.type_at(&opened, 0, "x");
+    desk.write("a.md", "one\n\ntwo, theirs\n");
+    desk.notes.file_changed(&path);
+    eventually(|| text(&path) == "xone\n\ntwo, theirs\n");
+    assert_eq!(desk.notes.text(opened.note).unwrap(), "xone\n\ntwo, theirs\n");
+}
+
+#[test]
+fn finds_an_edit_that_landed_just_before_the_save() {
+    let desk = Desk::new(NEVER);
+    let path = desk.write("a.md", "one\n\ntwo\n");
+    let opened = desk.open(&path);
+    desk.type_at(&opened, 0, "x");
+    // No word of it reaches Compose before the save.
+    desk.write("a.md", "one\n\ntwo, theirs\n");
+    desk.notes.save(opened.note);
+    assert_eq!(locked(&desk.heard.0).replaced, ["one\n\ntwo, theirs\n"]);
+    desk.notes.save(opened.note);
+    assert_eq!(text(&path), "xone\n\ntwo, theirs\n");
+}
+
+#[test]
+fn asks_about_one_line_changed_twice_and_loses_neither() {
+    for (choice, expected) in [(Choice::Mine, "xone\n"), (Choice::Theirs, "one, theirs\n")] {
+        let desk = Desk::new(NEVER);
+        let path = desk.write("a.md", "one\n");
+        let opened = desk.open(&path);
+        desk.type_at(&opened, 0, "x");
+        desk.write("a.md", "one, theirs\n");
+        desk.notes.file_changed(&path);
+        assert!(desk.notes.state(opened.note).unwrap().is_asking);
+        desk.notes.save(opened.note);
+        assert_eq!(text(&path), "one, theirs\n", "nothing is saved while the user is asked");
+        assert_eq!(desk.notes.resolve(opened.note, choice), Some(NoteState::default()));
+        assert_eq!(text(&path), expected);
+        assert!(locked(&desk.heard.0).replaced.contains(&"one, theirs\n".to_owned()));
+    }
+}
+
+#[test]
+fn only_the_user_brings_a_deleted_file_back() {
+    let desk = Desk::new(SOON);
+    let path = desk.write("a.md", "one\n");
+    let opened = desk.open(&path);
+    fs::remove_file(&path).unwrap();
+    desk.notes.file_changed(&path);
+    assert!(desk.notes.state(opened.note).unwrap().is_gone);
+    desk.type_at(&opened, 0, "x");
+    std::thread::sleep(SOON.longest * 2);
+    assert!(!path.exists());
+    assert_eq!(desk.notes.save_all(), [(path.clone(), "xone\n".to_owned())]);
+    assert_eq!(desk.notes.save(opened.note), Some(NoteState::default()));
+    assert_eq!(text(&path), "xone\n");
+}
+
+#[test]
+fn brings_back_a_deleted_note_with_nothing_unsaved() {
+    let desk = Desk::new(NEVER);
+    let path = desk.write("a.md", "one\n");
+    let opened = desk.open(&path);
+    fs::remove_file(&path).unwrap();
+    desk.notes.file_changed(&path);
+    assert_eq!(desk.notes.save(opened.note), Some(NoteState::default()));
+    assert_eq!(text(&path), "one\n");
+}
+
+#[test]
+fn a_note_goes_where_its_folder_goes() {
+    let desk = Desk::new(NEVER);
+    let (from, to) = (desk.folder.join("from"), desk.folder.join("to"));
+    fs::create_dir(&from).unwrap();
+    let path = desk.write("from/a.md", "one\n");
+    let opened = desk.open(&path);
+    desk.type_at(&opened, 0, "x");
+    desk.notes.moving(&from, &to, || fs::rename(&from, &to)).unwrap();
+    desk.notes.save(opened.note);
+    assert_eq!(text(&to.join("a.md")), "xone\n");
+    assert!(!from.exists());
+    desk.notes.moving(&to.join("a.md"), &to.join("b.md"), || fs::rename(to.join("a.md"), to.join("b.md"))).unwrap();
+    desk.type_at(&opened, 0, "y");
+    desk.notes.save(opened.note);
+    assert_eq!(text(&to.join("b.md")), "yxone\n");
+}
+
+#[test]
+fn a_move_that_fails_leaves_the_note_where_it_is() {
+    let desk = Desk::new(NEVER);
+    let path = desk.write("a.md", "one\n");
+    let opened = desk.open(&path);
+    let moved = desk.notes.moving(&path, &desk.folder.join("b.md"), || Err::<(), _>("no"));
+    assert_eq!(moved, Err("no"));
+    desk.type_at(&opened, 0, "x");
+    desk.notes.save(opened.note);
+    assert_eq!(text(&path), "xone\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn says_why_a_save_failed_and_keeps_the_text() {
+    use std::os::unix::fs::PermissionsExt;
+    let desk = Desk::new(NEVER);
+    let path = desk.write("a.md", "one\n");
+    let opened = desk.open(&path);
+    desk.type_at(&opened, 0, "x");
+    fs::set_permissions(&desk.folder, fs::Permissions::from_mode(0o500)).unwrap();
+    let state = desk.notes.save(opened.note).unwrap();
+    fs::set_permissions(&desk.folder, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(state.is_unsaved && state.error.is_some(), "{state:?}");
+    assert_eq!(desk.notes.save(opened.note), Some(NoteState::default()));
+    assert_eq!(text(&path), "xone\n");
+}
+
+/// Another program and the user write the same note as fast as they can, each
+/// in its own part of it. Every mark either wrote is in the end in the file, or
+/// where the user can get it back. The other program may itself write over a save
+/// it has not read, which looks like someone deleting the text: those marks, and
+/// no others, may be missing.
+#[test]
+fn loses_nothing_when_both_write_at_once() {
+    let desk = Desk::new(Timing { quiet: Duration::from_millis(1), longest: Duration::from_millis(3) });
+    let path = desk.write("a.md", "mine\n\nkept\n\ntheirs\n");
+    let opened = desk.open(&path);
+    let overwritten = Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            for mark in 0..150 {
+                let read = text(&path);
+                let found = file::replace(&path, &format!("{read}T{mark}\n")).unwrap();
+                let found = String::from_utf8(found).unwrap();
+                locked(&overwritten).extend((0..150).filter(|mark| {
+                    let typed = format!("M{mark}\n");
+                    found.contains(&typed) && !read.contains(&typed)
+                }));
+                desk.notes.file_changed(&path);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        });
+        for mark in 0..150 {
+            while !desk.try_type_at(&opened, 0, &format!("M{mark}\n")) {}
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    });
+    desk.notes.file_changed(&path);
+    // What it wrote over was next to what is typed, so Compose may ask.
+    if desk.notes.state(opened.note).unwrap().is_asking {
+        assert!(!locked(&overwritten).is_empty());
+        desk.notes.resolve(opened.note, Choice::Mine);
+    }
+    eventually(|| desk.notes.state(opened.note) == Some(NoteState::default()) && text(&path) == desk.notes.text(opened.note).unwrap());
+    let end = text(&path);
+    let overwritten = locked(&overwritten).clone();
+    assert!(overwritten.len() < 75, "too little is checked: {}", overwritten.len());
+    let kept: Vec<String> = locked(&desk.heard.0).replaced.clone();
+    for mark in 0..150 {
+        let times = end.matches(&format!("M{mark}\n")).count();
+        assert!(times == 1 || times == 0 && overwritten.contains(&mark), "M{mark} is there {times} times, overwritten {overwritten:?}");
+        let theirs = format!("T{mark}\n");
+        assert!(end.contains(&theirs) || kept.iter().any(|text| text.contains(&theirs)), "T{mark}");
+    }
+}

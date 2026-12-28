@@ -199,6 +199,16 @@ impl LiveNote {
         Ok(())
     }
 
+    pub fn version(&self) -> u64 {
+        self.history.version()
+    }
+
+    /// What was taken after `version`, for every view to be told. Empty when some
+    /// of it is gone: a view that hears of a newer version asks for what it lacks.
+    pub fn updates_since(&self, version: u64) -> Vec<Update> {
+        self.history.since(version).unwrap_or_default()
+    }
+
     pub fn is_unsaved(&self) -> bool {
         self.revision != self.saved_revision
     }
@@ -243,6 +253,12 @@ impl LiveNote {
         }
         self.conflict = Some(Conflict { theirs, ancestor: Some(before), replaced: true });
         Outside::Conflict
+    }
+
+    /// The text is in a new file: there was none, or none with a text.
+    pub fn saved_anew(&mut self) {
+        let known = self.file.text().to_owned();
+        self.saved(known);
     }
 
     /// The save failed, and the file has the text it had.
