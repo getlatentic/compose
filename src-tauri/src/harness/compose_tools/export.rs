@@ -6,6 +6,7 @@ use serde_json::json;
 
 use super::{Args, Tool, ToolScope};
 use crate::cli::export_command::{self, ExportArgs, Format};
+use crate::cli::note_texts::LeftOut;
 
 /// How many `name N.pdf` are tried before giving up.
 const MAX_NAMES: usize = 100;
@@ -63,14 +64,33 @@ fn export_pdf(scope: &ToolScope, args: &Args) -> Result<String, String> {
         title: args.text("title").map(str::to_owned),
         card: Default::default(),
     };
-    // Errors name files by their full path.
-    export_command::run(&export, host).map_err(|error| error.replace(&*scope.root.to_string_lossy(), "."))?;
-    Ok(format!("saved {saved} in the workspace"))
+    // Messages name files by their full path.
+    let relative = |message: String| message.replace(&*scope.root.to_string_lossy(), ".");
+    let exported = export_command::run(&export, host).map_err(relative)?;
+    Ok(relative(saved_message(&saved, &exported.left_out)))
+}
+
+fn saved_message(saved: &str, left_out: &[LeftOut]) -> String {
+    let mut message = format!("saved {saved} in the workspace");
+    if !left_out.is_empty() {
+        message.push_str("\nTell the writer these notes could not be read and are not in it:");
+    }
+    for note in left_out {
+        message.push_str(&format!("\n{note}"));
+    }
+    message
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_agent_is_told_which_notes_are_not_in_the_pdf() {
+        let left_out = [LeftOut { path: "old/latin.md".into(), reason: "the file is not UTF-8 text".to_owned() }];
+        assert_eq!(saved_message("book.pdf", &[]), "saved book.pdf in the workspace");
+        assert!(saved_message("book.pdf", &left_out).ends_with("\nold/latin.md: the file is not UTF-8 text"));
+    }
 
     #[test]
     fn a_pdf_never_takes_a_name_in_use_and_never_leaves_the_folder() {

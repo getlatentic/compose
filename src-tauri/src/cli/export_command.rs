@@ -2,8 +2,9 @@
 
 use std::path::{Path, PathBuf};
 
-use super::gather::{gather_notes, NoteFile};
+use super::gather::gather_notes;
 use super::image_export::{self, CardArgs};
+use super::note_texts::{read_note_texts, LeftOut, NoteText};
 use crate::export::main_thread::MainThread;
 use crate::export::{html_to_pdf, render_collection, ExportTypefaces, Section};
 
@@ -43,30 +44,45 @@ impl ExportArgs {
     }
 }
 
-/// Combine and write; returns the path written. `host` is used for PDF and images.
-pub fn run(args: &ExportArgs, host: &MainThread) -> Result<PathBuf, String> {
+/// The file written, and the notes that could not be read and are not in it.
+#[derive(Debug)]
+pub struct Exported {
+    pub path: PathBuf,
+    pub left_out: Vec<LeftOut>,
+}
+
+impl Exported {
+    /// What a caller of `compose api call` gets.
+    pub fn json(&self) -> String {
+        serde_json::json!({ "path": self.path, "left_out": self.left_out }).to_string()
+    }
+}
+
+/// Combine and write. `host` is used for PDF and images.
+pub fn run(args: &ExportArgs, host: &MainThread) -> Result<Exported, String> {
     let name = default_name(&args.inputs[0]);
     let output = args.output.clone().unwrap_or_else(|| PathBuf::from(format!("{name}.{}", extension(args.format))));
-    let bytes = match image_export::image_format(args.format) {
-        Some(image) => card_bytes(args, image, host)?,
+    let (bytes, left_out) = match image_export::image_format(args.format) {
+        Some(image) => (card_bytes(args, image, host)?, Vec::new()),
         None => document_bytes(args, &name, host)?,
     };
     crate::files::write_file_atomic(&output, &bytes)
         .map_err(|error| format!("could not write {}: {error}", output.display()))?;
-    Ok(output)
+    Ok(Exported { path: output, left_out })
 }
 
-fn document_bytes(args: &ExportArgs, name: &str, host: &MainThread) -> Result<Vec<u8>, String> {
+fn document_bytes(args: &ExportArgs, name: &str, host: &MainThread) -> Result<(Vec<u8>, Vec<LeftOut>), String> {
     if args.card.is_set() {
         return Err("--card, --size, --quote, --background and --no-mark are for -f png or -f jpg".to_owned());
     }
-    let notes = gather_notes(&args.inputs)?;
+    let notes = read_note_texts(gather_notes(&args.inputs)?)?;
     let title = args.title.clone().unwrap_or_else(|| name.to_owned());
-    let html = combined_html(&notes, &title)?;
-    match args.format {
-        Format::Html => Ok(html.into_bytes()),
-        _ => html_to_pdf(host, &html),
-    }
+    let html = combined_html(&notes.texts, &title);
+    let bytes = match args.format {
+        Format::Html => html.into_bytes(),
+        _ => html_to_pdf(host, &html)?,
+    };
+    Ok((bytes, notes.left_out))
 }
 
 fn card_bytes(args: &ExportArgs, image: crate::export::snapshot::ImageFormat, host: &MainThread) -> Result<Vec<u8>, String> {
@@ -80,21 +96,16 @@ fn card_bytes(args: &ExportArgs, image: crate::export::snapshot::ImageFormat, ho
     image_export::render(&notes[0].path, args.title.as_deref(), &args.card, image, host)
 }
 
-fn combined_html(notes: &[NoteFile], title: &str) -> Result<String, String> {
-    let texts = notes
-        .iter()
-        .map(|note| std::fs::read_to_string(&note.path).map_err(|error| format!("{}: {error}", note.path.display())))
-        .collect::<Result<Vec<_>, _>>()?;
+fn combined_html(notes: &[NoteText], title: &str) -> String {
     let sections: Vec<Section<'_>> = notes
         .iter()
-        .zip(&texts)
-        .map(|(note, markdown)| Section {
+        .map(|NoteText { note, markdown }| Section {
             title: &note.title,
             markdown,
             dir: note.path.parent().unwrap_or_else(|| Path::new(".")),
         })
         .collect();
-    Ok(render_collection(title, &sections, &ExportTypefaces::default()))
+    render_collection(title, &sections, &ExportTypefaces::default())
 }
 
 fn extension(format: Format) -> &'static str {
@@ -135,10 +146,27 @@ mod tests {
 
         let written = run(&args(vec![dir.path().to_path_buf()], out.clone(), Format::Html), &MainThread::new(|_| Ok(())));
 
-        assert_eq!(written.unwrap(), out);
+        assert_eq!(written.unwrap().path, out);
         let html = fs::read_to_string(&out).unwrap();
         let at = |needle: &str| html.find(needle).unwrap_or_else(|| panic!("{needle} missing"));
         assert!(at("<h1>c</h1>") < at("Own Title") && at("Own Title") < at("<h1>b</h1>"), "{html}");
+    }
+
+    #[test]
+    fn a_note_in_a_folder_that_is_not_text_is_left_out_and_the_rest_exported() {
+        let dir = tempdir().unwrap();
+        fs::write(dir.path().join("good.md"), "kept words").unwrap();
+        fs::write(dir.path().join("latin.md"), b"caf\xe9").unwrap();
+        let out = dir.path().join("out.html");
+
+        let written = run(&args(vec![dir.path().to_path_buf()], out.clone(), Format::Html), &MainThread::new(|_| Ok(())));
+
+        let written = written.unwrap();
+        assert_eq!(written.left_out.len(), 1);
+        assert!(written.left_out[0].path.ends_with("latin.md"));
+        let json: serde_json::Value = serde_json::from_str(&written.json()).unwrap();
+        assert_eq!(json["left_out"][0]["reason"], "the file is not UTF-8 text");
+        assert!(fs::read_to_string(&out).unwrap().contains("kept words"));
     }
 
     #[test]

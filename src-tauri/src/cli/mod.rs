@@ -27,6 +27,7 @@ mod init_command;
 mod image_export;
 mod main_loop;
 mod note_order;
+pub(crate) mod note_texts;
 pub mod on_path;
 #[cfg(test)]
 mod parity_tests;
@@ -224,8 +225,8 @@ fn dispatch(command: Command, method: Option<&'static api::Method>) -> ExitCode 
     let result = match canonical(command) {
         // So the agent can be offered PDF export.
         Command::Ask(args) if cfg!(target_os = "macos") => ask_on_main_loop(args, shape),
-        Command::Export(args) if args.needs_main_loop() => export_on_main_loop(args, shape),
-        Command::Export(args) => export_command::run(&args, &no_main_thread()).map(|path| path.display().to_string()),
+        Command::Export(args) if args.needs_main_loop() => export_on_main_loop(args, method.is_some(), shape),
+        Command::Export(args) => export_command::run(&args, &no_main_thread()).map(|exported| export_output(&exported, method.is_some())),
         Command::Ls(args) => read_commands::ls(&args),
         Command::Read(args) if method.is_some() => read_commands::read(&args),
         Command::Read(args) => read_commands::show(&args),
@@ -272,8 +273,26 @@ fn with_profile(command: impl FnOnce(&profile::Profile) -> Result<String, String
     command(&profile::Profile::open_default()?)
 }
 
-fn export_on_main_loop(args: export_command::ExportArgs, shape: impl Fn(Result<String, String>) -> Result<String, String> + Send + 'static) -> ! {
-    main_loop::run_on_main_loop(move |host| finish_status(shape(export_command::run(&args, &host).map(|path| path.display().to_string()))))
+fn export_on_main_loop(
+    args: export_command::ExportArgs,
+    wants_json: bool,
+    shape: impl Fn(Result<String, String>) -> Result<String, String> + Send + 'static,
+) -> ! {
+    main_loop::run_on_main_loop(move |host| {
+        finish_status(shape(export_command::run(&args, &host).map(|exported| export_output(&exported, wants_json))))
+    })
+}
+
+/// The path alone goes to standard output, so a script can use it; the notes
+/// left out go to standard error.
+fn export_output(exported: &export_command::Exported, wants_json: bool) -> String {
+    if wants_json {
+        return exported.json();
+    }
+    for note in &exported.left_out {
+        eprintln!("compose: left out {note}");
+    }
+    exported.path.display().to_string()
 }
 
 fn ask_on_main_loop(args: ask_command::AskArgs, shape: impl Fn(Result<String, String>) -> Result<String, String> + Send + 'static) -> ! {
