@@ -4,6 +4,7 @@
 use std::path::Path;
 
 use super::export_command::Format;
+use super::note_texts::NoteText;
 use crate::export::card::{colors_on, CardContent, CardLayout, CardSize, CardSpec};
 use crate::export::card_content::card_content_for;
 use crate::export::card_image;
@@ -72,10 +73,10 @@ pub fn image_format(format: Format) -> Option<ImageFormat> {
     }
 }
 
-/// The note `input` drawn as a card, encoded as `format`.
-pub fn render(input: &Path, title: Option<&str>, card: &CardArgs, format: ImageFormat, host: &MainThread) -> Result<Vec<u8>, String> {
-    let markdown = std::fs::read_to_string(input).map_err(|error| format!("{}: {error}", input.display()))?;
-    let spec = spec_for(&markdown, input, title, card)?;
+/// The note drawn as a card, encoded as `format`.
+pub fn render(text: &NoteText, title: Option<&str>, card: &CardArgs, format: ImageFormat, host: &MainThread) -> Result<Vec<u8>, String> {
+    let input = text.note.path.as_path();
+    let spec = spec_for(&text.markdown, input, title, card)?;
     card_image::render(host, &spec, None, input.parent(), format)
 }
 

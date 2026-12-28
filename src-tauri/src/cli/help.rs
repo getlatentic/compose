@@ -37,7 +37,7 @@ More:
 
 const TOPICS: [(&str, &str); 3] = [
     ("paths", "A note or folder is named by its path. Commands that change one need it to be\nin a workspace (compose workspace add FOLDER). Chats, comments and drafts are\nnamed by id, or by enough of its start to mean one thing. -w FOLDER picks a\nworkspace; without it, the one open in Compose is used.\n"),
-    ("output", "Plain text by default. --json on the listing commands prints JSON, and\n`compose api call` always does. In a terminal `read` renders the note; piped,\nit prints the Markdown.\nexport prints the file it made. A note in a folder that cannot be read is left\nout and named on standard error (left_out in JSON); one you name is an error.\n"),
+    ("output", "Plain text by default. --json on the listing commands prints JSON, and\n`compose api call` always does. In a terminal `read` renders the note; piped,\nit prints the Markdown.\nexport prints the file it made. Standard error names\neach note that was not UTF-8 and was converted, and each note in a folder that\ncould not be read and was left out (converted and left_out in JSON).\n"),
     ("exit", "0 done, 1 failed, 2 not a command or its arguments, 3 what was named is not\nthere or means more than one thing.\n"),
 ];
 

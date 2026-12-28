@@ -11,6 +11,7 @@ pub mod restore_folder;
 pub(crate) mod duplicate;
 pub(crate) mod folder_contents;
 pub(crate) mod move_folder;
+pub(crate) mod other_encodings;
 mod rename_exclusive;
 pub mod diff;
 pub(crate) mod new_note;

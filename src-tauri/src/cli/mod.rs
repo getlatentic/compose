@@ -283,14 +283,14 @@ fn export_on_main_loop(
     })
 }
 
-/// The path alone goes to standard output, so a script can use it; the notes
-/// left out go to standard error.
+/// The path alone goes to standard output, so a script can use it; what to
+/// know about the notes goes to standard error.
 fn export_output(exported: &export_command::Exported, wants_json: bool) -> String {
     if wants_json {
         return exported.json();
     }
-    for note in &exported.left_out {
-        eprintln!("compose: left out {note}");
+    for line in exported.remarks.lines() {
+        eprintln!("compose: {line}");
     }
     exported.path.display().to_string()
 }

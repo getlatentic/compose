@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use super::gather::gather_notes;
 use super::image_export::{self, CardArgs};
-use super::note_texts::{read_note_texts, LeftOut, NoteText};
+use super::note_texts::{read_note_texts, NoteText, Remarks};
 use crate::export::main_thread::MainThread;
 use crate::export::{html_to_pdf, render_collection, ExportTypefaces, Section};
 
@@ -44,17 +44,18 @@ impl ExportArgs {
     }
 }
 
-/// The file written, and the notes that could not be read and are not in it.
+/// The file written, and the notes the writer should look at.
 #[derive(Debug)]
 pub struct Exported {
     pub path: PathBuf,
-    pub left_out: Vec<LeftOut>,
+    pub remarks: Remarks,
 }
 
 impl Exported {
     /// What a caller of `compose api call` gets.
     pub fn json(&self) -> String {
-        serde_json::json!({ "path": self.path, "left_out": self.left_out }).to_string()
+        let Remarks { converted, left_out } = &self.remarks;
+        serde_json::json!({ "path": self.path, "converted": converted, "left_out": left_out }).to_string()
     }
 }
 
@@ -62,16 +63,16 @@ impl Exported {
 pub fn run(args: &ExportArgs, host: &MainThread) -> Result<Exported, String> {
     let name = default_name(&args.inputs[0]);
     let output = args.output.clone().unwrap_or_else(|| PathBuf::from(format!("{name}.{}", extension(args.format))));
-    let (bytes, left_out) = match image_export::image_format(args.format) {
-        Some(image) => (card_bytes(args, image, host)?, Vec::new()),
+    let (bytes, remarks) = match image_export::image_format(args.format) {
+        Some(image) => card_bytes(args, image, host)?,
         None => document_bytes(args, &name, host)?,
     };
     crate::files::write_file_atomic(&output, &bytes)
         .map_err(|error| format!("could not write {}: {error}", output.display()))?;
-    Ok(Exported { path: output, left_out })
+    Ok(Exported { path: output, remarks })
 }
 
-fn document_bytes(args: &ExportArgs, name: &str, host: &MainThread) -> Result<(Vec<u8>, Vec<LeftOut>), String> {
+fn document_bytes(args: &ExportArgs, name: &str, host: &MainThread) -> Result<(Vec<u8>, Remarks), String> {
     if args.card.is_set() {
         return Err("--card, --size, --quote, --background and --no-mark are for -f png or -f jpg".to_owned());
     }
@@ -82,18 +83,19 @@ fn document_bytes(args: &ExportArgs, name: &str, host: &MainThread) -> Result<(V
         Format::Html => html.into_bytes(),
         _ => html_to_pdf(host, &html)?,
     };
-    Ok((bytes, notes.left_out))
+    Ok((bytes, notes.remarks))
 }
 
-fn card_bytes(args: &ExportArgs, image: crate::export::snapshot::ImageFormat, host: &MainThread) -> Result<Vec<u8>, String> {
+fn card_bytes(args: &ExportArgs, image: crate::export::snapshot::ImageFormat, host: &MainThread) -> Result<(Vec<u8>, Remarks), String> {
     let [input] = args.inputs.as_slice() else {
         return Err("an image card is drawn from one note; give one file".to_owned());
     };
     if input.is_dir() {
         return Err("an image card is drawn from one note; give one file, not a folder".to_owned());
     }
-    let notes = gather_notes(std::slice::from_ref(input))?;
-    image_export::render(&notes[0].path, args.title.as_deref(), &args.card, image, host)
+    let notes = read_note_texts(gather_notes(std::slice::from_ref(input))?)?;
+    let bytes = image_export::render(&notes.texts[0], args.title.as_deref(), &args.card, image, host)?;
+    Ok((bytes, notes.remarks))
 }
 
 fn combined_html(notes: &[NoteText], title: &str) -> String {
@@ -153,20 +155,20 @@ mod tests {
     }
 
     #[test]
-    fn a_note_in_a_folder_that_is_not_text_is_left_out_and_the_rest_exported() {
+    fn every_note_that_can_be_read_is_exported_and_the_others_reported() {
         let dir = tempdir().unwrap();
         fs::write(dir.path().join("good.md"), "kept words").unwrap();
-        fs::write(dir.path().join("latin.md"), b"caf\xe9").unwrap();
+        fs::write(dir.path().join("latin.md"), b"Le caf\xe9 pr\xe9f\xe9r\xe9").unwrap();
+        fs::write(dir.path().join("image.md"), b"\xff\0").unwrap();
         let out = dir.path().join("out.html");
 
         let written = run(&args(vec![dir.path().to_path_buf()], out.clone(), Format::Html), &MainThread::new(|_| Ok(())));
 
-        let written = written.unwrap();
-        assert_eq!(written.left_out.len(), 1);
-        assert!(written.left_out[0].path.ends_with("latin.md"));
-        let json: serde_json::Value = serde_json::from_str(&written.json()).unwrap();
-        assert_eq!(json["left_out"][0]["reason"], "the file is not UTF-8 text");
-        assert!(fs::read_to_string(&out).unwrap().contains("kept words"));
+        let json: serde_json::Value = serde_json::from_str(&written.unwrap().json()).unwrap();
+        assert!(json["converted"][0]["path"].as_str().unwrap().ends_with("latin.md"), "{json}");
+        assert!(json["left_out"][0]["path"].as_str().unwrap().ends_with("image.md"), "{json}");
+        let html = fs::read_to_string(&out).unwrap();
+        assert!(html.contains("kept words") && html.contains("Le café préféré"));
     }
 
     #[test]
