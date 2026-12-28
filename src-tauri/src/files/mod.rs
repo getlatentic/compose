@@ -1,4 +1,5 @@
 use crate::db::{self, DocumentInventoryEntry, MetadataStore};
+use crate::live_notes::LiveNotes;
 use crate::workspace::WorkspaceRegistry;
 use serde::Serialize;
 use std::path::Path;
@@ -362,8 +363,11 @@ pub fn workspace_rename_file(
     to_relative: String,
     registry: State<'_, WorkspaceRegistry>,
     metadata: State<'_, MetadataStore>,
+    live: State<'_, LiveNotes>,
 ) -> Result<(), FileError> {
-    rename_note(&registry, &metadata, &workspace_id, &from_relative, &to_relative)
+    let from = registry.resolve_workspace_path(&workspace_id, &from_relative)?;
+    let to = registry.resolve_workspace_path(&workspace_id, &to_relative)?;
+    live.moving(&from, &to, || rename_note(&registry, &metadata, &workspace_id, &from_relative, &to_relative))
 }
 
 /// Rename or move a note, keeping its version history under the new name.
@@ -401,8 +405,10 @@ pub fn workspace_delete_file(
     relative_path: String,
     registry: State<'_, WorkspaceRegistry>,
     metadata: State<'_, MetadataStore>,
+    live: State<'_, LiveNotes>,
 ) -> Result<(), FileError> {
-    trash_note(&registry, &metadata, &workspace_id, &relative_path)
+    let note = registry.resolve_workspace_path(&workspace_id, &relative_path)?;
+    live.removing(&note, || trash_note(&registry, &metadata, &workspace_id, &relative_path))
 }
 
 /// Move a note to Compose's recoverable trash. Shared by the app's command and
@@ -467,8 +473,10 @@ pub fn workspace_delete_folder(
     relative_path: String,
     registry: State<'_, WorkspaceRegistry>,
     metadata: State<'_, MetadataStore>,
+    live: State<'_, LiveNotes>,
 ) -> Result<String, FileError> {
-    trash_folder(&registry, &metadata, &workspace_id, &relative_path)
+    let folder = registry.resolve_workspace_path(&workspace_id, &relative_path)?;
+    live.removing(&folder, || trash_folder(&registry, &metadata, &workspace_id, &relative_path))
 }
 
 /// [`delete_folder`] into the metadata store's trash. Shared by the app's
@@ -524,8 +532,10 @@ pub fn workspace_restore_version(
     revision_id: String,
     registry: State<'_, WorkspaceRegistry>,
     metadata: State<'_, MetadataStore>,
+    live: State<'_, LiveNotes>,
 ) -> Result<WorkspaceWriteResult, FileError> {
-    restore_version(&registry, &metadata, &workspace_id, &relative_path, &revision_id)
+    let note = registry.resolve_workspace_path(&workspace_id, &relative_path)?;
+    live.writing(&note, || restore_version(&registry, &metadata, &workspace_id, &relative_path, &revision_id))
 }
 
 /// [`workspace_restore_version`]'s steps, shared with the command line.

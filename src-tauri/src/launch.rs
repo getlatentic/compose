@@ -4,6 +4,7 @@
 
 use tauri::{App, AppHandle, Emitter, Manager, RunEvent, Wry};
 
+use crate::live_notes::LiveNotes;
 use crate::open_with::PendingOpenUrls;
 use crate::{
     app_group, autocorrect, boot_native_mark, capture, clipboard, data_reset, db, deep_link, external,
@@ -96,6 +97,7 @@ pub(crate) fn setup(app: &mut App, boot_script: String) -> Result<(), Box<dyn st
     boot_native_mark("setup-entered");
     boot_native_mark("setup-start");
     let app_handle = app.handle().clone();
+    app.manage(LiveNotes::new(&app_handle));
     // Opened at login, or started by the shortcuts helper for the quick
     // note, Compose starts with only the quick note: its window waits
     // until the user comes to it. The login is asked now, while the
@@ -313,9 +315,11 @@ pub(crate) fn handle_run_event(app_handle: &AppHandle, event: RunEvent) {
             app_handle
                 .state::<harness::runner::RunnerState>()
                 .cancel_all();
+            app_handle.state::<LiveNotes>().save_for_quit();
             app_handle.state::<paged::PagedDocuments>().save_all();
         }
         RunEvent::WindowEvent { label, event: tauri::WindowEvent::Destroyed, .. } => {
+            app_handle.state::<LiveNotes>().window_left(&label);
             quit::window_closed(app_handle, &label);
             // Closing the window while the quick note keeps Compose running
             // leaves an agent's edits with nothing to show or stop them.

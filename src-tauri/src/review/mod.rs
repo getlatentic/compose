@@ -23,6 +23,7 @@ mod overlay;
 
 pub use overlay::{apply_sandbox_overlay, SandboxFile};
 
+use crate::live_notes::LiveNotes;
 use crate::db::{BaselineCandidate, MetadataStore};
 use crate::files::clone::clone_workspace;
 use crate::files::diff::{
@@ -473,8 +474,11 @@ pub fn workspace_apply_review_change(
     registry: State<'_, WorkspaceRegistry>,
     metadata: State<'_, MetadataStore>,
     review: State<'_, ReviewSessionStore>,
+    live: State<'_, LiveNotes>,
 ) -> Result<(), String> {
-    apply_review_change(&review, &registry, &metadata, &run_id, &relative_path)
+    apply_review_change(&review, &registry, &metadata, &run_id, &relative_path)?;
+    live.look_at_files();
+    Ok(())
 }
 
 #[tauri::command(async)]

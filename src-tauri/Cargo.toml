@@ -42,6 +42,7 @@ agent-harness = { version = "0.6.0-alpha.2", features = [
   "acp",
   "openai-compatible",
 ] }
+open-notes = { path = "../crates/open-notes" }
 paged-document = { path = "../crates/paged-document" }
 workspace-index = { path = "../crates/workspace-index" }
 # The `compose` command line: arguments parsed into the same Rust core the app runs.

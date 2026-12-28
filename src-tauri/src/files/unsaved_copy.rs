@@ -72,7 +72,7 @@ fn holds(file: &Path, content: &str) -> bool {
 
 /// Keeps what Compose could not save of `note`, even when its file holds the
 /// same: a slow save of another text may still end.
-fn keep_unsaved(note: &Path, content: &str) -> Result<(), FileError> {
+pub(crate) fn keep_unsaved(note: &Path, content: &str) -> Result<(), FileError> {
     let copy = keep_beside(note, UNSAVED, content.as_bytes())?;
     copies().push((note.to_owned(), copy));
     Ok(())
@@ -80,7 +80,7 @@ fn keep_unsaved(note: &Path, content: &str) -> Result<(), FileError> {
 
 /// `content` is now in `note`: a copy made because that save was slow to end
 /// holds nothing more, and goes.
-pub(super) fn saved(note: &Path, content: &str) {
+pub(crate) fn saved(note: &Path, content: &str) {
     let of_note: Vec<PathBuf> =
         copies().iter().filter(|(of, _)| of == note).map(|(_, copy)| copy.clone()).collect();
     for copy in of_note {
@@ -93,6 +93,11 @@ pub(super) fn saved(note: &Path, content: &str) {
 /// Keeps the file at `note` as it is, for a write about to replace it.
 pub(super) fn keep_replaced(note: &Path) -> Result<PathBuf, FileError> {
     keep_beside(note, REPLACED, std::fs::File::open(note)?)
+}
+
+/// Keeps `text`, which the file at `note` had.
+pub(crate) fn keep_replaced_text(note: &Path, text: &[u8]) -> Result<(), FileError> {
+    keep_beside(note, REPLACED, text).map(drop)
 }
 
 /// The same for a file no history has, unless `content` is what it holds.

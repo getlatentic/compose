@@ -8,9 +8,10 @@ use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, UNIX_EPOCH};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 use super::is_ignored_segment;
+use crate::live_notes::LiveNotes;
 
 pub const WORKSPACE_FS_EVENT: &str = "workspace_fs";
 /// Granularity for stop-flag checks while sleeping, so `stop_watcher` (and app
@@ -225,10 +226,7 @@ pub(crate) fn watch_workspace<R: tauri::Runtime>(
         };
         establish_attempt = 0;
         if watched_before {
-            let _ = app.emit(
-                WORKSPACE_FS_EVENT,
-                WatcherEventPayload::control("rescan", &workspace_id),
-            );
+            tell_to_rescan(&workspace_id, &app);
         }
         watched_before = true;
 
@@ -244,6 +242,14 @@ pub(crate) fn watch_workspace<R: tauri::Runtime>(
             }
         }
     }
+}
+
+/// Events were missed, for the tree and for the open notes.
+fn tell_to_rescan<R: tauri::Runtime>(workspace_id: &str, app: &AppHandle<R>) {
+    if let Some(live) = app.try_state::<LiveNotes>() {
+        live.look_at_files();
+    }
+    let _ = app.emit(WORKSPACE_FS_EVENT, WatcherEventPayload::control("rescan", workspace_id));
 }
 
 enum LoopOutcome {
@@ -274,10 +280,7 @@ fn run_watcher_loop<R: tauri::Runtime>(
                 // events were LOST and the tree may have silently diverged.
                 // Surface it as a tree-wide rescan instead of ignoring it.
                 if event.need_rescan() {
-                    let _ = app.emit(
-                        WORKSPACE_FS_EVENT,
-                        WatcherEventPayload::control("rescan", workspace_id),
-                    );
+                    tell_to_rescan(workspace_id, app);
                 }
                 let renamed = matches!(event.kind, EventKind::Modify(ModifyKind::Name(_)));
                 if let Some(kind) = classify_event_kind(&event.kind) {
@@ -397,6 +400,9 @@ fn flush_pending<R: tauri::Runtime>(
             continue;
         }
 
+        if let Some(live) = app.try_state::<LiveNotes>() {
+            live.file_changed(&path);
+        }
         let metadata = std::fs::metadata(&path).ok();
         let is_dir = metadata.as_ref().map(|metadata| metadata.is_dir());
         // A rename OUT of the tree (Finder move, trash-move) never arrives as

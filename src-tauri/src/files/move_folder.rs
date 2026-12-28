@@ -5,6 +5,7 @@ use tauri::State;
 use super::rename_exclusive::rename_exclusive;
 use super::{already_exists_as, ensure_vault_metadata, FileError};
 use crate::db::MetadataStore;
+use crate::live_notes::LiveNotes;
 use crate::workspace::WorkspaceRegistry;
 
 /// Move the folder at `from_relative` to `to_relative`, a free name in a
@@ -43,8 +44,11 @@ pub fn workspace_move_folder(
     to_relative: String,
     registry: State<'_, WorkspaceRegistry>,
     metadata: State<'_, MetadataStore>,
+    live: State<'_, LiveNotes>,
 ) -> Result<(), FileError> {
-    move_folder_and_documents(&registry, &metadata, &workspace_id, &from_relative, &to_relative)
+    let from = registry.resolve_workspace_path(&workspace_id, &from_relative)?;
+    let to = registry.resolve_workspace_path(&workspace_id, &to_relative)?;
+    live.moving(&from, &to, || move_folder_and_documents(&registry, &metadata, &workspace_id, &from_relative, &to_relative))
 }
 
 /// [`move_folder`], then the metadata of every note inside follows it. Shared

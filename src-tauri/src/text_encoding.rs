@@ -10,6 +10,7 @@ use crate::db::MetadataStore;
 use crate::external::{require_registered, ExternalFilesRegistry};
 use crate::files::other_encodings::{self, Decoded};
 use crate::files::{ensure_vault_metadata, mtime_ms, too_large_to_hold, write_at, FileError, WorkspaceWriteResult};
+use crate::live_notes::LiveNotes;
 use crate::workspace::WorkspaceRegistry;
 
 /// A file by the container that lists it.
@@ -21,7 +22,7 @@ pub enum TextFile {
 }
 
 impl TextFile {
-    fn resolve(&self, workspaces: &WorkspaceRegistry, external: &ExternalFilesRegistry) -> Result<PathBuf, FileError> {
+    pub(crate) fn resolve(&self, workspaces: &WorkspaceRegistry, external: &ExternalFilesRegistry) -> Result<PathBuf, FileError> {
         match self {
             Self::Workspace { workspace_id, relative_path } => Ok(workspaces.resolve_workspace_path(workspace_id, relative_path)?),
             Self::External { path } => {
@@ -63,9 +64,10 @@ pub fn text_convert_to_utf8(
     workspaces: State<'_, WorkspaceRegistry>,
     external: State<'_, ExternalFilesRegistry>,
     metadata: State<'_, MetadataStore>,
+    live: State<'_, LiveNotes>,
 ) -> Result<WorkspaceWriteResult, FileError> {
     let absolute = file.resolve(&workspaces, &external)?;
-    let (content, written) = convert(&absolute, &encoding, expected_last_modified_ms)?;
+    let (content, written) = live.writing(&absolute, || convert(&absolute, &encoding, expected_last_modified_ms))?;
     if let TextFile::Workspace { workspace_id, relative_path } = &file {
         ensure_vault_metadata(&metadata, workspace_id, &workspaces.workspace_root(workspace_id)?)?;
         metadata.record_document_written(workspace_id, relative_path, &content, written.last_modified_ms, content.len() as u64)?;

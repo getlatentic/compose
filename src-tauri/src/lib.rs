@@ -13,6 +13,7 @@ mod services;
 mod share_inbox;
 mod spotlight;
 mod launch_window;
+pub mod live_notes;
 mod login_item;
 mod main_window;
 mod stale_state;
@@ -167,6 +168,16 @@ pub fn run() {
             files::workspace_read_file,
             text_encoding::text_read_other_encoding,
             text_encoding::text_convert_to_utf8,
+            live_notes::commands::live_notes_begin,
+            live_notes::commands::live_note_open,
+            live_notes::commands::live_note_close,
+            live_notes::commands::live_note_push,
+            live_notes::commands::live_note_since,
+            live_notes::commands::live_note_set_head,
+            live_notes::commands::live_note_save,
+            live_notes::commands::live_note_resolve,
+            live_notes::commands::live_notes_save_all,
+            live_notes::commands::live_notes_look_at_files,
             paged::paged_open,
             paged::paged_window,
             paged::paged_window_from,

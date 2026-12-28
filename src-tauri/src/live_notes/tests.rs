@@ -1,0 +1,156 @@
+use std::path::PathBuf;
+use std::sync::mpsc::{channel, Receiver};
+use std::time::Duration;
+
+use open_notes::{Edits, Pushed};
+use tauri::test::{mock_app, MockRuntime};
+use tauri::{App, Listener, Manager};
+use tempfile::TempDir;
+
+use super::*;
+use crate::db::MetadataStore;
+use crate::workspace::WorkspaceRegistry;
+
+const SOON: Timing = Timing { quiet: Duration::from_millis(10), longest: Duration::from_millis(50) };
+
+struct Desk {
+    app: App<MockRuntime>,
+    live: LiveNotes,
+    folder: PathBuf,
+    ids: Vec<String>,
+    _dirs: [TempDir; 2],
+}
+
+/// A workspace, and one in the folder `inner` of it.
+fn desk() -> Desk {
+    let dirs = [TempDir::new().unwrap(), TempDir::new().unwrap()];
+    let folder = dirs[0].path().canonicalize().unwrap();
+    std::fs::create_dir(folder.join("inner")).unwrap();
+    let registry = WorkspaceRegistry::default();
+    let ids = ["", "inner"].map(|name| {
+        let list = registry.add(folder.join(name).to_string_lossy().into_owned()).unwrap();
+        list.workspaces.last().unwrap().id.clone()
+    });
+    let metadata = MetadataStore::default();
+    metadata.init_from_dir(dirs[1].path()).unwrap();
+    let app = mock_app();
+    app.manage(registry);
+    app.manage(metadata);
+    let live = LiveNotes::with(app.handle(), SOON);
+    Desk { app, live, folder, ids: ids.to_vec(), _dirs: dirs }
+}
+
+impl Desk {
+    fn write(&self, name: &str, text: impl AsRef<[u8]>) -> PathBuf {
+        let path = self.folder.join(name);
+        std::fs::write(&path, text).unwrap();
+        path
+    }
+
+    fn versions(&self, workspace: usize, name: &str) -> usize {
+        self.app.state::<MetadataStore>().list_document_versions(&self.ids[workspace], name, None, 10).unwrap().len()
+    }
+
+    fn type_first(&self, opened: &Opened, text: &str) {
+        let edits: Edits = serde_json::from_value(serde_json::json!([[0, text], opened.snapshot.body.encode_utf16().count()])).unwrap();
+        let pushed = self.live.notes.push(opened.note, opened.view, opened.snapshot.version, vec![edits]).unwrap().unwrap();
+        assert!(matches!(pushed, Pushed::Taken { .. }));
+    }
+
+    fn hears(&self) -> Receiver<serde_json::Value> {
+        let (heard, news) = channel();
+        self.app.listen_any(LIVE_NOTE_EVENT, move |event| heard.send(serde_json::from_str(event.payload()).unwrap()).unwrap());
+        news
+    }
+
+    fn names(&self) -> Vec<String> {
+        let mut names: Vec<_> =
+            std::fs::read_dir(&self.folder).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
+        names.sort();
+        names
+    }
+}
+
+#[test]
+fn a_save_goes_in_the_history_of_every_workspace_with_the_note() {
+    let desk = desk();
+    let path = desk.write("inner/Ìwé.md", "one\n");
+    let opened = desk.live.open("main", &path).unwrap();
+    desk.type_first(&opened, "typed ");
+    desk.live.close("main", opened.note, opened.view);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "typed one\n");
+    assert_eq!((desk.versions(0, "inner/Ìwé.md"), desk.versions(1, "Ìwé.md")), (1, 1));
+}
+
+#[test]
+fn a_text_no_history_holds_goes_beside_the_file() {
+    let desk = desk();
+    let path = desk.write("todo.txt", "same\n");
+    let opened = desk.live.open("main", &path).unwrap();
+    desk.type_first(&opened, "mine ");
+    std::fs::write(&path, "theirs\n").unwrap();
+    desk.live.file_changed(&path);
+    assert!(desk.live.notes.state(opened.note).unwrap().is_asking);
+    assert_eq!(std::fs::read_to_string(desk.folder.join("todo (replaced).txt")).unwrap(), "theirs\n");
+}
+
+#[test]
+fn tells_a_window_what_its_page_reads() {
+    let desk = desk();
+    let path = desk.write("a.md", "one\n");
+    let opened = desk.live.open("main", &path).unwrap();
+    let news = desk.hears();
+    desk.type_first(&opened, "typed ");
+    let edited = news.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(
+        edited,
+        serde_json::json!({
+            "note": opened.note, "kind": "edited",
+            "news": { "from": 0, "updates": [{ "by": opened.view, "edits": [[0, "typed "], 4] }] },
+        })
+    );
+    let state = news.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(state["state"], serde_json::json!({ "isUnsaved": true, "isAsking": false, "isGone": false, "error": null }));
+}
+
+#[test]
+fn a_window_that_left_shows_nothing_and_its_notes_are_saved() {
+    let desk = desk();
+    let path = desk.write("a.md", "one\n");
+    let opened = desk.live.open("main", &path).unwrap();
+    desk.type_first(&opened, "typed ");
+    desk.live.window_left("main");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "typed one\n");
+    assert!(desk.live.notes.state(opened.note).is_none());
+}
+
+#[test]
+fn quitting_keeps_what_could_not_be_saved_beside_the_note_once() {
+    let desk = desk();
+    let path = desk.write("a.md", "one\n");
+    let opened = desk.live.open("main", &path).unwrap();
+    desk.live.removing(&path, || std::fs::remove_file(&path)).unwrap();
+    desk.type_first(&opened, "typed ");
+    desk.live.save_for_quit();
+    desk.live.save_for_quit();
+    assert_eq!(desk.names(), ["a (unsaved changes).md", "inner"]);
+}
+
+#[test]
+fn what_a_crash_left_goes_in_the_history() {
+    let desk = desk();
+    let path = desk.write("a.md", "new\n");
+    desk.write(".a.md.compose-1", "old\n");
+    desk.live.open("main", &path).unwrap();
+    assert_eq!(desk.names(), ["a.md", "inner"]);
+    assert_eq!(desk.versions(0, "a.md"), 1);
+}
+
+#[test]
+fn a_file_that_is_too_large_or_no_text_is_said_to_be() {
+    let desk = desk();
+    let large = desk.write("large.md", vec![b'a'; 3 * 1024 * 1024]);
+    let latin = desk.write("latin.md", b"caf\xe9");
+    assert!(matches!(desk.live.open("main", &large), Err(FileError::TooLarge { .. })));
+    assert!(matches!(desk.live.open("main", &latin), Err(FileError::NotUtf8)));
+}

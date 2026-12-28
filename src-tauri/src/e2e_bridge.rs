@@ -10,11 +10,13 @@
 //! Wire format, one JSON object per line:
 //!   in  (stdin):  {"id": 1, "cmd": "workspace_list", "args": {}}
 //!   out (stdout): {"id": 1, "ok": <value>}  or  {"id": 1, "err": <value>}
+//!   out (stdout): {"event": "live-note", "payload": <value>}  at any time
 //! The first line out is `{"ready": true}`.
 
 use crate::capture::CapturedNote;
 use crate::db::clipboard_history::{ClipboardKind, NewClipboardItem};
 use crate::db::MetadataStore;
+use crate::live_notes::{LiveNotes, LIVE_NOTE_EVENT};
 use crate::workspace::WorkspaceRegistry;
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
@@ -23,7 +25,7 @@ use tauri::ipc::{CallbackFn, InvokeBody};
 use tauri::test::{get_ipc_response, mock_builder, mock_context, noop_assets, MockRuntime, INVOKE_KEY};
 use tauri::utils::acl::ExecutionContext;
 use tauri::webview::InvokeRequest;
-use tauri::{App, State, WebviewWindow, WebviewWindowBuilder};
+use tauri::{App, Listener, Manager, State, WebviewWindow, WebviewWindowBuilder};
 
 /// Registers the commands once: the dispatch table and the ACL allow-list are
 /// both derived from this one list, so they cannot disagree.
@@ -81,6 +83,16 @@ bridge_commands![
     crate::files::move_folder::workspace_move_folder,
     crate::files::workspace_list_versions,
     crate::files::workspace_read_file,
+    crate::live_notes::commands::live_notes_begin,
+    crate::live_notes::commands::live_note_open,
+    crate::live_notes::commands::live_note_close,
+    crate::live_notes::commands::live_note_push,
+    crate::live_notes::commands::live_note_since,
+    crate::live_notes::commands::live_note_set_head,
+    crate::live_notes::commands::live_note_save,
+    crate::live_notes::commands::live_note_resolve,
+    crate::live_notes::commands::live_notes_save_all,
+    crate::live_notes::commands::live_notes_look_at_files,
     crate::paged::paged_open,
     crate::paged::paged_window,
     crate::paged::paged_window_from,
@@ -169,7 +181,7 @@ fn build_app(profile: &Path) -> Result<App<MockRuntime>, String> {
             .runtime_authority_mut()
             .__allow_command(name, ExecutionContext::Local);
     }
-    builder()
+    let app = builder()
         .manage(registry)
         .manage(metadata)
         .manage(crate::external::ExternalFilesRegistry::default())
@@ -180,7 +192,9 @@ fn build_app(profile: &Path) -> Result<App<MockRuntime>, String> {
         .manage(crate::review::ReviewSessionStore::default())
         .manage(crate::index::WorkspaceIndexStore::default())
         .build(context)
-        .map_err(|error| format!("build mock app: {error}"))
+        .map_err(|error| format!("build mock app: {error}"))?;
+    app.manage(LiveNotes::new(app.handle()));
+    Ok(app)
 }
 
 fn request(cmd: &str, args: Value) -> InvokeRequest {
@@ -217,6 +231,12 @@ fn answer(webview: &WebviewWindow<MockRuntime>, line: &str) -> Value {
     }
 }
 
+/// One line at a time, whichever thread has something to say.
+fn write_line(line: &Value) -> Result<(), String> {
+    let mut out = std::io::stdout().lock();
+    writeln!(out, "{line}").and_then(|()| out.flush()).map_err(|error| error.to_string())
+}
+
 /// Serve requests from stdin until it closes. `profile` holds this run's
 /// config and data directories; nothing outside it is read or written except
 /// the workspace folders the test registers.
@@ -226,17 +246,20 @@ pub fn serve(profile: &Path) -> Result<(), String> {
         .build()
         .map_err(|error| format!("build webview: {error}"))?;
 
-    let mut out = std::io::stdout().lock();
-    writeln!(out, "{}", json!({ "ready": true })).map_err(|error| error.to_string())?;
-    out.flush().map_err(|error| error.to_string())?;
+    app.listen_any(LIVE_NOTE_EVENT, |event| {
+        let payload: Value = serde_json::from_str(event.payload()).unwrap_or_default();
+        if let Err(error) = write_line(&json!({ "event": LIVE_NOTE_EVENT, "payload": payload })) {
+            eprintln!("could not pass on an event: {error}");
+        }
+    });
+    write_line(&json!({ "ready": true }))?;
 
     for line in std::io::stdin().lock().lines() {
         let line = line.map_err(|error| error.to_string())?;
         if line.trim().is_empty() {
             continue;
         }
-        writeln!(out, "{}", answer(&webview, &line)).map_err(|error| error.to_string())?;
-        out.flush().map_err(|error| error.to_string())?;
+        write_line(&answer(&webview, &line))?;
     }
     Ok(())
 }
