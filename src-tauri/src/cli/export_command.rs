@@ -29,8 +29,9 @@ pub struct ExportArgs {
     /// current folder.
     #[arg(short, long)]
     pub output: Option<PathBuf>,
-    #[arg(short, long, value_enum, default_value = "pdf")]
-    pub format: Format,
+    /// Defaults to what the output's name ends in, or PDF.
+    #[arg(short, long, value_enum)]
+    pub format: Option<Format>,
     /// The document's title. Defaults to the first input's name.
     #[arg(short, long)]
     pub title: Option<String>,
@@ -40,7 +41,27 @@ pub struct ExportArgs {
 
 impl ExportArgs {
     pub fn needs_main_loop(&self) -> bool {
-        self.format != Format::Html
+        self.format().is_ok_and(|format| format != Format::Html)
+    }
+
+    /// The format asked for, or the one the output's name ends in.
+    fn format(&self) -> Result<Format, String> {
+        if let Some(format) = self.format {
+            return Ok(format);
+        }
+        let Some(extension) = self.output.as_deref().and_then(Path::extension) else {
+            return Ok(Format::Pdf);
+        };
+        match extension.to_string_lossy().to_lowercase().as_str() {
+            "pdf" => Ok(Format::Pdf),
+            "html" | "htm" => Ok(Format::Html),
+            "png" => Ok(Format::Png),
+            "jpg" | "jpeg" => Ok(Format::Jpg),
+            other => Err(format!(
+                "export makes PDF, HTML, PNG and JPG files, not .{other}; to write {} anyway, say which with -f",
+                self.output.as_deref().unwrap_or(Path::new("")).display()
+            )),
+        }
     }
 }
 
@@ -61,25 +82,26 @@ impl Exported {
 
 /// Combine and write. `host` is used for PDF and images.
 pub fn run(args: &ExportArgs, host: &MainThread) -> Result<Exported, String> {
+    let format = args.format()?;
     let name = default_name(&args.inputs[0]);
-    let output = args.output.clone().unwrap_or_else(|| PathBuf::from(format!("{name}.{}", extension(args.format))));
-    let (bytes, remarks) = match image_export::image_format(args.format) {
+    let output = args.output.clone().unwrap_or_else(|| PathBuf::from(format!("{name}.{}", extension(format))));
+    let (bytes, remarks) = match image_export::image_format(format) {
         Some(image) => card_bytes(args, image, host)?,
-        None => document_bytes(args, &name, host)?,
+        None => document_bytes(args, format, &name, host)?,
     };
     crate::files::write_file_atomic(&output, &bytes)
         .map_err(|error| format!("could not write {}: {error}", output.display()))?;
     Ok(Exported { path: output, remarks })
 }
 
-fn document_bytes(args: &ExportArgs, name: &str, host: &MainThread) -> Result<(Vec<u8>, Remarks), String> {
+fn document_bytes(args: &ExportArgs, format: Format, name: &str, host: &MainThread) -> Result<(Vec<u8>, Remarks), String> {
     if args.card.is_set() {
         return Err("--card, --size, --quote, --background and --no-mark are for -f png or -f jpg".to_owned());
     }
     let notes = read_note_texts(gather_notes(&args.inputs)?)?;
     let title = args.title.clone().unwrap_or_else(|| name.to_owned());
     let html = combined_html(&notes.texts, &title);
-    let bytes = match args.format {
+    let bytes = match format {
         Format::Html => html.into_bytes(),
         _ => html_to_pdf(host, &html)?,
     };
@@ -134,7 +156,7 @@ mod tests {
     use tempfile::tempdir;
 
     fn args(inputs: Vec<PathBuf>, output: PathBuf, format: Format) -> ExportArgs {
-        ExportArgs { inputs, output: Some(output), format, title: None, card: CardArgs::default() }
+        ExportArgs { inputs, output: Some(output), format: Some(format), title: None, card: CardArgs::default() }
     }
 
     #[test]
@@ -191,6 +213,35 @@ mod tests {
         assert!(run(&args(vec![dir.path().to_path_buf()], out.clone(), Format::Png), &host).is_err());
         assert!(run(&args(vec![dir.path().join("a.md"), dir.path().join("b.md")], out.clone(), Format::Png), &host).is_err());
         assert!(!out.exists());
+    }
+
+    #[test]
+    fn the_format_follows_the_output_name_unless_it_is_given() {
+        let format = |output: Option<&str>, format| {
+            let output = output.map(PathBuf::from);
+            ExportArgs { inputs: vec!["notes".into()], output, format, title: None, card: CardArgs::default() }.format()
+        };
+        let named = [("a.html", Format::Html), ("a.HTM", Format::Html), ("a.pdf", Format::Pdf), ("a.png", Format::Png), ("a.jpeg", Format::Jpg)];
+        for (name, expected) in named {
+            assert_eq!(format(Some(name), None), Ok(expected), "{name}");
+        }
+        assert_eq!(format(None, None), Ok(Format::Pdf));
+        assert_eq!(format(Some("report"), None), Ok(Format::Pdf));
+        assert_eq!(format(Some("a.html"), Some(Format::Pdf)), Ok(Format::Pdf));
+        assert_eq!(format(Some("a.docx"), Some(Format::Pdf)), Ok(Format::Pdf));
+    }
+
+    #[test]
+    fn a_name_no_format_goes_by_is_refused_and_its_file_left_alone() {
+        let dir = tempdir().unwrap();
+        let note = dir.path().join("a.md");
+        fs::write(&note, "my words").unwrap();
+        let mut asked = args(vec![note.clone()], note.clone(), Format::Html);
+        asked.format = None;
+        let refused = run(&asked, &MainThread::new(|_| Ok(()))).unwrap_err();
+        assert!(refused.contains("a.md") && refused.contains("-f"), "{refused}");
+        assert!(!asked.needs_main_loop());
+        assert_eq!(fs::read_to_string(&note).unwrap(), "my words");
     }
 
     #[test]

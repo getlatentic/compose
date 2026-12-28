@@ -60,7 +60,7 @@ fn export_pdf(scope: &ToolScope, args: &Args) -> Result<String, String> {
     let export = ExportArgs {
         inputs,
         output: Some(scope.root.join(&saved)),
-        format: Format::Pdf,
+        format: Some(Format::Pdf),
         title: args.text("title").map(str::to_owned),
         card: Default::default(),
     };
