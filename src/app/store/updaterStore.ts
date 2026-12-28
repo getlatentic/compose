@@ -2,6 +2,7 @@ import { create } from "zustand";
 
 import { checkForUpdate, relaunchApp, type PendingUpdate } from "../../lib/ipc/updater";
 import { showToast } from "../../features/toast/toastStore";
+import { saveEverything } from "../saveEverything";
 
 /** The self-update lifecycle. `available` carries the found update so the banner
  *  can start the download; `downloading` carries live byte progress; `ready`
@@ -78,6 +79,8 @@ export const useUpdaterStore = create<UpdaterState>((set, get) => ({
         }),
       );
       set({ status: { phase: "ready" } });
+      // Relaunching ends the app without closing its window.
+      await saveEverything();
       await relaunchApp();
     } catch (error) {
       const message = error instanceof Error ? error.message : "Couldn't install the update.";

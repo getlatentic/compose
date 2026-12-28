@@ -37,6 +37,10 @@ export function useQuickNote(api: CaptureApi) {
     window.addEventListener("blur", onBlur);
     return () => window.removeEventListener("blur", onBlur);
   }, [keepNotes]);
+  useEffect(() => {
+    const stop = api.beforeQuit(keepNotes);
+    return () => void stop.then((unlisten) => unlisten());
+  }, [api, keepNotes]);
 
   const close = useCallback(async () => {
     await keepNotes();

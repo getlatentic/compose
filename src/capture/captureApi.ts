@@ -1,6 +1,7 @@
 /** What the quick-note window asks of the app, behind one seam so it can be tested. */
 
 import type { ClipboardAccess } from "../lib/ipc/clipboardClient";
+import { saveBeforeQuit } from "../lib/ipc/quitClient";
 
 export type { ClipboardAccess };
 
@@ -69,6 +70,8 @@ export interface CaptureApi {
   /** Saves note `id` into the workspace and closes the window; `false` for blank text. */
   save(id: string, text: string): Promise<boolean>;
   close(): Promise<void>;
+  /** Has quitting the app wait for `keep`. */
+  beforeQuit(keep: () => Promise<void>): Promise<() => void>;
   /** The workspace a note goes to, or `null` when none is open. */
   destination(): Promise<string | null>;
   /** Calls back each time the window comes on screen, with the part to show. */
@@ -107,6 +110,7 @@ export const tauriCaptureApi: CaptureApi = {
     return (await invoke<CapturedNote | null>("capture_save", { id, text })) !== null;
   },
   close: () => invoke("capture_close"),
+  beforeQuit: saveBeforeQuit,
   async destination() {
     return (await invoke<CaptureDestination | null>("capture_destination"))?.name ?? null;
   },
