@@ -102,3 +102,8 @@ jobs:
         env:
           RUSTFLAGS: ""
         run: cargo check --all-targets
+      # The libraries hold no platform code, so one system is enough. The app's
+      # own tests run on macOS, and `cargo test` there leaves these out.
+      - name: Library tests
+        if: matrix.os == 'ubuntu-latest'
+        run: cargo test --no-fail-fast -p live-note -p paged-document -p workspace-index

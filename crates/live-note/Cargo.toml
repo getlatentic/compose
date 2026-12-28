@@ -1,0 +1,19 @@
+[package]
+name = "live-note"
+version = "0.1.0"
+edition = "2021"
+description = "The one live copy of an open note: every window showing it edits this text, and only this text is saved. No files, no clock, no Tauri."
+# Compose-internal; not part of the published harness family.
+publish = false
+
+[lib]
+name = "live_note"
+
+[dependencies]
+# Only "\n" ends a line, as in the editor.
+ropey = { version = "1.6.1", default-features = false, features = ["simd"] }
+serde = { version = "1", features = ["derive"] }
+similar = { version = "3.3", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+serde_json = "1"
