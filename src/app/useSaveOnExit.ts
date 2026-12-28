@@ -1,16 +1,18 @@
 import { useEffect } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { saveLargeDocuments } from "../lib/editor/largeDocumentSaves";
+import { saveBeforeQuit } from "../lib/ipc/quitClient";
 import { isTauriRuntime } from "../lib/runtime/desktopRuntime";
+import { saveEverything } from "./saveEverything";
 import { useWorkspaceStore } from "./workspaceStore";
 
 /**
  * Persist every dirty buffer, and every large file on screen, before the app
  * closes.
  *
- * On desktop we intercept the window's close request, write all unsaved edits
- * (active and background tabs), then destroy the window — so quitting never
- * drops work, even keystrokes still inside the 500ms editor debounce. A save
+ * On desktop there are two ways out, and each waits for the save: closing the
+ * window, which asks it first, and quitting, which does not and so is told to
+ * wait. Both write all unsaved edits (active and background tabs), even
+ * keystrokes still inside the 500ms editor debounce. A save
  * failure still lets the window close (the `finally`) so the user is never
  * trapped. The browser preview can't await an async save during `unload`, so it
  * falls back to the native unsaved-changes warning.
@@ -29,7 +31,7 @@ export function useSaveOnExit() {
           event.preventDefault();
           closing = true;
           try {
-            await Promise.all([useWorkspaceStore.getState().saveAllDirtyBuffers(), saveLargeDocuments()]);
+            await saveEverything();
           } finally {
             try {
               // Requires `core:window:allow-destroy` in the capability — without
@@ -47,7 +49,16 @@ export function useSaveOnExit() {
           unlisten = fn;
         })
         .catch(() => {});
-      return () => unlisten?.();
+      let stopSavingBeforeQuit: (() => void) | undefined;
+      void saveBeforeQuit(saveEverything)
+        .then((stop) => {
+          stopSavingBeforeQuit = stop;
+        })
+        .catch(() => {});
+      return () => {
+        unlisten?.();
+        stopSavingBeforeQuit?.();
+      };
     }
 
     function onBeforeUnload(event: BeforeUnloadEvent) {

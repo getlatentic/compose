@@ -7,8 +7,8 @@ use tauri::{App, AppHandle, Emitter, Manager, RunEvent, Wry};
 use crate::open_with::PendingOpenUrls;
 use crate::{
     app_group, autocorrect, boot_native_mark, capture, clipboard, data_reset, db, deep_link, external,
-    files, harness, index, logging, login_item, main_window, menu, open_with, paged, profile_migration, review, services,
-    share_inbox, spotlight, stale_state, user_tool_dirs, workspace,
+    files, harness, index, logging, login_item, main_window, menu, open_with, paged, profile_migration, quit, review,
+    services, share_inbox, spotlight, stale_state, user_tool_dirs, workspace,
 };
 #[cfg(target_os = "macos")]
 use crate::clipper;
@@ -61,6 +61,7 @@ pub(crate) fn builder() -> tauri::Builder<Wry> {
         .manage(external::ExternalFilesRegistry::default())
         .manage(paged::PagedDocuments::default())
         .manage(PendingOpenUrls::default())
+        .manage(quit::Quitting::default())
         .manage(services::PendingServiceText::default())
         .manage(share_inbox::ShareInboxState::default())
         .manage(clipboard::ClipboardHistory::default())
@@ -106,6 +107,7 @@ pub(crate) fn setup(app: &mut App, boot_script: String) -> Result<(), Box<dyn st
     }
     install_panic_log(&app_handle);
     route_menu_events(app);
+    quit::install(&app_handle);
     init_stores(&app_handle);
     start_extension_feeds(&app_handle);
     start_capture(&app_handle, windowless, quick_note);
@@ -304,22 +306,24 @@ pub(crate) fn handle_run_event(app_handle: &AppHandle, event: RunEvent) {
         // login launch or once the window was closed.
         #[cfg(target_os = "macos")]
         RunEvent::Reopen { .. } => main_window::ensure(app_handle),
-        // Quitting — signal every in-flight agent child so it doesn't orphan
-        // and keep editing files after the app is gone.
-        RunEvent::ExitRequested { .. } => {
+        // The app is going, however it was told to: signal every in-flight agent
+        // child so it doesn't orphan and keep editing files, and write the large
+        // files a window has not saved. ⌘Q sends no `ExitRequested`.
+        RunEvent::Exit => {
             app_handle
                 .state::<harness::runner::RunnerState>()
                 .cancel_all();
-            // The window saves its large files as it closes; this is for a
-            // quit that never asked the window.
             app_handle.state::<paged::PagedDocuments>().save_all();
         }
-        // Closing the window while the quick note keeps Compose running leaves
-        // an agent's edits with nothing to show or stop them: the same.
-        RunEvent::WindowEvent { label, event: tauri::WindowEvent::Destroyed, .. } if label == main_window::LABEL => {
-            app_handle
-                .state::<harness::runner::RunnerState>()
-                .cancel_all();
+        RunEvent::WindowEvent { label, event: tauri::WindowEvent::Destroyed, .. } => {
+            quit::window_closed(app_handle, &label);
+            // Closing the window while the quick note keeps Compose running
+            // leaves an agent's edits with nothing to show or stop them.
+            if label == main_window::LABEL {
+                app_handle
+                    .state::<harness::runner::RunnerState>()
+                    .cancel_all();
+            }
         }
         _ => {}
     }

@@ -40,6 +40,7 @@ mod menu;
 mod open_with;
 mod paged;
 mod profile_migration;
+pub mod quit;
 pub mod review;
 mod system;
 mod system_fonts;
@@ -219,6 +220,8 @@ pub fn run() {
             clipboard::clipboard_privacy_settings,
             share_inbox::share_inbox_import,
             cli::on_path::cli_command_status,
+            quit::quit_saved,
+            quit::quit_waits_for_window,
             cli::on_path::cli_command_install,
             cli::on_path::cli_command_remove,
             finder_extension::finder_extension_enabled,

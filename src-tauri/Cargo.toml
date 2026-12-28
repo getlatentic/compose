@@ -29,6 +29,10 @@ required-features = ["e2e-bridge"]
 name = "capture_panel"
 harness = false
 
+[[test]]
+name = "quit"
+harness = false
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

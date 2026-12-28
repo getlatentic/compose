@@ -22,6 +22,7 @@ export function fakeCaptureApi(
   let access = options.access ?? "allowed";
   let shown: ((view: QuickNoteView) => void) | null = null;
   let copied: (() => void) | null = null;
+  let quit: () => Promise<void> = async () => {};
   let now = 1_700_000_000_000;
 
   const summary = (clip: FakeClip, index: number): ClipboardSummary => ({
@@ -53,6 +54,10 @@ export function fakeCaptureApi(
       return true;
     }),
     close: vi.fn(async () => {}),
+    beforeQuit: vi.fn(async (keep: () => Promise<void>) => {
+      quit = keep;
+      return () => {};
+    }),
     destination: vi.fn(async () => "My Notes"),
     onShown: vi.fn(async (callback: (view: QuickNoteView) => void) => {
       shown = callback;
@@ -101,6 +106,8 @@ export function fakeCaptureApi(
     images,
     /** The shortcut opened the window on `view`. */
     show: (view: QuickNoteView) => shown?.(view),
+    /** The app is quitting: resolves once the window has kept its notes. */
+    quit: () => quit(),
     /** Something new was copied in another app. */
     copy(clip: FakeClip) {
       clips = [clip, ...clips];
