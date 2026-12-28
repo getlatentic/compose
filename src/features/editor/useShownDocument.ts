@@ -11,8 +11,7 @@ export const EMPTY_COMMENTS: Workspace["comments"] = [];
 
 /**
  * The note the editor shows, read narrowly from the store: each field is its
- * own subscription, so only what changed re-renders. `content` changes on
- * every keystroke, so only the editor leaf reads this hook.
+ * own subscription, so only what changed re-renders.
  */
 export function useShownDocument() {
   const activeWorkspaceId = useWorkspaceStore((state) => state.activeWorkspaceId);
@@ -31,13 +30,10 @@ export function useShownDocument() {
     const slash = workspace.activeFilePath.lastIndexOf("/");
     return slash > 0 ? workspace.activeFilePath.slice(0, slash) : undefined;
   });
+  const document = useWorkspaceStore((state) => selectFocusedWorkspace(state)?.fileContents[activeFilePath]?.note?.document);
   const content = useWorkspaceStore((state) => {
-    const workspace = selectFocusedWorkspace(state);
-    return workspace?.activeFilePath ? (workspace.fileContents[workspace.activeFilePath]?.content ?? "") : "";
-  });
-  const dirty = useWorkspaceStore((state) => {
-    const workspace = selectFocusedWorkspace(state);
-    return Boolean(workspace?.activeFilePath && workspace.fileContents[workspace.activeFilePath]?.dirty);
+    const buffer = selectFocusedWorkspace(state)?.fileContents[activeFilePath];
+    return buffer && !buffer.note ? buffer.content : "";
   });
   const comments = useWorkspaceStore((state) => selectFocusedWorkspace(state)?.comments ?? EMPTY_COMMENTS);
   const openComments = useMemo(
@@ -53,8 +49,10 @@ export function useShownDocument() {
     activeFilePath,
     plainText: isPlainTextPath(activeFilePath),
     workspacePath,
+    /** The note's live copy, which the editor shows and types in. */
+    document,
+    /** What a launch shows while there is no {@link document}. */
     content,
-    dirty,
     openComments,
   };
 }

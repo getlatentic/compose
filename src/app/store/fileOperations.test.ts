@@ -1,80 +1,45 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const files = vi.hoisted(() => ({
-  createFile: vi.fn(async () => ({ lastModifiedMs: 50 })),
-  writeFile: vi.fn(async () => ({ lastModifiedMs: 60 })),
-  renameFile: vi.fn(async () => {}),
-  deleteFolder: vi.fn(async () => {}),
-}));
-vi.mock("../../lib/ipc/filesClient", async (importOriginal) => {
-  const original = await importOriginal<typeof import("../../lib/ipc/filesClient")>();
-  return { ...original, ...files };
-});
-vi.mock("../../lib/ipc/workspaceClient", async (importOriginal) => {
-  const original = await importOriginal<typeof import("../../lib/ipc/workspaceClient")>();
-  return { ...original, saveWorkspaceTabs: vi.fn(async () => {}) };
-});
-const flushActiveEditor = vi.hoisted(() => vi.fn());
-vi.mock("../../lib/editor/editorFlush", async (importOriginal) => {
-  const original = await importOriginal<typeof import("../../lib/editor/editorFlush")>();
-  return { ...original, flushActiveEditor };
-});
+const files = vi.hoisted(() => ({ createFile: vi.fn(), renameFile: vi.fn(), moveFolder: vi.fn(), deleteFile: vi.fn(), deleteFolder: vi.fn() }));
+vi.mock("../../lib/ipc/liveNotesClient", async () => (await import("../../testing/appForTests")).liveNotesClient);
+vi.mock("../../lib/ipc/filesClient", async (importOriginal) => ({ ...(await importOriginal<object>()), ...files }));
+vi.mock("../../lib/ipc/workspaceClient", async (importOriginal) => ({ ...(await importOriginal<object>()), saveWorkspaceTabs: vi.fn(async () => {}) }));
 vi.mock("../../lib/runtime/desktopRuntime", () => ({ isTauriRuntime: () => true }));
 
-import { applyFileBuffer } from "../workspace/files";
-import { createWorkspaceFromPath } from "../workspace/workspaces";
-import { openWorkspaceFile } from "../workspace/tabs";
-import type { Workspace } from "../workspace/types";
+import { app, fileCommands } from "../../testing/appForTests";
+import { openWorkspaces, store, typeIn, workspace as ws } from "../../testing/openNotesForTests";
 import { useWorkspaceStore } from "../workspaceStore";
 
-const ws = () => useWorkspaceStore.getState().workspaces.find((w) => w.id === "ws")!;
-const store = () => useWorkspaceStore.getState();
-
-function setUp(paths: string[], active: string, folders: string[] = [], dirty: string[] = []) {
-  let workspace: Workspace = {
-    ...createWorkspaceFromPath("/tmp/notes"),
-    id: "ws",
-    scanState: "ready",
-    folders,
-    files: paths.map((relativePath) => ({ relativePath, lastModifiedMs: 1, sizeBytes: 1 })),
-  };
-  for (const path of paths) {
-    workspace = applyFileBuffer(workspace, path, { content: `${path} text`, lastModifiedMs: 1 });
-    workspace = openWorkspaceFile(workspace, path);
-    if (dirty.includes(path)) {
-      workspace = { ...workspace, fileContents: { ...workspace.fileContents, [path]: { ...workspace.fileContents[path], dirty: true } } };
-    }
-  }
-  workspace = openWorkspaceFile(workspace, active);
-  useWorkspaceStore.setState({ workspaces: [workspace], activeWorkspaceId: "ws", focusedArea: "workspace", navHistory: [], navIndex: -1, newNoteDir: "" });
-}
+const setUp = (paths: string[], folders: string[] = []) =>
+  openWorkspaces({ files: Object.fromEntries(paths.map((path) => [path, `${path} text`])), folders });
 
 beforeEach(() => {
-  for (const mock of [...Object.values(files), flushActiveEditor]) mock.mockClear();
+  app.reset();
+  for (const [name, mock] of Object.entries(files)) mock.mockReset().mockImplementation(fileCommands[name as keyof typeof files]);
 });
 
 describe("renaming a file by its path", () => {
   it("renames the file it is given and leaves the open note alone", async () => {
-    setUp(["a.md", "b.md"], "a.md");
+    await setUp(["a.md", "b.md"]);
     await store().renameFile("b.md", "c.md");
     expect(files.renameFile).toHaveBeenCalledWith("ws", "b.md", "c.md");
     expect(ws().activeFilePath).toBe("a.md");
     expect(ws().files.map((entry) => entry.relativePath)).toEqual(["a.md", "c.md"]);
     expect(ws().fileContents["c.md"]?.content).toBe("b.md text");
-    expect(flushActiveEditor).not.toHaveBeenCalled();
+    expect(app.open.sort()).toEqual(["ws/a.md", "ws/c.md"]);
   });
 
-  it("still renames the open note through renameActiveFile, flushing it before and after the file moves", async () => {
-    setUp(["a.md", "b.md"], "a.md");
+  it("renames the open note through renameActiveFile", async () => {
+    await setUp(["a.md", "b.md"]);
     await store().renameActiveFile("z.md");
     expect(files.renameFile).toHaveBeenCalledWith("ws", "a.md", "z.md");
     expect(ws().activeFilePath).toBe("z.md");
-    expect(flushActiveEditor).toHaveBeenCalledTimes(2);
+    expect(ws().fileContents["z.md"]?.content).toBe("a.md text");
   });
 
   it("points Back and Forward at the new name", async () => {
-    setUp(["a.md", "b.md"], "a.md");
+    await setUp(["a.md", "b.md"]);
     useWorkspaceStore.setState({
       navHistory: [
         { kind: "file", id: "b.md", workspaceId: "ws" },
@@ -90,25 +55,31 @@ describe("renaming a file by its path", () => {
 
 describe("deleting a folder", () => {
   it("saves the unsaved notes inside it before they go to the trash, and no others", async () => {
-    setUp(["Talks/x.md", "Talks/y.md", "other.md"], "Talks/x.md", ["Talks"], ["Talks/x.md", "other.md"]);
+    await setUp(["Talks/x.md", "Talks/y.md", "other.md"], ["Talks"]);
+    typeIn("Talks/x.md", "typed ");
+    typeIn("other.md", "typed ");
+    let savedBefore = 0;
+    files.deleteFolder.mockImplementationOnce(async () => {
+      savedBefore = app.saves.length;
+      return null;
+    });
     await store().deleteFolder("Talks");
-    expect(flushActiveEditor).toHaveBeenCalledTimes(1);
-    expect(files.writeFile.mock.calls.map((call) => (call as unknown[])[1])).toEqual(["Talks/x.md"]);
-    expect(files.writeFile.mock.invocationCallOrder[0]).toBeLessThan(files.deleteFolder.mock.invocationCallOrder[0]);
+    expect(app.saves).toEqual([["ws/Talks/x.md", "typed Talks/x.md text"]]);
+    expect(savedBefore).toBe(1);
     expect(ws().files.map((entry) => entry.relativePath)).toEqual(["other.md"]);
   });
 });
 
 describe("where a new note goes", () => {
   it("goes in the folder chosen in the tree", async () => {
-    setUp(["a.md"], "a.md", ["Ideas"]);
+    await setUp(["a.md"], ["Ideas"]);
     store().setNewNoteDir("Ideas");
     await store().createNote();
     expect(files.createFile.mock.calls[0]).toEqual(["ws", "Ideas/untitled-1.md", expect.any(String)]);
   });
 
   it("goes to the top level once the chosen folder is gone", async () => {
-    setUp(["a.md"], "a.md", ["Ideas"]);
+    await setUp(["a.md"], ["Ideas"]);
     store().setNewNoteDir("Gone");
     await store().createNote();
     expect(files.createFile.mock.calls[0]).toEqual(["ws", "untitled-1.md", expect.any(String)]);

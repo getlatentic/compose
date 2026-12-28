@@ -15,7 +15,7 @@
 import type { ExternalFilesList } from "../../lib/ipc/externalFilesClient";
 import type { WorkspaceFileEntry } from "../../lib/ipc/filesClient";
 import type { WorkspaceListResult } from "../../lib/ipc/workspaceClient";
-import { applyExternalFiles, applyFileBuffer, applyFileSnapshot } from "../workspace/files";
+import { applyExternalFiles, applyFileSnapshot, applyPaintedFile } from "../workspace/files";
 import { createLooseWorkspace, hydrateWorkspaceRecords } from "../workspace/workspaces";
 import type { Workspace } from "../workspace/types";
 import type { WorkspaceState } from "./types";
@@ -89,7 +89,7 @@ export function bootSeed(): Partial<WorkspaceState> {
 }
 
 /** The tree and the open document, on the workspace that will be showing them.
- *  The buffer is applied only when it is still the file the tabs point at — a
+ *  Its text is painted only when it is still the file the tabs point at — a
  *  payload can only ever be as fresh as the moment it was read. */
 function seedActiveWorkspace(workspace: Workspace, payload: BootPayload): Workspace {
   // Folders as well as files: a folder with no markdown file in it is invisible
@@ -102,5 +102,5 @@ function seedActiveWorkspace(workspace: Workspace, payload: BootPayload): Worksp
   if (!active || active.workspaceId !== seeded.id || active.relativePath !== seeded.activeFilePath) {
     return seeded;
   }
-  return applyFileBuffer(seeded, active.relativePath, active);
+  return applyPaintedFile(seeded, active.relativePath, active.content);
 }

@@ -3,7 +3,7 @@ import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { useUiStore } from "../../app/store/uiStore";
-import { applyFileBuffer } from "../../app/workspace/files";
+import { applyPaintedFile } from "../../app/workspace/files";
 import { openWorkspaceFile } from "../../app/workspace/tabs";
 import { createWorkspaceFromPath } from "../../app/workspace/workspaces";
 import { useWorkspaceStore } from "../../app/workspaceStore";
@@ -14,10 +14,10 @@ import { DocumentEditor } from "./DocumentEditor";
 
 function showNote(path: string, content: string) {
   const workspace = openWorkspaceFile(
-    applyFileBuffer(
+    applyPaintedFile(
       { ...createWorkspaceFromPath("/tmp/notes"), id: "ws", scanState: "ready", files: [{ relativePath: path, lastModifiedMs: 1, sizeBytes: 1 }] },
       path,
-      { content, lastModifiedMs: 1 },
+      content,
     ),
     path,
   );

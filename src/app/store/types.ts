@@ -1,7 +1,9 @@
+import type { Frontmatter } from "@latentic/live-markdown";
 import type { StoreApi } from "zustand";
 import type { ConversationSummary } from "../../lib/ipc/conversationsClient";
 import type { ReasoningEffort } from "../../lib/ipc/harnessRunClient";
-import type { Workspace, DocumentTextChange, OnboardingState, SourceRange, WorkspaceCommentThread, WorkspaceFileBuffer, WorkspaceFileEntry, WorkspaceFsEvent, WorkspaceListResult } from "../workspace/types";
+import type { KeptText } from "../../lib/ipc/liveNotesClient";
+import type { Workspace, OnboardingState, SourceRange, WorkspaceCommentThread, WorkspaceFileBuffer, WorkspaceFileEntry, WorkspaceFsEvent, WorkspaceListResult } from "../workspace/types";
 
 /**
  * One entry in the unified file+chat navigation history. Either the user was
@@ -207,16 +209,19 @@ export interface WorkspaceState {
     conversationId: string;
     title: string;
   } | null;
-  reloadActiveFile: () => Promise<void>;
   rebuildWorkspaceIndex: (workspaceId?: string) => Promise<void>;
   removeWorkspace: (workspaceId: string) => void;
   renameActiveFile: (toRelativePath: string) => Promise<void>;
   /** Rename or move one file of the active workspace by its path. */
   renameFile: (fromRelativePath: string, toRelativePath: string) => Promise<void>;
-  saveActiveFile: (options?: { implicit?: boolean }) => Promise<void>;
-  /** Flush the active editor and write every dirty buffer (all workspaces, incl.
-   *  background tabs) — the flush-on-quit that keeps closing the app from
-   *  dropping unsaved edits. */
+  /** The user saves the note on screen. One deleted under its tab comes back. */
+  saveActiveFile: () => Promise<void>;
+  /** The answer when another program changed the lines the user did. */
+  resolveConflict: (keep: KeptText) => Promise<void>;
+  /** Puts these fields in the front matter of the note on screen. */
+  setActiveProperties: (frontmatter: Frontmatter | null) => Promise<void>;
+  /** Writes every unsaved note, with what is still in the editor, before
+   *  something reads the files or the app goes. */
   saveAllDirtyBuffers: () => Promise<void>;
   selectFile: (path: string) => Promise<void>;
   /** Read the active file's buffer if it isn't loaded — the invariant that keeps
@@ -244,16 +249,9 @@ export interface WorkspaceState {
   /** The files refused as not UTF-8, by {@link largeFileKey}, with how many
    *  times: a new refusal means the file on disk may have changed. */
   notUtf8Files: Record<string, number>;
-  updateActiveContent: (markdown: string, changes?: DocumentTextChange[]) => void;
-  /** The editor's text for the file it is SHOWING, which is not always the
-   *  active one: the editor hands over its last edits after the active file
-   *  has changed. */
-  updateFileContent: (
-    workspaceId: string,
-    relativePath: string,
-    markdown: string,
-    changes?: DocumentTextChange[],
-  ) => void;
+  /** What the user typed in the text a launch painted, before the note's live
+   *  copy was there. */
+  typeInPaintedFile: (workspaceId: string, relativePath: string, content: string) => void;
   workspaces: Workspace[];
 }
 

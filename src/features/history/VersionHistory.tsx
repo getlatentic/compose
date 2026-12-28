@@ -21,13 +21,11 @@ export function VersionHistory({
   filePath,
   open,
   onClose,
-  onRestored,
 }: {
   workspaceId: string;
   filePath: string;
   open: boolean;
   onClose: () => void;
-  onRestored: () => void | Promise<void>;
 }) {
   const [versions, setVersions] = useState<DocumentVersion[]>([]);
   const [loading, setLoading] = useState(false);
@@ -69,7 +67,6 @@ export function VersionHistory({
     try {
       await saveBeforeRestore();
       await restoreVersion(workspaceId, filePath, version.revisionId);
-      await onRestored();
       onClose();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not restore this version.");

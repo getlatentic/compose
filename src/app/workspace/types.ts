@@ -1,4 +1,5 @@
-import type { CommentAnchor, DocumentTextChange, SourceRange, WorkspaceCommentThread } from "../../features/comments/commentModel";
+import type { CommentAnchor, SourceRange, WorkspaceCommentThread } from "../../features/comments/commentModel";
+import type { OpenNote } from "../../lib/documents/openNote";
 import type { ToolKind } from "../../lib/ipc/harnessRunClient";
 
 /**
@@ -308,12 +309,18 @@ export interface WorkspaceFileEntry {
   sizeBytes: number;
 }
 
+/** The text of an open file, for whatever reads it. It follows {@link note},
+ *  and is up to half a second behind what is typed. */
 export interface WorkspaceFileBuffer {
+  /** Another program changed the same lines, and the user is to choose. */
   conflict: boolean;
   content: string;
+  /** It has text the file does not. */
   dirty: boolean;
-  lastModifiedMs: number;
-  pendingChanges: DocumentTextChange[];
+  /** Its live copy, which the editor types in. Missing for the first moment of
+   *  a launch, when `painted` is what the file had. */
+  note?: OpenNote;
+  painted?: string;
 }
 
 export type WorkspaceScanState = "idle" | "loading" | "ready" | "failed";
@@ -342,7 +349,6 @@ export interface Workspace {
    */
   kind: WorkspaceKind;
   lastOpenedAt?: number;
-  lastSavedAt: Date | null;
   name: string;
   openFilePaths: string[];
   path: string;
@@ -384,7 +390,6 @@ export interface WorkspaceFsEvent {
 }
 
 export type FsEventEffect =
-  | { type: "reloadFile"; relativePath: string }
   | { type: "rescan" }
   /** The tree structure changed in-place (entry added/removed) — persist tabs
    * and refresh the search index, but no scan is needed. */

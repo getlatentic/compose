@@ -53,18 +53,17 @@ export const createChatSlice = (
     }
     // File-level changes (create / rewrite / delete) from the clone gate apply
     // to disk through the run's review session; the file watcher then refreshes
-    // any open buffer. bob's byte-range `replace` applies to the in-memory
-    // buffer here as before.
+    // any open buffer. bob's byte-range `replace` is made in the open note.
     if (suggestion.kind !== "replace") {
       void applyFileReviewChange(set, get, workspace.id, suggestion);
       return;
     }
 
-    set((state) => ({
-      workspaces: updateWorkspace(state.workspaces, workspace.id, (item) =>
-        acceptWorkspaceSuggestion(item, suggestionId, Date.now()),
-      ),
-    }));
+    const { workspace: accepted, edit } = acceptWorkspaceSuggestion(workspace, suggestionId, Date.now());
+    set((state) => ({ workspaces: updateWorkspace(state.workspaces, workspace.id, () => accepted) }));
+    if (edit) {
+      accepted.fileContents[edit.filePath]?.note?.replace(edit);
+    }
     persistComments(get().workspaces, workspace.id, showErrorToast);
   },
   rejectSuggestedEdit: (suggestionId: string) => {

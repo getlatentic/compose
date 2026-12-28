@@ -1,87 +1,47 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-const files = vi.hoisted(() => ({
-  writeFile: vi.fn(() => new Promise<never>(() => {})),
-  keepUnsaved: vi.fn(async () => {}),
-}));
-vi.mock("../lib/ipc/filesClient", async (importOriginal) => ({ ...(await importOriginal<object>()), ...files }));
+vi.mock("../lib/ipc/liveNotesClient", async () => (await import("../testing/appForTests")).liveNotesClient);
 
 import { registerActiveEditorFlush } from "../lib/editor/editorFlush";
+import { app } from "../testing/appForTests";
+import { openWorkspaces, typeIn } from "../testing/openNotesForTests";
 import { saveEverything } from "./saveEverything";
-import { applyFileBuffer } from "./workspace/files";
-import type { Workspace } from "./workspace/types";
-import { createWorkspaceFromPath } from "./workspace/workspaces";
-import { useWorkspaceStore } from "./workspaceStore";
 
-function withUnsaved(workspace: Workspace, path: string, content: string, conflict: boolean): Workspace {
-  const open = applyFileBuffer(workspace, path, { content, lastModifiedMs: 1 });
-  open.fileContents[path] = { ...open.fileContents[path], dirty: true, conflict };
-  return { ...open, files: [...open.files, { relativePath: path, lastModifiedMs: 1, sizeBytes: 1 }] };
-}
-
-beforeEach(() => {
+beforeEach(async () => {
+  app.reset();
+  await openWorkspaces({ files: { "a.md": "alpha", "b.md": "beta" } }, { id: "other", files: { "c.md": "gamma" } });
   vi.useFakeTimers();
-  files.writeFile.mockClear();
-  files.keepUnsaved.mockClear();
 });
-afterEach(() => vi.useRealTimers());
-
-it("a save that never ends does not keep any note from its copy", async () => {
-  let workspace: Workspace = { ...createWorkspaceFromPath("/notes"), id: "ws" };
-  workspace = withUnsaved(workspace, "stuck.md", "typed", false);
-  workspace = withUnsaved(workspace, "asked.md", "mine", true);
-  useWorkspaceStore.setState({ workspaces: [workspace], activeWorkspaceId: "ws" });
-
-  const saved = saveEverything();
-  await vi.advanceTimersByTimeAsync(3000);
-  await saved;
-
-  expect(files.keepUnsaved).toHaveBeenCalledWith("ws", "stuck.md", "typed");
-  expect(files.keepUnsaved).toHaveBeenCalledWith("ws", "asked.md", "mine");
+afterEach(() => {
+  registerActiveEditorFlush(null);
+  vi.useRealTimers();
 });
 
-it("typing during the save is saved too", async () => {
-  let workspace: Workspace = { ...createWorkspaceFromPath("/notes"), id: "ws" };
-  workspace = withUnsaved(workspace, "slow.md", "one", false);
-  useWorkspaceStore.setState({ workspaces: [workspace], activeWorkspaceId: "ws" });
-  files.writeFile.mockImplementationOnce(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 1000));
-    return { lastModifiedMs: 2 } as never;
-  });
-  files.writeFile.mockImplementationOnce(async () => ({ lastModifiedMs: 3 }) as never);
+it("saves the notes of every workspace", async () => {
+  typeIn("b.md", "typed ");
+  typeIn("c.md", "typed ", "other");
+  await saveEverything();
+  expect(app.saves).toEqual([["ws/b.md", "typed beta"], ["other/c.md", "typed gamma"]]);
+});
 
+it("saves what is typed while the disk is slow", async () => {
+  typeIn("a.md", "one ");
+  app.writing = new Promise((resolve) => setTimeout(resolve, 1000));
   const saved = saveEverything();
   registerActiveEditorFlush(() => {
     registerActiveEditorFlush(null);
-    useWorkspaceStore.getState().updateFileContent("ws", "slow.md", "one two");
+    typeIn("a.md", "two ");
   });
   await vi.advanceTimersByTimeAsync(3000);
   await saved;
-
-  expect(files.writeFile).toHaveBeenLastCalledWith("ws", "slow.md", "one two", 2, expect.anything());
-  expect(files.keepUnsaved).not.toHaveBeenCalled();
+  expect(app.files.get("ws/a.md")).toBe("two one alpha");
 });
 
-it("typing during a save that never ends is in the copy", async () => {
-  const workspace = withUnsaved({ ...createWorkspaceFromPath("/notes"), id: "ws" }, "stuck-too.md", "one", false);
-  useWorkspaceStore.setState({ workspaces: [workspace], activeWorkspaceId: "ws" });
-
-  const saved = saveEverything();
-  registerActiveEditorFlush(() => useWorkspaceStore.getState().updateFileContent("ws", "stuck-too.md", "one two"));
-  await vi.advanceTimersByTimeAsync(3000);
-  await saved;
-  registerActiveEditorFlush(null);
-
-  expect(files.keepUnsaved).toHaveBeenLastCalledWith("ws", "stuck-too.md", "one two");
-});
-
-it("a copy that never ends does not hold up leaving", async () => {
-  const workspace = withUnsaved({ ...createWorkspaceFromPath("/notes"), id: "ws" }, "asked.md", "mine", true);
-  useWorkspaceStore.setState({ workspaces: [workspace], activeWorkspaceId: "ws" });
-  files.keepUnsaved.mockReturnValueOnce(new Promise<never>(() => {}));
-
+it("a save that never ends does not hold up leaving", async () => {
+  typeIn("a.md", "one ");
+  app.writing = new Promise(() => {});
   const left = vi.fn();
   void saveEverything().then(left);
-  await vi.advanceTimersByTimeAsync(5000);
+  await vi.advanceTimersByTimeAsync(3000);
   expect(left).toHaveBeenCalledOnce();
 });

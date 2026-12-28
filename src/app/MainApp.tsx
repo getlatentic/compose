@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { subscribeToWorkspaceFs } from "../lib/ipc/fileWatcherClient";
 import { isTauriRuntime } from "../lib/runtime/desktopRuntime";
 import { AppShell } from "./AppShell";
+import { lookAtNoteFiles } from "../lib/ipc/liveNotesClient";
 import { useWorkspaceStore } from "./workspaceStore";
 import { useUiStore } from "./store/uiStore";
 import { openPathFromOs, useExternalFileOpen } from "../features/workspace/useExternalFileOpen";
@@ -122,6 +123,8 @@ export function MainApp() {
     }
     function onFocus() {
       void refreshWorkspaceTree(activeWorkspaceId ?? undefined);
+      // Files outside a workspace are not watched.
+      void lookAtNoteFiles().catch(() => undefined);
     }
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);

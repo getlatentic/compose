@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { addFileContextItem } from "./chatContext";
 import { addWorkspaceComment } from "./comments";
-import { applyFileBuffer, markBufferDirty } from "./files";
+import { applyPaintedFile, typeInPainted } from "./files";
 import { movedPath, moveWorkspacePaths } from "./movePaths";
 import { createWorkspaceFromPath } from "./workspaces";
 
@@ -17,8 +17,8 @@ function workspace() {
     openFilePaths: ["Projects/one.md", "A.md"],
     activeFilePath: "Projects/one.md",
   };
-  ws = applyFileBuffer(ws, "Projects/one.md", { content: "# One", lastModifiedMs: 1 });
-  ws = markBufferDirty(ws, "Projects/one.md", "# One, edited");
+  ws = applyPaintedFile(ws, "Projects/one.md", "# One");
+  ws = typeInPainted(ws, "Projects/one.md", "# One, edited");
   ws = addWorkspaceComment(ws, {
     body: "Check this",
     filePath: "Projects/one.md",

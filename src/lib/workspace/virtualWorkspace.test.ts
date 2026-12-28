@@ -54,7 +54,7 @@ describe("virtual workspace persistence", () => {
   });
 
   it("survives a reload: a written file is restored from persistence", async () => {
-    await vwWrite(workspaceId, "notes/keep.md", "# Keep me", null);
+    await vwWrite(workspaceId, "notes/keep.md", "# Keep me");
 
     // Simulate a browser reload: drop the in-memory tier, keep persistence.
     _resetVirtualWorkspaceForTests();

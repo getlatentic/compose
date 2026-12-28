@@ -15,6 +15,7 @@ import { createConversationsSlice } from "./store/conversationsSlice";
 import { createNavSlice } from "./store/navSlice";
 import { createOnboardingSlice } from "./store/onboardingSlice";
 import { bootSeed } from "./store/bootPayload";
+import { closeNotesLetGo } from "./store/openNotes";
 
 // Public surface preserved for existing importers of this module.
 export type { HarnessRunOptions, NavEntry } from "./store/types";
@@ -52,3 +53,5 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   // the slices' empty defaults and are present at the first render.
   ...bootSeed(),
 }));
+
+useWorkspaceStore.subscribe(closeNotesLetGo);

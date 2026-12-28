@@ -137,18 +137,20 @@ export function EditorRegion() {
       const container = area === "loose" ? selectLooseWorkspace(state) : state.activeWorkspace();
       const close = area === "loose" ? closeLooseTab : closeFileTab;
       const buffer = container?.fileContents[filePath];
-      if (!buffer?.dirty) {
+      // An open note is saved as it closes, unless it cannot be.
+      if (buffer?.note ? !buffer.note.isStuck : !buffer?.dirty) {
         close(filePath);
         return;
       }
       void (async () => {
         const confirmed = await confirm({
           title: "Unsaved changes",
-          message: `${filePath} has unsaved changes. Close the tab without saving?`,
+          message: `${filePath} has changes that could not be saved. Close the tab without them?`,
           confirmLabel: "Close without saving",
           danger: true,
         });
         if (confirmed) {
+          buffer?.note?.discard();
           close(filePath);
         }
       })();

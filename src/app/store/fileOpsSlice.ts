@@ -7,18 +7,16 @@ import {
   deleteFolder as deleteFolderIpc,
   renameFile as renameFileIpc,
 } from "../../lib/ipc/filesClient";
-import { applyFileBuffer, removeDeletedFile, removeWorkspaceFolder } from "../workspace/files";
+import { applyNote, removeDeletedFile, removeWorkspaceFolder } from "../workspace/files";
 import { openWorkspaceFile } from "../workspace/tabs";
 import { moveWorkspacePaths } from "../workspace/movePaths";
 import type { WorkspaceFileEntry } from "../workspace/types";
-import { flushActiveEditor } from "../../lib/editor/editorFlush";
 import { saveLargeDocuments } from "../../lib/editor/largeDocumentSaves";
-import { commitOutgoingFile } from "./editorHandoff";
 import { newNoteFolder, nextUntitledPath, updateWorkspace } from "./internals";
 import { persistComments, persistTabs } from "./persistence";
 import { pruneNavHistory, renameNavHistory } from "./navigation";
-import { saveBeforeRemoval } from "./saveBeforeRemoval";
-import { saveMoved, withoutWrites, writablePathsIn } from "./saveBuffer";
+import { openNote, saveNotesIn } from "./openNotes";
+import { asOwnWork } from "./ownWork";
 import { offerUndoDelete, offerUndoDeleteFolder } from "./undoDelete";
 
 /** Notes being created, keyed `${workspaceId}\n${path}`: a second "New note"
@@ -49,8 +47,7 @@ export const createFileOpsSlice = (
 
     try {
       const result = await createFileIpc(workspace.id, relativePath, content);
-      // The new note takes the editor: the one it leaves is saved first.
-      commitOutgoingFile(get, { id: workspace.id, path: relativePath });
+      const note = await openNote(set, get, workspace, relativePath);
       const newEntry: WorkspaceFileEntry = {
         lastModifiedMs: result.lastModifiedMs,
         relativePath,
@@ -63,11 +60,7 @@ export const createFileOpsSlice = (
             : [...item.files, newEntry].sort((a, b) =>
                 a.relativePath.localeCompare(b.relativePath),
               );
-          const withBuffer = applyFileBuffer(item, relativePath, {
-            content,
-            lastModifiedMs: result.lastModifiedMs,
-          });
-          return openWorkspaceFile({ ...withBuffer, files: filesWithNew }, relativePath);
+          return openWorkspaceFile({ ...applyNote(item, relativePath, note), files: filesWithNew }, relativePath);
         }),
       }));
       persistTabs(get().workspaces, workspace.id);
@@ -107,11 +100,9 @@ export const createFileOpsSlice = (
       return;
     }
     const prefix = `${folderPath}/`;
-    await saveBeforeRemoval(set, get, workspace.id, (path) => path.startsWith(prefix));
+    await saveNotesIn(get, workspace.id, folderPath);
     try {
-      const trashedName = await withoutWrites(workspace.id, writablePathsIn(get, workspace.id, folderPath), () =>
-        deleteFolderIpc(workspace.id, folderPath),
-      );
+      const trashedName = await asOwnWork(workspace.id, [folderPath], () => deleteFolderIpc(workspace.id, folderPath));
       set((state) => ({
         workspaces: updateWorkspace(state.workspaces, workspace.id, (item) =>
           removeWorkspaceFolder(item, folderPath),
@@ -156,10 +147,10 @@ export const createFileOpsSlice = (
       return;
     }
 
-    await saveBeforeRemoval(set, get, workspace.id, (path) => path === relativePath);
+    await saveNotesIn(get, workspace.id, relativePath);
 
     try {
-      await withoutWrites(workspace.id, [relativePath], () => deleteFileIpc(workspace.id, relativePath));
+      await asOwnWork(workspace.id, [relativePath], () => deleteFileIpc(workspace.id, relativePath));
       set((state) => ({
         // Deleting a BACKGROUND file never steals focus: the tab (if any)
         // closes in place and the active tab stays put.
@@ -208,26 +199,17 @@ export const createFileOpsSlice = (
       return;
     }
 
-    // The editor's last edits belong to the old path's buffer, which moves.
-    if (workspace.activeFilePath === from) {
-      flushActiveEditor();
-    }
     // A large file's edits are in the backend, against the old path: they
     // are written there before the file moves.
     await saveLargeDocuments();
     try {
-      await withoutWrites(workspace.id, [from, trimmed], () => renameFileIpc(workspace.id, from, trimmed));
-      // What was typed meanwhile is still the old path's, until it moves.
-      if (get().activeWorkspace()?.activeFilePath === from) {
-        flushActiveEditor();
-      }
+      await asOwnWork(workspace.id, [from, trimmed], () => renameFileIpc(workspace.id, from, trimmed));
       set((state) => ({
         workspaces: updateWorkspace(state.workspaces, workspace.id, (item) =>
           moveWorkspacePaths(item, from, trimmed, Date.now()),
         ),
         ...renameNavHistory(state, workspace.id, from, trimmed),
       }));
-      saveMoved(set, get, workspace.id, [trimmed]);
       persistTabs(get().workspaces, workspace.id);
       persistComments(get().workspaces, workspace.id, showErrorToast);
       void get().rebuildWorkspaceIndex(workspace.id);

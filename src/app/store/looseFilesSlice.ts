@@ -9,12 +9,11 @@ import { applyExternalFiles, looseEntries } from "../workspace/files";
 import { closeWorkspaceFileTab, openWorkspaceFile, reorderOpenTabs } from "../workspace/tabs";
 import type { Workspace } from "../workspace/types";
 import { flushActiveEditor } from "../../lib/editor/editorFlush";
-import { saveBuffer } from "./saveBuffer";
+import { updateWorkspace } from "./internals";
 import { keepBeside } from "./unsavedCopies";
 import { loadBufferIfMissing } from "./bufferLoader";
-import { commitOutgoingFile, settleLooseFocus } from "./editorHandoff";
+import { settleLooseFocus } from "./looseFocus";
 import { selectLooseWorkspace } from "./activeWorkspace";
-import { updateWorkspace } from "./internals";
 import { persistTabs } from "./persistence";
 import { pruneNavHistory, pushNavEntry } from "./navigation";
 
@@ -36,24 +35,24 @@ function looseWorkspaceOf(get: WorkspaceStoreGet): Workspace | null {
 async function keepUnsavedBeside(get: WorkspaceStoreGet, path: string): Promise<boolean> {
   const unsaved = () => {
     flushActiveEditor();
-    const loose = looseWorkspaceOf(get);
-    const buffer = loose?.fileContents[path];
-    return loose && buffer?.dirty ? { loose, buffer } : null;
+    const buffer = looseWorkspaceOf(get)?.fileContents[path];
+    return buffer?.dirty || buffer?.conflict ? buffer : null;
   };
   let kept: string | null = null;
   // Again when more was typed while a copy was made.
-  for (let left = unsaved(); left && left.buffer.content !== kept; left = unsaved()) {
+  for (let left = unsaved(); left && left.content !== kept; left = unsaved()) {
     try {
-      await keepBeside(left.loose, path, left.buffer);
+      await keepBeside(path, left);
     } catch {
       showErrorToast("Your unsaved changes could not be kept in a copy. To remove the file anyway, close its tab first.");
       return false;
     }
-    kept = left.buffer.content;
+    kept = left.content;
   }
   if (kept === null) {
     return true;
   }
+  looseWorkspaceOf(get)?.fileContents[path]?.note?.discard();
   showToast({ kind: "info", message: "Your unsaved changes are in a new file beside the original." });
   return true;
 }
@@ -96,8 +95,7 @@ export const createLooseFilesSlice = (
     // everything on ITS spelling of the path, not the OS event's. UNION with
     // the entries already in the store: multi-file opens run concurrently and
     // their add-responses can land out of order, so a stale (shorter) list
-    // must never drop a row a sibling call just added — losing the row also
-    // silently stops that file's autosave (the implicit-save guard checks it).
+    // must never drop a row a sibling call just added.
     set((state) => ({
       workspaces: updateWorkspace(state.workspaces, LOOSE_WORKSPACE_ID, (item) => {
         const known = new Set(item.files.map((entry) => entry.relativePath));
@@ -114,8 +112,6 @@ export const createLooseFilesSlice = (
     if (!loose || !loose.files.some((entry) => entry.relativePath === absolutePath)) {
       return;
     }
-    commitOutgoingFile(get, { id: LOOSE_WORKSPACE_ID, path: absolutePath });
-
     set((state) => {
       const updated = updateWorkspace(state.workspaces, LOOSE_WORKSPACE_ID, (item) =>
         openWorkspaceFile(item, absolutePath),
@@ -154,18 +150,15 @@ export const createLooseFilesSlice = (
     persistTabs(get().workspaces, LOOSE_WORKSPACE_ID);
   },
   removeLooseFile: async (absolutePath: string) => {
-    // Removing = stop tracking; the file on disk is untouched. Persist this
-    // file's pending edits first (best-effort) so nothing typed is lost with
-    // the tab — just this one buffer, not an app-wide flush. A CONFLICTED
-    // buffer goes in a copy instead: writing it would force-overwrite the
-    // newer on-disk version this row's ✕ promises to leave alone.
+    // Removing = stop tracking. The file gets what was typed in it, as it would
+    // by itself. Where the user was asked which text to keep, theirs goes in a
+    // copy: this row's ✕ promises to leave the newer file alone.
     flushActiveEditor();
-    const loose = looseWorkspaceOf(get);
-    const buffer = loose?.fileContents[absolutePath];
-    if (loose && buffer?.dirty && !buffer.conflict) {
+    const note = looseWorkspaceOf(get)?.fileContents[absolutePath]?.note;
+    if (note && !note.state.isAsking) {
       // One that finds the file changed asks first.
-      await saveBuffer(set, get, LOOSE_WORKSPACE_ID, absolutePath).catch(() => undefined);
-      if (looseWorkspaceOf(get)?.fileContents[absolutePath]?.conflict) {
+      const state = await note.save().catch(() => note.state);
+      if (state.isAsking) {
         showErrorToast("This file changed on disk. Choose which text to keep, or remove it again.");
         return;
       }

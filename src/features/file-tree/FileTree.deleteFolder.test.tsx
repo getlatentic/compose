@@ -35,7 +35,7 @@ beforeEach(() => {
   Object.defineProperty(HTMLElement.prototype, "offsetHeight", { configurable: true, get: () => 600 });
   Object.defineProperty(HTMLElement.prototype, "offsetWidth", { configurable: true, get: () => 300 });
   useWorkspaceStore.setState({
-    workspaces: [{ id: "w", files }] as never,
+    workspaces: [{ id: "w", files, fileContents: {} }] as never,
     activeWorkspaceId: "w",
   });
 });

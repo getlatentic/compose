@@ -1,7 +1,7 @@
 import type { WorkspaceState, WorkspaceStoreGet, WorkspaceStoreSet } from "./types";
 import { useUiStore } from "./uiStore";
 import { LOOSE_WORKSPACE_ID, createLooseWorkspace, createWorkspaceFromPath, hydrateWorkspaceRecords, realWorkspaces } from "../workspace/workspaces";
-import { applyFileSnapshot, applyScanResult, applyUneditedFileBuffer } from "../workspace/files";
+import { applyFileSnapshot, applyScanResult } from "../workspace/files";
 import { hydrateChatThread } from "../workspace/chatPersistence";
 import { openWorkspaceFile } from "../workspace/tabs";
 import type { WorkspaceListResult } from "../workspace/types";
@@ -19,12 +19,10 @@ import {
 import {
   persistTabs,
 } from "./persistence";
-import { commitOutgoingFile } from "./editorHandoff";
 import {
   pushNavEntry,
 } from "./navigation";
 import {
-  readFile as readFileIpc,
   scanFolders,
   scanWorkspace,
   snapshotWorkspaceFiles,
@@ -110,8 +108,6 @@ export const createLifecycleSlice = (
       return;
     }
 
-    commitOutgoingFile(get, { id: workspaceId, path: workspace.activeFilePath });
-
     const nowMs = Date.now();
     set((state) => {
       const updated = updateWorkspace(state.workspaces, workspaceId, (item) => ({
@@ -139,12 +135,6 @@ export const createLifecycleSlice = (
     void switchWorkspaceIpc(workspaceId).catch(() => undefined);
   },
   hydrateWorkspaces: (workspaceList: WorkspaceListResult) => {
-    const shown = get().focusedWorkspace();
-    // The user chose to let go of what a workspace they removed had unsaved.
-    if (shown?.kind === "loose" || workspaceList.workspaces.some((item) => item.id === shown?.id)) {
-      const next = get().workspaces.find((item) => item.id === workspaceList.activeWorkspaceId);
-      commitOutgoingFile(get, { id: next?.id ?? "", path: next?.activeFilePath ?? "" });
-    }
     set((state) => {
       // Records cover only REAL workspaces — carry the loose pseudo-workspace
       // (and its open external files) across every hydrate, kept last.
@@ -193,14 +183,14 @@ export const createLifecycleSlice = (
       .catch(() => {});
 
     // The file already open (a reopened workspace) is known before the scan —
-    // read its content CONCURRENTLY with the scan/comments/conversation so the
+    // open its note CONCURRENTLY with the scan/comments/conversation so the
     // editor paints in one round-trip, not a second sequential read. A fresh
-    // folder has no active file yet; its note is read after the scan.
+    // folder has no active file yet; its note is opened after the scan.
     const knownActiveFile = get().activeWorkspace()?.activeFilePath || "";
     try {
       // Independent IPC calls, run concurrently rather than awaited in series —
       // the load is a single round-trip instead of four.
-      const [entries, folders, comments, conversation, knownBuffer] = await Promise.all([
+      const [entries, folders, comments, conversation] = await Promise.all([
         scanWorkspace(workspaceId),
         scanFolders(workspaceId).catch(() => [] as string[]),
         // Guarded so only the SCAN owns the catch below — a comments hiccup must
@@ -212,20 +202,14 @@ export const createLifecycleSlice = (
         // Active conversation (most-recently-OPENED, non-archived) so the chat
         // survives reload. Best-effort — a failure mustn't block the scan.
         loadActiveConversation(workspaceId).catch(() => null),
-        knownActiveFile
-          ? readFileIpc(workspaceId, knownActiveFile).catch(() => null)
-          : Promise.resolve(null),
+        loadBufferIfMissing(set, get, workspaceId, knownActiveFile),
       ]);
       set((state) => ({
         workspaces: updateWorkspace(state.workspaces, workspaceId, (item) => {
-          let scanned = applyScanResult(
+          const scanned = applyScanResult(
             { ...item, comments: comments ?? item.comments, folders },
             entries,
           );
-          // Apply the concurrently-read buffer if its file survived the scan.
-          if (knownActiveFile && knownBuffer && scanned.activeFilePath === knownActiveFile) {
-            scanned = applyUneditedFileBuffer(scanned, knownActiveFile, knownBuffer);
-          }
           // Open the seeded Welcome note (or the first note) as PART of the scan
           // result — a freshly opened folder (the onboarding starter, or any
           // first open) then resolves straight to a document, with no "No note

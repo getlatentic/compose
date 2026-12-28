@@ -1,20 +1,11 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { app } from "../../testing/appForTests";
 import { FileNotFoundError, FileNotUtf8Error, FileTooLargeError } from "../../lib/workspace/fileErrors";
 
-const ipc = vi.hoisted(() => ({
-  readFile: vi.fn(),
-  externalReadFile: vi.fn(),
-}));
-vi.mock("../../lib/ipc/filesClient", async (importOriginal) => {
-  const original = await importOriginal<typeof import("../../lib/ipc/filesClient")>();
-  return { ...original, readFile: ipc.readFile };
-});
-vi.mock("../../lib/ipc/externalFilesClient", async (importOriginal) => {
-  const original = await importOriginal<typeof import("../../lib/ipc/externalFilesClient")>();
-  return { ...original, externalReadFile: ipc.externalReadFile };
-});
+const ipc = vi.hoisted(() => ({ openLiveNote: vi.fn() }));
+vi.mock("../../lib/ipc/liveNotesClient", () => ({ openLiveNote: ipc.openLiveNote }));
 
 const toast = vi.hoisted(() => ({ showErrorToast: vi.fn() }));
 vi.mock("../../features/toast/toastStore", async (importOriginal) => {
@@ -59,8 +50,8 @@ function store(over: Record<string, unknown>) {
 }
 
 beforeEach(() => {
-  ipc.readFile.mockReset();
-  ipc.externalReadFile.mockReset();
+  app.reset();
+  ipc.openLiveNote.mockReset();
   toast.showErrorToast.mockClear();
   persistence.persistTabs.mockClear();
 });
@@ -69,7 +60,7 @@ describe("a tab whose file cannot be read", () => {
   it("closes, and says so, when the file is gone but still listed", async () => {
     // The loose list is the registry of files the user opened, which outlives
     // the file: without this the tab sits on "Still opening…" for good.
-    ipc.externalReadFile.mockRejectedValue(new FileNotFoundError("No such file or directory"));
+    ipc.openLiveNote.mockRejectedValue(new FileNotFoundError("No such file or directory"));
     const { get, set, workspace } = store({});
 
     await loadBufferIfMissing(set, get, "loose", LOOSE);
@@ -80,7 +71,7 @@ describe("a tab whose file cannot be read", () => {
 
   it("closes quietly when the list has already dropped the file", async () => {
     // The tree no longer offers it, so the tab going is the expected end of it.
-    ipc.readFile.mockRejectedValue(new Error("read hiccup"));
+    ipc.openLiveNote.mockRejectedValue(new Error("read hiccup"));
     const { get, set, workspace } = store({ id: "ws", kind: "directory", files: [] });
 
     await loadBufferIfMissing(set, get, "ws", LOOSE);
@@ -92,7 +83,7 @@ describe("a tab whose file cannot be read", () => {
   it("keeps the tab when the read merely failed and the file is still listed", async () => {
     // A permissions blip or an evicted iCloud copy is not a missing file:
     // closing the tab would throw away what the user was reading.
-    ipc.readFile.mockRejectedValue(new Error("Operation not permitted"));
+    ipc.openLiveNote.mockRejectedValue(new Error("Operation not permitted"));
     const { get, set, workspace } = store({ id: "ws", kind: "directory" });
 
     await loadBufferIfMissing(set, get, "ws", LOOSE);
@@ -107,7 +98,7 @@ describe("a file too large to read whole", () => {
 
   it("keeps its tab, gets no buffer, and is marked with its size", async () => {
     // The screen that shows it a window at a time is chosen by this mark.
-    ipc.readFile.mockRejectedValue(new FileTooLargeError(6_000_000));
+    ipc.openLiveNote.mockRejectedValue(new FileTooLargeError(6_000_000));
     const { get, set, workspace, largeFiles } = store(LARGE);
     await loadBufferIfMissing(set, get, "ws", "big.md");
     expect(workspace().openFilePaths).toEqual(["big.md"]);
@@ -117,11 +108,11 @@ describe("a file too large to read whole", () => {
   });
 
   it("is not read again once it is known to be large", async () => {
-    ipc.readFile.mockRejectedValue(new FileTooLargeError(6_000_000));
+    ipc.openLiveNote.mockRejectedValue(new FileTooLargeError(6_000_000));
     const { get, set } = store(LARGE);
     await loadBufferIfMissing(set, get, "ws", "big.md");
     await loadBufferIfMissing(set, get, "ws", "big.md");
-    expect(ipc.readFile).toHaveBeenCalledTimes(1);
+    expect(ipc.openLiveNote).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -129,7 +120,7 @@ describe("a file that is not UTF-8 text", () => {
   const OTHER = { id: "ws", kind: "directory", files: [{ relativePath: "old.md" }], openFilePaths: ["old.md"], activeFilePath: "old.md" };
 
   it("keeps its tab, gets no buffer to edit, and is marked", async () => {
-    ipc.readFile.mockRejectedValue(new FileNotUtf8Error());
+    ipc.openLiveNote.mockRejectedValue(new FileNotUtf8Error());
     const { get, set, workspace, notUtf8Files } = store(OTHER);
     await loadBufferIfMissing(set, get, "ws", "old.md");
     expect(workspace().openFilePaths).toEqual(["old.md"]);
@@ -141,10 +132,11 @@ describe("a file that is not UTF-8 text", () => {
   });
 
   it("opens once it has been saved as UTF-8", async () => {
-    ipc.readFile.mockRejectedValueOnce(new FileNotUtf8Error());
+    ipc.openLiveNote.mockRejectedValueOnce(new FileNotUtf8Error());
     const { get, set, workspace, notUtf8Files } = store(OTHER);
     await loadBufferIfMissing(set, get, "ws", "old.md");
-    ipc.readFile.mockResolvedValueOnce({ content: "caf\u00e9", lastModifiedMs: 2 });
+    app.files.set("ws/old.md", "caf\u00e9");
+    ipc.openLiveNote.mockImplementationOnce((file) => app.openNote(file));
     await loadBufferIfMissing(set, get, "ws", "old.md");
     expect(Object.keys(workspace().fileContents)).toEqual(["old.md"]);
     expect(notUtf8Files()).toEqual({});

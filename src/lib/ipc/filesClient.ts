@@ -1,5 +1,4 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { DocumentTextChange } from "../../features/comments/commentModel";
 import { isTauriRuntime } from "../runtime/desktopRuntime";
 import { FileConflictError, FileNotFoundError, FileNotUtf8Error, FileTooLargeError } from "../workspace/fileErrors";
 import {
@@ -9,7 +8,6 @@ import {
   vwRead,
   vwRename,
   vwScan,
-  vwWrite,
 } from "../workspace/virtualWorkspace";
 
 // Re-exported so existing importers (incl. filesClient.test.ts) keep
@@ -125,25 +123,6 @@ export async function readFile(
   });
 }
 
-export async function writeFile(
-  workspaceId: string,
-  relativePath: string,
-  content: string,
-  expectedLastModifiedMs: number | null,
-  changes: DocumentTextChange[] = [],
-): Promise<WorkspaceWriteResult> {
-  if (!isTauriRuntime()) {
-    return vwWrite(workspaceId, relativePath, content, expectedLastModifiedMs);
-  }
-  return invokeFile<WorkspaceWriteResult>("workspace_write_file", {
-    workspaceId,
-    relativePath,
-    content,
-    expectedLastModifiedMs,
-    changes,
-  });
-}
-
 export async function createFile(
   workspaceId: string,
   relativePath: string,
@@ -243,15 +222,6 @@ export async function duplicatePath(workspaceId: string, relativePath: string): 
     return null;
   }
   return invokeFile<DuplicatedItem>("workspace_duplicate", { workspaceId, relativePath });
-}
-
-/** Keep text typed in a note, that another program changed too, in a new file
- *  beside it. The browser preview has no real filesystem and no other program. */
-export async function keepUnsaved(workspaceId: string, relativePath: string, content: string): Promise<void> {
-  if (!isTauriRuntime()) {
-    return;
-  }
-  await invokeFile<null>("workspace_keep_unsaved", { workspaceId, relativePath, content });
 }
 
 /** Move a folder, with everything in it, to `toRelative`. Refused when that

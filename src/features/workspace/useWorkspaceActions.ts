@@ -11,8 +11,7 @@ import {
   importFolderFromPicker,
   type ImportedFile,
 } from "../../lib/workspace/folderImport";
-import { flushActiveEditor } from "../../lib/editor/editorFlush";
-import { countUnsavedBuffers } from "../../lib/workspace/unsavedBuffers";
+import { stuckNotes } from "../../lib/workspace/unsavedBuffers";
 import { useConfirm } from "../dialogs/ConfirmProvider";
 import { useWorkspaceStore } from "../../app/workspaceStore";
 import { showAddedWorkspace } from "./showAddedWorkspace";
@@ -139,23 +138,24 @@ export function useWorkspaceActions(): WorkspaceActions {
   async function removeRecent(workspaceId: string) {
     // Removing drops the workspace's in-memory buffers with it, so warn before
     // discarding unsaved edits (the folder's saved files on disk are untouched).
-    flushActiveEditor();
+    await useWorkspaceStore.getState().saveAllDirtyBuffers();
     const workspace = useWorkspaceStore
       .getState()
       .workspaces.find((item) => item.id === workspaceId);
-    const unsaved = workspace ? countUnsavedBuffers(workspace) : 0;
-    if (workspace && unsaved > 0) {
+    const stuck = workspace ? stuckNotes(workspace) : [];
+    if (workspace && stuck.length > 0) {
       const confirmed = await confirm({
         title: "Remove workspace with unsaved changes?",
-        message: `“${workspace.name}” has ${unsaved} ${
-          unsaved === 1 ? "file" : "files"
-        } with unsaved changes. Removing it from the list discards those edits. Your saved files on disk are not deleted.`,
+        message: `“${workspace.name}” has ${stuck.length} ${
+          stuck.length === 1 ? "file" : "files"
+        } with changes that could not be saved. Removing it from the list discards those edits. Your saved files on disk are not deleted.`,
         confirmLabel: "Remove anyway",
         danger: true,
       });
       if (!confirmed) {
         return;
       }
+      for (const note of stuck) note.discard();
     }
     try {
       const list = await removeWorkspace(workspaceId);

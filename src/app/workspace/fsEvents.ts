@@ -1,4 +1,3 @@
-import { markBufferConflict } from "./files";
 import { closeWorkspaceFileTab } from "./tabs";
 import type { FsEventEffect, Workspace, WorkspaceFileEntry, WorkspaceFsEvent } from "./types";
 
@@ -6,9 +5,11 @@ import type { FsEventEffect, Workspace, WorkspaceFileEntry, WorkspaceFsEvent } f
  * A file-system event on a workspace's folder: what it changes in the workspace, and what the app should do about it.
  */
 
+/** `unsaved` are the notes at the event's path with text only Compose has. */
 export function applyFsEvent(
   workspace: Workspace,
   event: WorkspaceFsEvent,
+  unsaved: ReadonlySet<string> = new Set(),
 ): { workspace: Workspace; effect: FsEventEffect } {
   if (event.kind === "rescan") {
     // The watcher lost sync (queue overflow, or a gap while re-establishing):
@@ -20,54 +21,20 @@ export function applyFsEvent(
     return { workspace, effect: { type: "noop" } };
   }
   if (event.kind === "removed") {
-    return applyRemovedPath(workspace, event.relativePath);
+    return applyRemovedPath(workspace, event.relativePath, unsaved);
   }
   if (event.kind === "created") {
     return applyCreatedPath(workspace, event);
   }
 
-  const buffer = workspace.fileContents[event.relativePath];
-
-  // Echo of our OWN write (autosave / manual save), or an older event:
-  // the open buffer's mtime is already >= the event's. Return the
-  // workspace UNCHANGED. We previously rebuilt `files` here to refresh the
-  // entry's mtime, but that churns the `files` array reference on every
-  // autosave-driven watcher echo and re-renders the entire file tree
-  // (incl. each row's Carbon OverflowMenu) for nothing — confirmed via
-  // react-scan. Conflict detection keys off the *buffer's* mtime, not the
-  // file-entry's, so skipping the entry-mtime refresh here is safe.
-  if (buffer && event.lastModifiedMs != null && event.lastModifiedMs <= buffer.lastModifiedMs) {
+  // An open note hears of its file from its live copy.
+  const { relativePath, lastModifiedMs } = event;
+  const listed = workspace.files.find((entry) => entry.relativePath === relativePath);
+  if (!lastModifiedMs || !listed || listed.lastModifiedMs === lastModifiedMs) {
     return { workspace, effect: { type: "noop" } };
   }
-
-  const updatedFiles = event.lastModifiedMs
-    ? workspace.files.map((entry) =>
-        entry.relativePath === event.relativePath
-          ? { ...entry, lastModifiedMs: event.lastModifiedMs as number }
-          : entry,
-      )
-    : workspace.files;
-
-  if (!buffer) {
-    return {
-      workspace: { ...workspace, files: updatedFiles },
-      effect: { type: "noop" },
-    };
-  }
-
-  // Unsaved edits are only here. Whoever changed the file, an assistant
-  // included, the user decides which text stays.
-  if (buffer.dirty) {
-    return {
-      workspace: markBufferConflict({ ...workspace, files: updatedFiles }, event.relativePath),
-      effect: { type: "noop" },
-    };
-  }
-
-  return {
-    workspace: { ...workspace, files: updatedFiles },
-    effect: { type: "reloadFile", relativePath: event.relativePath },
-  };
+  const files = workspace.files.map((entry) => (entry === listed ? { ...entry, lastModifiedMs } : entry));
+  return { workspace: { ...workspace, files }, effect: { type: "noop" } };
 }
 
 /** Every ancestor directory of a relative path, outermost first. */
@@ -131,6 +98,7 @@ function applyCreatedPath(
 function applyRemovedPath(
   workspace: Workspace,
   relativePath: string,
+  unsaved: ReadonlySet<string>,
 ): { workspace: Workspace; effect: FsEventEffect } {
   // Known as a file OR as an open tab: a transient scan miss drops the entry
   // from `files` while deliberately keeping the tab (see applyScanResult) —
@@ -141,11 +109,8 @@ function applyRemovedPath(
   if (isKnownFile) {
     // An EXTERNAL removal of a file with unsaved edits keeps the tab and its
     // buffer — the user's work outlives the file, and an explicit save
-    // re-creates it deliberately. Only the tree row goes. (Implicit saves
-    // never write a path that is missing from `files`, so keeping the buffer
-    // cannot silently resurrect the file.)
-    const buffer = workspace.fileContents[relativePath];
-    if (buffer?.dirty) {
+    // re-creates it deliberately. Only the tree row goes.
+    if (unsaved.has(relativePath)) {
       const files = workspace.files.filter((entry) => entry.relativePath !== relativePath);
       return { workspace: { ...workspace, files }, effect: { type: "treeChanged" } };
     }
@@ -158,7 +123,7 @@ function applyRemovedPath(
     let updated = workspace;
     for (const { relativePath: path } of workspace.files) {
       // Unsaved edits outlive the file here too.
-      if (path.startsWith(prefix) && !workspace.fileContents[path]?.dirty) {
+      if (path.startsWith(prefix) && !unsaved.has(path)) {
         updated = closeWorkspaceFileTab(updated, path);
       }
     }

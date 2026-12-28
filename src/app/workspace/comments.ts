@@ -1,5 +1,4 @@
 import { applyDocumentChangesToComments, createCommentThread, moveCommentsToFile, type DocumentTextChange, type SourceRange } from "../../features/comments/commentModel";
-import { markBufferDirty } from "./files";
 import type { Workspace } from "./types";
 
 /**
@@ -64,21 +63,16 @@ export function addWorkspaceComment(
   };
 }
 
-export function applyWorkspaceDocumentChanges(
+/** Moves the comments of a note with a change to its text. */
+export function shiftWorkspaceComments(
   workspace: Workspace,
   relativePath: string,
-  content: string,
   changes: DocumentTextChange[],
   timestamp: number,
 ): Workspace {
-  const next = markBufferDirty(workspace, relativePath, content, changes);
-  if (next === workspace || changes.length === 0) {
-    return next;
-  }
-
   return {
-    ...next,
-    comments: applyDocumentChangesToComments(next.comments, relativePath, changes, timestamp),
+    ...workspace,
+    comments: applyDocumentChangesToComments(workspace.comments, relativePath, changes, timestamp),
   };
 }
 

@@ -73,7 +73,7 @@ describe("reviewing a note with Windows line endings", () => {
     const workspace = createWorkspaceFromPath("/tmp/notes");
     const start: Workspace = {
       ...workspace,
-      fileContents: { "a.md": { content: before, conflict: false, dirty: false, lastModifiedMs: 1, pendingChanges: [] } },
+      fileContents: { "a.md": { content: before, conflict: false, dirty: false } },
       chatThread: {
         ...workspace.chatThread,
         messages: [{ id: "m1", role: "assistant", content: "Done.", activity: null, runId: "run-1", suggestions: [rewrite(before, after)] }],

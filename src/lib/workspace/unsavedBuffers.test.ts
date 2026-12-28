@@ -1,28 +1,14 @@
-import { describe, expect, it } from "vitest";
+import { expect, it } from "vitest";
 
-import { countUnsavedBuffers } from "./unsavedBuffers";
 import type { WorkspaceFileBuffer } from "../../app/workspace/types";
+import type { OpenNote } from "../documents/openNote";
+import { stuckNotes } from "./unsavedBuffers";
 
-function buffer(dirty: boolean): WorkspaceFileBuffer {
-  return { conflict: false, content: "", dirty, lastModifiedMs: 0, pendingChanges: [] };
-}
+const buffer = (isStuck: boolean): WorkspaceFileBuffer => ({ conflict: false, content: "", dirty: true, note: { isStuck } as OpenNote });
 
-describe("countUnsavedBuffers", () => {
-  it("is zero when no files are open", () => {
-    expect(countUnsavedBuffers({ fileContents: {} })).toBe(0);
-  });
-
-  it("is zero when every open buffer is saved", () => {
-    expect(
-      countUnsavedBuffers({ fileContents: { "a.md": buffer(false), "b.md": buffer(false) } }),
-    ).toBe(0);
-  });
-
-  it("counts only the dirty buffers", () => {
-    expect(
-      countUnsavedBuffers({
-        fileContents: { "a.md": buffer(true), "b.md": buffer(false), "c.md": buffer(true) },
-      }),
-    ).toBe(2);
-  });
+it("finds the notes that cannot be saved, among those that can and a text without a note", () => {
+  const stuck = buffer(true);
+  const painted: WorkspaceFileBuffer = { conflict: false, content: "", dirty: false, painted: "" };
+  expect(stuckNotes({ fileContents: { "a.md": buffer(false), "b.md": stuck, "c.md": painted } })).toEqual([stuck.note]);
+  expect(stuckNotes({ fileContents: {} })).toEqual([]);
 });

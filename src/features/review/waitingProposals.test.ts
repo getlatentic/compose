@@ -19,7 +19,7 @@ function workspaceWith(suggestions: WorkspaceDocumentSuggestion[], open: Record<
   const ws = createWorkspaceFromPath("/tmp/notes");
   const message: WorkspaceChatMessage = { id: "m1", role: "assistant", content: "Done.", activity: null, runId: "run-1", suggestions };
   const fileContents = Object.fromEntries(
-    Object.entries(open).map(([path, content]) => [path, { content, conflict: false, dirty: false, lastModifiedMs: 1, pendingChanges: [] }]),
+    Object.entries(open).map(([path, content]) => [path, { content, conflict: false, dirty: false }]),
   );
   return { ...ws, fileContents, chatThread: { ...ws.chatThread, messages: [message] } };
 }

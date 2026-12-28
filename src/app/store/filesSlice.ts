@@ -1,7 +1,6 @@
 import type { WorkspaceState, WorkspaceStoreGet, WorkspaceStoreSet } from "./types";
 import { closeWorkspaceFileTab, openWorkspaceFile, reorderOpenTabs } from "../workspace/tabs";
 import { loadBufferIfMissing } from "./bufferLoader";
-import { commitOutgoingFile } from "./editorHandoff";
 import { updateWorkspace } from "./internals";
 import { persistTabs } from "./persistence";
 import { pushNavEntry } from "./navigation";
@@ -31,11 +30,6 @@ export const createFilesSlice = (
     if (!workspace) {
       return;
     }
-
-    // Persist the OUTGOING file — whatever the editor shows, possibly an
-    // external one — before switching, so a quick tab switch (before the ~1s
-    // autosave fires) never strands its edits off-disk.
-    commitOutgoingFile(get, { id: workspace.id, path });
 
     set((state) => {
       const updated = updateWorkspace(state.workspaces, workspace.id, (item) =>

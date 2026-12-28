@@ -11,22 +11,13 @@ const externalFiles = vi.hoisted(() => ({
   externalAdd: vi.fn(),
   externalRemove: vi.fn(),
   externalSaveTabs: vi.fn(async () => {}),
-  externalReadFile: vi.fn(),
-  externalWriteFile: vi.fn(),
   externalKeepUnsaved: vi.fn(async () => {}),
   externalList: vi.fn(async () => ({ files: [], openPaths: [], activePath: "" })),
   resolveOpenPath: vi.fn(),
 }));
 vi.mock("../../lib/ipc/externalFilesClient", () => externalFiles);
 
-const workspaceFiles = vi.hoisted(() => ({
-  readFile: vi.fn(),
-  writeFile: vi.fn(),
-}));
-vi.mock("../../lib/ipc/filesClient", async (importOriginal) => {
-  const original = await importOriginal<typeof import("../../lib/ipc/filesClient")>();
-  return { ...original, readFile: workspaceFiles.readFile, writeFile: workspaceFiles.writeFile };
-});
+vi.mock("../../lib/ipc/liveNotesClient", async () => (await import("../../testing/appForTests")).liveNotesClient);
 // Tab persistence for REAL workspaces goes through the workspace client; keep
 // it inert so selectFile in tests doesn't hit Tauri.
 vi.mock("../../lib/ipc/workspaceClient", async (importOriginal) => {
@@ -39,7 +30,8 @@ vi.mock("../../lib/ipc/workspaceClient", async (importOriginal) => {
 });
 vi.mock("../../lib/runtime/desktopRuntime", () => ({ isTauriRuntime: () => true }));
 
-import { FileConflictError } from "../../lib/ipc/filesClient";
+import { app } from "../../testing/appForTests";
+import { held, openWorkspaces, settled, store, typeIn } from "../../testing/openNotesForTests";
 import { useWorkspaceStore } from "../workspaceStore";
 import { LOOSE_WORKSPACE_ID, createLooseWorkspace, createWorkspaceFromPath } from "../workspace/workspaces";
 import { openWorkspaceFile } from "../workspace/tabs";
@@ -74,10 +66,7 @@ beforeEach(() => {
     list: { files: [{ path, addedAtMs: 1 }], openPaths: [], activePath: "" },
   }));
   externalFiles.externalRemove.mockResolvedValue({ files: [], openPaths: [], activePath: "" });
-  externalFiles.externalReadFile.mockResolvedValue({ content: "# external", lastModifiedMs: 10 });
-  externalFiles.externalWriteFile.mockResolvedValue({ lastModifiedMs: 20 });
-  workspaceFiles.readFile.mockResolvedValue({ content: "# workspace", lastModifiedMs: 5 });
-  workspaceFiles.writeFile.mockResolvedValue({ lastModifiedMs: 6 });
+  app.reset({ [NOTE]: "# external", "ws-1/a.md": "# workspace" });
   seedRealWorkspace();
 });
 
@@ -90,8 +79,7 @@ describe("openLooseFile", () => {
     await useWorkspaceStore.getState().openLooseFile(NOTE);
 
     expect(externalFiles.externalAdd).toHaveBeenCalledWith(NOTE);
-    expect(externalFiles.externalReadFile).toHaveBeenCalledWith(NOTE);
-    expect(workspaceFiles.readFile).not.toHaveBeenCalled();
+    expect(app.openings).toEqual([NOTE]);
 
     const state = useWorkspaceStore.getState();
     expect(state.focusedArea).toBe("loose");
@@ -107,6 +95,7 @@ describe("openLooseFile", () => {
 
   it("keys the buffer on the canonical path the registry reports", async () => {
     const canonical = "/private/tmp/readme.md";
+    app.files.set(canonical, "# external");
     externalFiles.externalAdd.mockResolvedValue({
       path: canonical,
       list: { files: [{ path: canonical, addedAtMs: 1 }], openPaths: [], activePath: "" },
@@ -115,7 +104,7 @@ describe("openLooseFile", () => {
     await useWorkspaceStore.getState().openLooseFile("/tmp/readme.md");
 
     expect(loose().activeFilePath).toBe(canonical);
-    expect(externalFiles.externalReadFile).toHaveBeenCalledWith(canonical);
+    expect(app.openings).toEqual([canonical]);
   });
 
   it("surfaces a failed add without focusing the loose area", async () => {
@@ -134,39 +123,27 @@ describe("editor routing while a loose file is focused", () => {
   });
 
   it("activeFileBuffer reads the loose buffer; saveActiveFile writes external", async () => {
-    expect(useWorkspaceStore.getState().activeFileBuffer()?.content).toBe("# external");
+    expect(store().activeFileBuffer()?.content).toBe("# external");
 
-    useWorkspaceStore.getState().updateActiveContent("# edited");
-    expect(loose().fileContents[NOTE]?.dirty).toBe(true);
-    // The real workspace's buffer is untouched by the focused edit.
-    expect(
-      useWorkspaceStore.getState().workspaces.find((w) => w.id === "ws-1")?.fileContents["a.md"],
-    ).toBeUndefined();
-
-    await useWorkspaceStore.getState().saveActiveFile();
-    expect(externalFiles.externalWriteFile).toHaveBeenCalledWith(NOTE, "# edited", 10);
-    expect(workspaceFiles.writeFile).not.toHaveBeenCalled();
+    typeIn(NOTE, "edited ", LOOSE_WORKSPACE_ID);
+    await store().saveActiveFile();
+    expect(app.saves).toEqual([[NOTE, "edited # external"]]);
     expect(loose().fileContents[NOTE]?.dirty).toBe(false);
+    // The real workspace's note is untouched by the focused edit.
+    expect(app.files.get("ws-1/a.md")).toBe("# workspace");
   });
 
-  it("selectFile hands focus back to the workspace and saves the outgoing loose edit", async () => {
-    useWorkspaceStore.getState().updateActiveContent("# edited");
+  it("selectFile hands focus back to the workspace", async () => {
+    await store().selectFile("a.md");
 
-    await useWorkspaceStore.getState().selectFile("a.md");
-
-    const state = useWorkspaceStore.getState();
-    expect(state.focusedArea).toBe("workspace");
-    expect(state.activeWorkspace()?.activeFilePath).toBe("a.md");
-    // The dirty loose buffer was flushed to disk on the way out.
-    expect(externalFiles.externalWriteFile).toHaveBeenCalledWith(NOTE, "# edited", 10);
+    expect(store().focusedArea).toBe("workspace");
+    expect(store().activeWorkspace()?.activeFilePath).toBe("a.md");
   });
 
-  it("saveAllDirtyBuffers covers loose buffers alongside workspace ones", async () => {
-    useWorkspaceStore.getState().updateActiveContent("# edited");
-
-    await useWorkspaceStore.getState().saveAllDirtyBuffers();
-
-    expect(externalFiles.externalWriteFile).toHaveBeenCalledWith(NOTE, "# edited", 10);
+  it("saveAllDirtyBuffers covers loose notes alongside workspace ones", async () => {
+    typeIn(NOTE, "edited ", LOOSE_WORKSPACE_ID);
+    await store().saveAllDirtyBuffers();
+    expect(app.files.get(NOTE)).toBe("edited # external");
   });
 
   it("closing the focused loose tab returns focus to the workspace", () => {
@@ -197,49 +174,89 @@ describe("removeLooseFile", () => {
     ).toBe(false);
   });
 
-  it("saves a dirty buffer before removing, so typed work isn't lost", async () => {
-    await useWorkspaceStore.getState().openLooseFile(NOTE);
-    useWorkspaceStore.getState().updateActiveContent("# last words");
+  it("saves typed work before removing, so it isn't lost", async () => {
+    await store().openLooseFile(NOTE);
+    typeIn(NOTE, "last words ", LOOSE_WORKSPACE_ID);
 
-    await useWorkspaceStore.getState().removeLooseFile(NOTE);
+    await store().removeLooseFile(NOTE);
+    await settled();
 
-    expect(externalFiles.externalWriteFile).toHaveBeenCalledWith(NOTE, "# last words", 10);
+    expect(app.files.get(NOTE)).toBe("last words # external");
+    expect(externalFiles.externalKeepUnsaved).not.toHaveBeenCalled();
+    expect(app.open).toEqual([]);
   });
 
   it("stays, and asks, when saving finds the file changed on disk", async () => {
-    await useWorkspaceStore.getState().openLooseFile(NOTE);
-    useWorkspaceStore.getState().updateActiveContent("# mine");
-    externalFiles.externalWriteFile.mockRejectedValueOnce(new FileConflictError(99));
-
-    await useWorkspaceStore.getState().removeLooseFile(NOTE);
+    await store().openLooseFile(NOTE);
+    typeIn(NOTE, "mine ", LOOSE_WORKSPACE_ID);
+    const write = held();
+    app.writing = write.promise;
+    const removed = store().removeLooseFile(NOTE);
+    await settled();
+    app.changeOnDisk(NOTE, "theirs");
+    write.release();
+    await removed;
 
     expect(externalFiles.externalRemove).not.toHaveBeenCalled();
-    expect(loose().fileContents[NOTE]).toMatchObject({ content: "# mine", dirty: true, conflict: true });
+    expect(loose().fileContents[NOTE]).toMatchObject({ content: "mine # external", dirty: true, conflict: true });
+  });
+});
+
+describe("removing a file whose user was asked which text to keep", () => {
+  const copies = () => externalFiles.externalKeepUnsaved.mock.calls as unknown[][];
+
+  beforeEach(async () => {
+    await openWorkspaces({ id: "ws-1", files: { "a.md": "a" }, open: [] }, { id: LOOSE_WORKSPACE_ID, files: { [NOTE]: "n" } });
+    useWorkspaceStore.setState({ focusedArea: "loose" });
+    typeIn(NOTE, "typed ", LOOSE_WORKSPACE_ID);
+    await settled();
+    app.changeOnDisk(NOTE, "theirs");
   });
 
-  it("never force-writes a CONFLICTED buffer on remove — the newer disk copy wins", async () => {
-    await useWorkspaceStore.getState().openLooseFile(NOTE);
-    useWorkspaceStore.getState().updateActiveContent("# stale local edit");
-    // The autosave found the file changed on disk and flagged the conflict.
-    useWorkspaceStore.setState((state) => ({
-      workspaces: state.workspaces.map((w) =>
-        w.kind === "loose"
-          ? {
-              ...w,
-              fileContents: {
-                ...w.fileContents,
-                [NOTE]: { ...w.fileContents[NOTE]!, conflict: true },
-              },
-            }
-          : w,
-      ),
-    }));
-    externalFiles.externalWriteFile.mockClear();
+  it("puts what they typed in a copy, and leaves the file as it is", async () => {
+    await store().removeLooseFile(NOTE);
+    await settled();
+    expect(copies()).toEqual([[NOTE, "typed n"]]);
+    expect(app.files.get(NOTE)).toBe("theirs");
+    expect(loose().files).toEqual([]);
+    expect(app.open).toEqual([]);
+  });
 
-    await useWorkspaceStore.getState().removeLooseFile(NOTE);
+  it("has in it what was typed while the copy was made", async () => {
+    const copy = held();
+    externalFiles.externalKeepUnsaved.mockReturnValueOnce(copy.promise);
+    const removed = store().removeLooseFile(NOTE);
+    await settled();
+    typeIn(NOTE, "more ", LOOSE_WORKSPACE_ID);
+    copy.release();
+    await removed;
+    expect(copies().pop()).toEqual([NOTE, "more typed n"]);
+  });
 
-    expect(externalFiles.externalWriteFile).not.toHaveBeenCalled();
-    expect(externalFiles.externalRemove).toHaveBeenCalledWith(NOTE);
+  it("makes one copy when clicked twice", async () => {
+    await Promise.all([store().removeLooseFile(NOTE), store().removeLooseFile(NOTE)]);
+    expect(copies()).toHaveLength(1);
+  });
+
+  it("keeps the file in the list when the copy fails", async () => {
+    externalFiles.externalKeepUnsaved.mockRejectedValueOnce(new Error("read-only"));
+    await store().removeLooseFile(NOTE);
+    expect(externalFiles.externalRemove).not.toHaveBeenCalled();
+    expect(loose().fileContents[NOTE].content).toBe("typed n");
+    await settled();
+    expect(app.open).toEqual([NOTE]);
+  });
+
+  it("closes the tab again when the file was opened while it was removed", async () => {
+    const removal = held<{ files: never[]; openPaths: never[]; activePath: string }>();
+    externalFiles.externalRemove.mockReturnValueOnce(removal.promise);
+    const removed = store().removeLooseFile(NOTE);
+    await settled();
+    await store().selectLooseFile(NOTE);
+    removal.release({ files: [], openPaths: [], activePath: "" });
+    await removed;
+    expect(loose().openFilePaths).toEqual([]);
+    expect(store().focusedArea).toBe("workspace");
   });
 });
 

@@ -6,7 +6,7 @@
 import { ChangeSet, Text } from "@codemirror/state";
 import { parseFrontmatter } from "@latentic/live-markdown";
 
-import type { LiveNote, NoteState } from "../ipc/liveNotesClient";
+import type { LiveNote, NoteNews, NoteState } from "../ipc/liveNotesClient";
 import { vwRead, vwWrite } from "./virtualWorkspace";
 
 const SAVED: NoteState = { isUnsaved: false, isAsking: false, isGone: false, error: null };
@@ -19,24 +19,33 @@ export async function openPreviewNote(workspaceId: string, path: string): Promis
   let head = content.slice(0, content.length - written.length);
   let text = Text.of(body.split("\n"));
   let version = 0;
+  let tell: ((news: NoteNews) => void) | null = null;
   const save = async (): Promise<NoteState> => {
-    await vwWrite(workspaceId, path, head + text.toString(), null);
+    await vwWrite(workspaceId, path, head + text.toString());
     return SAVED;
   };
+  const view = ++views;
   return {
-    view: ++views,
+    view,
     start: { version, head, body },
     state: SAVED,
     async push(_, edits) {
       for (const edit of edits) text = ChangeSet.fromJSON(edit).apply(text);
+      tell?.({ from: version, updates: edits.map((edit) => ({ by: view, edits: edit })) });
       version += edits.length;
       await save();
       return { kind: "taken", version };
     },
     since: async () => ({ kind: "behind", updates: [] }),
-    listen: () => () => {},
+    listen(onNews) {
+      tell = onNews;
+      return () => {
+        tell = null;
+      };
+    },
     async setHead(next) {
       head = next;
+      tell?.({ from: version++, updates: [{ by: null, edits: ChangeSet.empty(text.length).toJSON(), head }] });
       await save();
     },
     save,
