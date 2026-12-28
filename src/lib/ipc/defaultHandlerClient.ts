@@ -5,8 +5,8 @@ import { invoke } from "@tauri-apps/api/core";
  *  "unavailable" and hide the affordance. */
 export interface MarkdownHandlerStatus {
   isDefault: boolean;
-  /** Bundle id of the current default app, when one is set. */
-  currentHandler: string | null;
+  /** Name of the current default app, when one is set and installed. */
+  currentAppName: string | null;
 }
 
 export async function markdownHandlerStatus(): Promise<MarkdownHandlerStatus> {

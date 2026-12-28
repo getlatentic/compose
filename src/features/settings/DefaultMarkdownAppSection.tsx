@@ -64,8 +64,8 @@ export function DefaultMarkdownAppSection() {
       ) : (
         <>
           <p className="settings-helper">
-            {status.currentHandler
-              ? `Markdown files currently open with ${status.currentHandler}.`
+            {status.currentAppName
+              ? `Markdown files currently open with ${status.currentAppName}.`
               : "No default app is set for Markdown files."}{" "}
             Make Compose the default so double-clicking a .md file in Finder opens it here.
           </p>
