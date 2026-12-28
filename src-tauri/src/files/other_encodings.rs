@@ -2,6 +2,49 @@
 
 use chardetng::{EncodingDetector, Iso2022JpDetection, Utf8Detection};
 use encoding_rs::{Encoding, UTF_16BE, UTF_16LE, UTF_8};
+use std::io;
+use std::path::Path;
+
+/// A file's text, and how it was converted if the file is not UTF-8.
+#[derive(Debug, PartialEq, Eq)]
+pub struct FileText {
+    pub text: String,
+    pub conversion: Option<Conversion>,
+}
+
+/// How a file that is not UTF-8 was read. Shown as a sentence for the writer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Conversion {
+    encoding: &'static str,
+    damaged: bool,
+}
+
+impl std::fmt::Display for Conversion {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "read as {}; ", self.encoding)?;
+        formatter.write_str(if self.damaged {
+            "characters that could not be read show as \u{fffd}"
+        } else {
+            "check that its letters look right"
+        })
+    }
+}
+
+/// The text of the file at `path`, converted if it is in another encoding. A
+/// file that is not text is an `InvalidData` error.
+pub fn read_text(path: &Path) -> io::Result<FileText> {
+    text_of(std::fs::read(path)?).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "the file is not text"))
+}
+
+/// A file's `bytes` as text, or `None` when they are not text.
+pub fn text_of(bytes: Vec<u8>) -> Option<FileText> {
+    let bytes = match String::from_utf8(bytes) {
+        Ok(text) => return Some(FileText { text, conversion: None }),
+        Err(error) => error.into_bytes(),
+    };
+    let Decoded { text, encoding, damaged } = decode(&bytes)?;
+    Some(FileText { text, conversion: Some(Conversion { encoding, damaged }) })
+}
 
 /// Text, and how it was read.
 #[derive(Debug, PartialEq, Eq)]

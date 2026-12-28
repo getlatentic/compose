@@ -3,6 +3,7 @@
 
 use super::{file_error_message, now_ms};
 use crate::db::{self, MetadataStore};
+use crate::files::other_encodings::{read_text, FileText};
 use crate::files::{
     document_inventory_for_entries, ensure_vault_metadata, icloud, scan_markdown_files, WorkspaceFileEntry,
 };
@@ -75,11 +76,11 @@ fn read_documents(
             skipped += 1;
             continue;
         }
-        // A single unreadable or non-UTF-8 file (a binary mis-named `.md`, a
+        // A single file that cannot be read or is not text (a binary mis-named `.md`, a
         // permission glitch), or a doc with no metadata row yet, must not sink
         // the whole index — skip it and keep going. Aborting here left search
         // silently disabled for an entire workspace over one bad file.
-        let Ok(content) = std::fs::read_to_string(&absolute) else {
+        let Ok(FileText { text: content, .. }) = read_text(&absolute) else {
             skipped += 1;
             continue;
         };

@@ -123,7 +123,7 @@ in `lib.rs` but missing from this page. Status:
 | --- | --- | --- |
 | now | `export` | `document_export_pdf`, `document_export_html` |
 | now | `read` (redirect to a file) | `document_export_markdown`, `workspace_read_file`, `external_read_file` |
-| no | | `text_read_other_encoding`, `text_convert_to_utf8`: choosing an encoding needs the text on screen. `export` converts such a note by itself. |
+| no | | `text_read_other_encoding`, `text_convert_to_utf8`: choosing an encoding needs the text on screen. `read`, `search`, `ask --file` and `export` convert such a note by themselves. |
 | now | `ls` | `workspace_scan`, `workspace_scan_folders`, `workspace_files_snapshot` |
 | now | `new` | `workspace_create_file` |
 | now | `write` | `workspace_write_file`, `workspace_write_binary_file`, `external_write_file` |

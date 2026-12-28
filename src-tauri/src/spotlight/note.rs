@@ -5,6 +5,7 @@ use std::path::Path;
 
 use crate::db::{content_hash_bytes, IndexableDocument};
 use crate::files::icloud;
+use crate::files::other_encodings::text_of;
 use crate::workspace::WorkspaceRecord;
 
 /// Past this, the rest of a note is left unsearched rather than held in memory
@@ -38,14 +39,16 @@ pub(super) fn read(workspace: &WorkspaceRecord, document: &IndexableDocument) ->
         return None;
     }
     let bytes = std::fs::read(&path).ok()?;
-    let markdown = String::from_utf8_lossy(&bytes);
+    let content_hash = content_hash_bytes(&bytes);
+    // A file that is not text is still found by its title.
+    let markdown = text_of(bytes).map(|read| read.text).unwrap_or_default();
     let text = body(&markdown);
     Some(SearchableNote {
         id: path.to_string_lossy().into_owned(),
         workspace_id: workspace.id.clone(),
         workspace_name: workspace.name.clone(),
         relative_path: document.relative_path.clone(),
-        content_hash: content_hash_bytes(&bytes),
+        content_hash,
         title: document.title.clone(),
         summary: summary(text),
         text: prefix(text, MOST_TEXT).to_owned(),
@@ -202,6 +205,14 @@ mod tests {
         assert_eq!(note.id, root.path().join("a.md").to_string_lossy());
         assert_eq!(note.content_hash, crate::db::content_hash("# Alpha\n\nFirst words."));
         assert_eq!((note.summary.as_str(), note.workspace_name.as_str()), ("First words.", "Notes"));
-        assert!(read(&workspace, &IndexableDocument { relative_path: "missing.md".to_owned(), ..document }).is_none());
+        let named = |name: &str| read(&workspace, &IndexableDocument { relative_path: name.to_owned(), ..document.clone() });
+        assert!(named("missing.md").is_none());
+
+        std::fs::write(root.path().join("old.md"), b"Le caf\xe9 pr\xe9f\xe9r\xe9").expect("write");
+        std::fs::write(root.path().join("image.md"), b"\xff\0\0").expect("write");
+        let old = named("old.md").expect("read");
+        assert_eq!(old.text, "Le café préféré");
+        assert_eq!(old.content_hash, content_hash_bytes(b"Le caf\xe9 pr\xe9f\xe9r\xe9"));
+        assert_eq!(named("image.md").expect("found by its title").text, "");
     }
 }

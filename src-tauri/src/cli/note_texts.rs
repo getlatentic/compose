@@ -1,12 +1,12 @@
 //! Reading the notes a command combines, and saying which need a look: ones
 //! converted to UTF-8, and ones that could not be read.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use serde::Serialize;
 
 use super::gather::NoteFile;
-use crate::files::other_encodings::{self, Decoded};
+use crate::files::other_encodings::{read_text, FileText};
 
 #[derive(Debug)]
 pub struct NoteText {
@@ -57,39 +57,18 @@ pub fn read_note_texts(notes: Vec<NoteFile>) -> Result<NoteTexts, String> {
     for note in notes {
         let remark = |reason| Remark { path: note.path.clone(), reason };
         match read_text(&note.path) {
-            Ok((markdown, conversion)) => {
-                remarks.converted.extend(conversion.map(remark));
+            Ok(FileText { text: markdown, conversion }) => {
+                remarks.converted.extend(conversion.map(|conversion| remark(conversion.to_string())));
                 texts.push(NoteText { note, markdown });
             }
-            Err(reason) if note.named => return Err(remark(reason).to_string()),
-            Err(reason) => remarks.left_out.push(remark(reason)),
+            Err(error) if note.named => return Err(remark(error.to_string()).to_string()),
+            Err(error) => remarks.left_out.push(remark(error.to_string())),
         }
     }
     if texts.is_empty() {
         return Err(format!("none of the notes could be read\n{}", remarks.lines().join("\n")));
     }
     Ok(NoteTexts { texts, remarks })
-}
-
-/// A file's text, and how it was converted if it is not UTF-8.
-fn read_text(path: &Path) -> Result<(String, Option<String>), String> {
-    let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
-    let bytes = match String::from_utf8(bytes) {
-        Ok(text) => return Ok((text, None)),
-        Err(error) => error.into_bytes(),
-    };
-    let decoded = other_encodings::decode(&bytes).ok_or("the file is not text")?;
-    let conversion = conversion(&decoded);
-    Ok((decoded.text, Some(conversion)))
-}
-
-fn conversion(decoded: &Decoded) -> String {
-    let encoding = decoded.encoding;
-    if decoded.damaged {
-        format!("read as {encoding}; characters that could not be read show as \u{fffd}")
-    } else {
-        format!("read as {encoding}; check that its letters look right")
-    }
 }
 
 #[cfg(test)]

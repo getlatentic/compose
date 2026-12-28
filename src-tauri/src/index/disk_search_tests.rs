@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::db;
+use crate::files::other_encodings::{read_text, FileText};
 use std::fs;
 use std::path::Path;
 use workspace_index::{search_snapshot, title_from_markdown, IndexedDocument};
@@ -50,7 +51,7 @@ impl Notes {
             if entry.size_bytes > crate::files::LARGEST_WHOLE_FILE {
                 continue;
             }
-            let Ok(content) = fs::read_to_string(absolute) else { continue };
+            let Ok(FileText { text: content, .. }) = read_text(&absolute) else { continue };
             let path = entry.relative_path;
             let title = title_from_markdown(&content).or_else(|| db::title_from_path(&path)).unwrap_or_else(|| path.clone());
             documents.push(IndexedDocument::new(path.clone(), path, title, String::new(), content));
@@ -100,6 +101,28 @@ fn every_query_finds_what_a_search_of_every_note_finds() {
             assert_eq!(got, notes.reference(query, folder, limit), "{query:?} in {folder:?}, {limit}");
         }
     }
+}
+
+#[test]
+fn a_note_in_an_older_encoding_is_found_by_its_own_letters() {
+    let notes = Notes::new();
+    notes.write("latin.md", b"# Menu\n\nLe caf\xe9 pr\xe9f\xe9r\xe9");
+    notes.write("utf16.md", "déjà vu".encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<u8>>());
+    notes.write("image.md", b"\xff\0\0");
+    assert_eq!(notes.found("café préféré"), ["latin.md"]);
+    assert_eq!(notes.found("déjà"), ["utf16.md"]);
+    assert_eq!(notes.outcome("café", "", 20).notes_read, 0, "a file that is not text is not read again");
+}
+
+#[test]
+fn a_cache_from_before_older_encodings_were_read_is_rebuilt() {
+    let notes = Notes::new();
+    notes.write("latin.md", b"Le caf\xe9 pr\xe9f\xe9r\xe9");
+    assert_eq!(notes.found("café"), ["latin.md"]);
+    let cache = Connection::open(notes.cache_path()).unwrap();
+    cache.execute_batch("update notes set content = null; delete from grams; pragma user_version = 1;").unwrap();
+    drop(cache);
+    assert_eq!(notes.found("café"), ["latin.md"]);
 }
 
 #[test]
