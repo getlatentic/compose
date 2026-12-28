@@ -6,6 +6,7 @@ use serde_json::json;
 
 use super::{Args, Tool, ToolScope};
 use crate::cli::export_command::{self, ExportArgs, Format};
+use crate::cli::note_texts::Remarks;
 
 /// How many `name N.pdf` are tried before giving up.
 const MAX_NAMES: usize = 100;
@@ -63,14 +64,33 @@ fn export_pdf(scope: &ToolScope, args: &Args) -> Result<String, String> {
         title: args.text("title").map(str::to_owned),
         card: Default::default(),
     };
-    // Errors name files by their full path.
-    export_command::run(&export, host).map_err(|error| error.replace(&*scope.root.to_string_lossy(), "."))?;
-    Ok(format!("saved {saved} in the workspace"))
+    // Messages name files by their full path.
+    let relative = |message: String| message.replace(&*scope.root.to_string_lossy(), ".");
+    let exported = export_command::run(&export, host).map_err(relative)?;
+    Ok(relative(saved_message(&saved, &exported.remarks)))
+}
+
+fn saved_message(saved: &str, remarks: &Remarks) -> String {
+    let saved = format!("saved {saved} in the workspace");
+    let lines = remarks.lines();
+    if lines.is_empty() {
+        return saved;
+    }
+    format!("{saved}\nTell the writer about these notes:\n{}", lines.join("\n"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cli::note_texts::Remark;
+
+    #[test]
+    fn the_agent_is_told_which_notes_the_writer_should_look_at() {
+        let remark = |path: &str| Remark { path: path.into(), reason: "why".to_owned() };
+        let remarks = Remarks { converted: vec![remark("latin.md")], left_out: vec![remark("image.md")] };
+        assert_eq!(saved_message("book.pdf", &Remarks::default()), "saved book.pdf in the workspace");
+        assert!(saved_message("book.pdf", &remarks).ends_with("\nconverted latin.md: why\nleft out image.md: why"));
+    }
 
     #[test]
     fn a_pdf_never_takes_a_name_in_use_and_never_leaves_the_folder() {

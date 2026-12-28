@@ -62,6 +62,9 @@ flate2 = "1"
 uuid = { version = "1", features = ["v4"] }
 tempfile = "3"
 comrak = "0.52"
+# Notes in older text encodings: Firefox's decoders, and its guess at which one.
+encoding_rs = "0.8"
+chardetng = "1"
 base64 = "0.22"
 pulldown-latex = "0.7.1"
 tauri-plugin-aptabase = "1.0.0"

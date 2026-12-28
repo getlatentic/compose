@@ -11,6 +11,8 @@ use crate::files::scan_markdown_files;
 pub struct NoteFile {
     pub path: PathBuf,
     pub title: String,
+    /// The writer named this note; otherwise it was found in a folder.
+    pub named: bool,
 }
 
 /// The notes under `folder`, in file-tree order. Folders the app ignores
@@ -19,7 +21,7 @@ pub fn notes_in_folder(folder: &Path) -> Result<Vec<NoteFile>, String> {
     let entries = scan_markdown_files(folder).map_err(|error| format!("{}: {error}", folder.display()))?;
     let mut relative: Vec<String> = entries.into_iter().map(|entry| entry.relative_path).collect();
     sort_in_tree_order(&mut relative);
-    Ok(relative.into_iter().map(|path| note_file(folder.join(path))).collect())
+    Ok(relative.into_iter().map(|path| note_file(folder.join(path), false)).collect())
 }
 
 /// The notes `inputs` name, in the order given: a folder stands for every note
@@ -30,7 +32,7 @@ pub fn gather_notes(inputs: &[PathBuf]) -> Result<Vec<NoteFile>, String> {
         if input.is_dir() {
             notes.extend(notes_in_folder(input)?);
         } else if input.is_file() && DocumentKind::of(input) == Some(DocumentKind::Markdown) {
-            notes.push(note_file(input.clone()));
+            notes.push(note_file(input.clone(), true));
         } else {
             return Err(format!("{} is not a note or a folder of notes", input.display()));
         }
@@ -41,12 +43,12 @@ pub fn gather_notes(inputs: &[PathBuf]) -> Result<Vec<NoteFile>, String> {
     Ok(notes)
 }
 
-fn note_file(path: PathBuf) -> NoteFile {
+fn note_file(path: PathBuf, named: bool) -> NoteFile {
     let title = path
         .file_stem()
         .map(|stem| stem.to_string_lossy().into_owned())
         .unwrap_or_else(|| "note".to_owned());
-    NoteFile { path, title }
+    NoteFile { path, title, named }
 }
 
 #[cfg(test)]
