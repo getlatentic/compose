@@ -646,6 +646,7 @@ pub(crate) fn write_at(
     }
 
     write_file_atomic(absolute, content)?;
+    unsaved_copy::saved(absolute, content);
     let metadata = std::fs::metadata(absolute)?;
     Ok(WorkspaceWriteResult {
         last_modified_ms: mtime_ms(&metadata)?,

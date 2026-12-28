@@ -5,6 +5,7 @@
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
 
 use tauri::State;
 
@@ -26,17 +27,20 @@ fn copy_name(name: &str, label: &str, attempt: usize) -> String {
 }
 
 /// Writes `content` to a new file beside `note`, open to the same people. No
-/// file already there is touched. The note, and its folder, may be gone.
+/// file already there is touched. The note may be gone, and its folder too: the
+/// copy then goes in the nearest folder left, and none is made again.
 fn keep_beside(note: &Path, label: &str, mut content: impl Read) -> Result<PathBuf, FileError> {
     let name = note
         .file_name()
         .and_then(|name| name.to_str())
         .ok_or_else(|| FileError::from(format!("{} has no file name", note.display())))?;
-    if let Some(folder) = note.parent() {
-        std::fs::create_dir_all(folder)?;
-    }
+    let folder = note
+        .ancestors()
+        .skip(1)
+        .find(|folder| folder.is_dir())
+        .ok_or_else(|| FileError::from(format!("no folder is left for {}", note.display())))?;
     for attempt in 1..=MAX_NAME_ATTEMPTS {
-        let copy = note.with_file_name(copy_name(name, label, attempt));
+        let copy = folder.join(copy_name(name, label, attempt));
         match std::fs::OpenOptions::new().write(true).create_new(true).open(&copy) {
             Ok(mut file) => {
                 if let Ok(metadata) = note.metadata() {
@@ -53,6 +57,42 @@ fn keep_beside(note: &Path, label: &str, mut content: impl Read) -> Result<PathB
         }
     }
     Err(FileError::from(format!("no free name beside {}", note.display())))
+}
+
+/// The copies of unsaved text made since Compose started, each with its note.
+static UNSAVED_COPIES: Mutex<Vec<(PathBuf, PathBuf)>> = Mutex::new(Vec::new());
+
+fn copies() -> MutexGuard<'static, Vec<(PathBuf, PathBuf)>> {
+    UNSAVED_COPIES.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn holds(file: &Path, content: &str) -> bool {
+    std::fs::read(file).is_ok_and(|bytes| bytes == content.as_bytes())
+}
+
+/// Keeps what Compose could not save of `note`, unless its file holds it.
+fn keep_unsaved(note: &Path, content: &str) -> Result<(), FileError> {
+    if holds(note, content) {
+        return Ok(());
+    }
+    let copy = keep_beside(note, UNSAVED, content.as_bytes())?;
+    copies().push((note.to_owned(), copy));
+    // A slow save of the text may have ended while the copy was made.
+    if holds(note, content) {
+        saved(note, content);
+    }
+    Ok(())
+}
+
+/// `content` is now in `note`: a copy made because that save was slow to end
+/// holds nothing more, and goes.
+pub(super) fn saved(note: &Path, content: &str) {
+    let made: Vec<_> = copies().extract_if(.., |(of, _)| of == note).collect();
+    for (_, copy) in made {
+        if holds(&copy, content) {
+            let _ = std::fs::remove_file(copy);
+        }
+    }
 }
 
 /// Keeps the file at `note` as it is, for a write about to replace it.
@@ -77,7 +117,7 @@ pub fn workspace_keep_unsaved(
     registry: State<'_, WorkspaceRegistry>,
 ) -> Result<(), FileError> {
     let note = registry.resolve_workspace_path(&workspace_id, &relative_path)?;
-    keep_beside(&note, UNSAVED, content.as_bytes()).map(drop)
+    keep_unsaved(&note, &content)
 }
 
 #[tauri::command(async)]
@@ -87,7 +127,7 @@ pub fn external_keep_unsaved(
     registry: State<'_, ExternalFilesRegistry>,
 ) -> Result<(), FileError> {
     require_registered(&registry, &path)?;
-    keep_beside(Path::new(&path), UNSAVED, content.as_bytes()).map(drop)
+    keep_unsaved(Path::new(&path), &content)
 }
 
 #[cfg(test)]
@@ -110,11 +150,55 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&note).unwrap(), "theirs");
     }
 
+    fn names(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> =
+            std::fs::read_dir(dir).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
+        names.sort();
+        names
+    }
+
     #[test]
-    fn keeps_the_text_of_a_note_deleted_with_its_folder() {
+    fn a_deleted_folder_does_not_come_back_with_the_text_of_its_note() {
         let dir = tempfile::tempdir().expect("dir");
-        let copy = keep_beside(&dir.path().join("Trips/Plan.md"), UNSAVED, "mine".as_bytes()).expect("copy");
-        assert_eq!(std::fs::read_to_string(copy).unwrap(), "mine");
+        std::fs::create_dir(dir.path().join("Trips")).expect("folder");
+        keep_unsaved(&dir.path().join("Trips/2026/May/Plan.md"), "mine").expect("copy");
+        assert_eq!(names(dir.path()), ["Trips"]);
+        assert_eq!(names(&dir.path().join("Trips")), ["Plan (unsaved changes).md"]);
+    }
+
+    #[test]
+    fn a_save_that_ends_after_all_leaves_no_copy_of_its_text() {
+        let dir = tempfile::tempdir().expect("dir");
+        let note = dir.path().join("Plan.md");
+        std::fs::write(&note, "before").expect("note");
+        keep_unsaved(&note, "mine").expect("copy");
+        assert_eq!(names(dir.path()), ["Plan (unsaved changes).md", "Plan.md"]);
+        crate::files::write_at(&note, "mine", None).expect("late save");
+        assert_eq!(names(dir.path()), ["Plan.md"]);
+
+        keep_unsaved(&note, "mine").expect("already saved");
+        assert_eq!(names(dir.path()), ["Plan.md"]);
+    }
+
+    #[test]
+    fn a_save_of_another_text_leaves_the_copy() {
+        let dir = tempfile::tempdir().expect("dir");
+        let note = dir.path().join("Plan.md");
+        std::fs::write(&note, "before").expect("note");
+        keep_unsaved(&note, "mine").expect("copy");
+        crate::files::write_at(&note, "older mine", None).expect("late save");
+        assert_eq!(names(dir.path()), ["Plan (unsaved changes).md", "Plan.md"]);
+    }
+
+    #[test]
+    fn a_copy_changed_since_is_left_alone() {
+        let dir = tempfile::tempdir().expect("dir");
+        let note = dir.path().join("Plan.md");
+        std::fs::write(&note, "before").expect("note");
+        keep_unsaved(&note, "mine").expect("copy");
+        std::fs::write(dir.path().join("Plan (unsaved changes).md"), "mine, edited").expect("edited");
+        crate::files::write_at(&note, "mine", None).expect("late save");
+        assert_eq!(names(dir.path()), ["Plan (unsaved changes).md", "Plan.md"]);
     }
 
     #[test]

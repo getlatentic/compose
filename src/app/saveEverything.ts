@@ -4,10 +4,10 @@ import { within } from "../lib/within";
 import { keepBeside } from "./store/unsavedCopies";
 import { useWorkspaceStore } from "./workspaceStore";
 
-/** Quitting waits five seconds in all, as `quit.rs` does. The saves leave time
- *  for the copies of what a stuck disk did not take. */
+/** Together less than the five seconds `quit.rs` waits. The saves leave time for
+ *  the copies of what a stuck disk did not take. */
 const LONGEST_SAVES_MS = 3000;
-const LONGEST_COPIES_MS = 2000;
+const LONGEST_COPIES_MS = 1800;
 
 /** Writes every unsaved note and every large file on screen, with what was
  *  typed a moment ago, before the app goes. */
