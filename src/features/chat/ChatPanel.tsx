@@ -186,10 +186,9 @@ function ChatPanelInner() {
         : { ready: true, message: null };
   const canSend = Boolean(chatThread.prompt.trim()) && !running && assistantReady.ready;
 
-  // The file currently attached as context (the open note) — named in the
+  // The file currently attached as context — named in the
   // empty state's "I can already see …" line and the "Mentions" filter.
-  const contextFileLabel =
-    chatThread.contextItems.find((item) => item.kind === "file")?.label ?? null;
+  const contextFile = chatThread.contextItems.find((item) => item.kind === "file") ?? null;
 
   const conversations = conversationsByWorkspace[activeWorkspaceId] ?? [];
   const openConversationId = chatThread.conversationId;
@@ -335,7 +334,8 @@ function ChatPanelInner() {
       <ChatMessageList
         callbacks={callbacks}
         composerHeight={composerHeight}
-        contextFileLabel={contextFileLabel}
+        contextFile={contextFile}
+        openFilePath={activeFilePath}
         messages={chatThread.messages}
         onUseSuggestion={(text, opts) => {
           setChatPrompt(text);

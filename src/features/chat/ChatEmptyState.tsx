@@ -10,9 +10,9 @@ interface Suggestion {
 }
 
 /** Starting points offered when a chat has no messages. When a file is in
- * context they speak to "this file"; otherwise they're workspace-level. */
-const FILE_SUGGESTIONS: Suggestion[] = [
-  { label: "Summarize this file", readOnly: true },
+ * context they speak to it; otherwise they're workspace-level. */
+const fileSuggestions = (file: string): Suggestion[] => [
+  { label: `Summarize ${file}`, readOnly: true },
   { label: "Turn this into a table" },
   { label: "What are the key points?", readOnly: true },
 ];
@@ -22,26 +22,37 @@ const WORKSPACE_SUGGESTIONS: Suggestion[] = [
   { label: "What can you help me do?", readOnly: true },
 ];
 
+/** The part of a context item the empty state needs. */
+export interface ContextFile {
+  label: string;
+  path: string;
+}
+
 /**
  * The new-conversation empty state: the assistant mark, a heading, a line
  * naming the file currently in context, and a few suggested prompts. Pure
- * and props-driven — the parent supplies the context file label and the
- * suggestion handler.
+ * and props-driven — the parent supplies the files and the suggestion handler.
  */
 export function ChatEmptyState({
-  contextFileLabel,
+  contextFile,
+  openFilePath,
   onUseSuggestion,
 }: {
-  /** The file currently attached as context (the open note), or null. */
-  contextFileLabel: string | null;
+  /** The file attached as context, or null. It stays when another is opened. */
+  contextFile: ContextFile | null;
+  /** The file the editor shows, or "". */
+  openFilePath: string;
   /** Use a suggestion. `readOnly` runs read-only-intent prompts in read-only
    * mode; others prefill the composer for the user to send. */
   onUseSuggestion: (text: string, opts?: { readOnly?: boolean }) => void;
 }) {
-  const suggestions = contextFileLabel ? FILE_SUGGESTIONS : WORKSPACE_SUGGESTIONS;
   // Name just the file, not its full workspace-relative path — a deep path
   // overflows the narrow panel (break-word CSS handles a long name on top).
-  const contextFileName = contextFileLabel?.split("/").pop() || contextFileLabel;
+  const contextFileName = contextFile ? contextFile.label.split("/").pop() || contextFile.label : null;
+  const contextFileIsOpen = contextFile?.path === openFilePath;
+  const suggestions = contextFileName
+    ? fileSuggestions(contextFileIsOpen ? "this file" : contextFileName)
+    : WORKSPACE_SUGGESTIONS;
 
   return (
     <div className="chat-empty">
@@ -50,9 +61,11 @@ export function ChatEmptyState({
       </span>
       <h3 className="chat-empty__title">Ask the assistant</h3>
       <p className="chat-empty__hint">
-        {contextFileLabel ? (
+        {contextFileName ? (
           <>
-            I can already see <strong>{contextFileName}</strong> — the file you&rsquo;re viewing.
+            I can already see <strong>{contextFileName}</strong>
+            {contextFileIsOpen ? " — the file you’re viewing" : null}
+            {!contextFileIsOpen && openFilePath ? ", not the file you’re viewing. Choose Add this file to include it" : null}.
             Ask anything, or start with one of these.
           </>
         ) : (
