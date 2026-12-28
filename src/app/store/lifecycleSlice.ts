@@ -139,8 +139,12 @@ export const createLifecycleSlice = (
     void switchWorkspaceIpc(workspaceId).catch(() => undefined);
   },
   hydrateWorkspaces: (workspaceList: WorkspaceListResult) => {
-    const next = get().workspaces.find((item) => item.id === workspaceList.activeWorkspaceId);
-    commitOutgoingFile(get, { id: next?.id ?? "", path: next?.activeFilePath ?? "" });
+    const shown = get().focusedWorkspace();
+    // The user chose to let go of what a workspace they removed had unsaved.
+    if (shown?.kind === "loose" || workspaceList.workspaces.some((item) => item.id === shown?.id)) {
+      const next = get().workspaces.find((item) => item.id === workspaceList.activeWorkspaceId);
+      commitOutgoingFile(get, { id: next?.id ?? "", path: next?.activeFilePath ?? "" });
+    }
     set((state) => {
       // Records cover only REAL workspaces — carry the loose pseudo-workspace
       // (and its open external files) across every hydrate, kept last.

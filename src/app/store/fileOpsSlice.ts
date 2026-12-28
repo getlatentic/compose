@@ -216,7 +216,7 @@ export const createFileOpsSlice = (
     // are written there before the file moves.
     await saveLargeDocuments();
     try {
-      await withoutWrites(workspace.id, [from], () => renameFileIpc(workspace.id, from, trimmed));
+      await withoutWrites(workspace.id, [from, trimmed], () => renameFileIpc(workspace.id, from, trimmed));
       // What was typed meanwhile is still the old path's, until it moves.
       if (get().activeWorkspace()?.activeFilePath === from) {
         flushActiveEditor();

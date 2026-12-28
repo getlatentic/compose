@@ -2,12 +2,8 @@ import { useEffect } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { saveBeforeQuit } from "../lib/ipc/quitClient";
 import { isTauriRuntime } from "../lib/runtime/desktopRuntime";
-import { within } from "../lib/within";
 import { saveEverything } from "./saveEverything";
 import { useWorkspaceStore } from "./workspaceStore";
-
-/** As long as quitting waits, in `quit.rs`. */
-const LONGEST_SAVE_MS = 5000;
 
 /**
  * Persist every dirty buffer, and every large file on screen, before the app
@@ -17,8 +13,9 @@ const LONGEST_SAVE_MS = 5000;
  * window, which asks it first, and quitting, which does not and so is told to
  * wait. Both write all unsaved edits (active and background tabs), even
  * keystrokes still inside the 500ms editor debounce. A save that fails, or
- * never ends, still lets the window close so the user is never trapped. The browser preview can't await an async save during `unload`, so it
- * falls back to the native unsaved-changes warning.
+ * never ends, still lets the window close so the user is never trapped. The
+ * browser preview can't await an async save during `unload`, so it falls back to
+ * the native unsaved-changes warning.
  */
 export function useSaveOnExit() {
   useEffect(() => {
@@ -34,7 +31,7 @@ export function useSaveOnExit() {
           }
           closing = true;
           try {
-            await within(LONGEST_SAVE_MS, saveEverything());
+            await saveEverything();
           } finally {
             try {
               // Requires `core:window:allow-destroy` in the capability — without

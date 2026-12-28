@@ -147,6 +147,21 @@ describe("typing just before the note leaves the editor", () => {
     expect(files.writeFile).toHaveBeenCalledWith("ws", "a.md", "typed alpha\n", 1, expect.anything());
   });
 
+  it("is not written to a workspace the user removed", async () => {
+    addOtherWorkspace();
+    store().updateFileContent("ws", "a.md", "discarded\n");
+    const { id, name, path } = store().workspaces.find((item) => item.id === "other")!;
+    act(() =>
+      store().hydrateWorkspaces({
+        activeWorkspaceId: "other",
+        onboarding: store().onboarding,
+        workspaces: [{ id, name, path, openFiles: ["a.md"], activeFile: "a.md" }] as never,
+      }),
+    );
+    await pause(5);
+    expect(files.writeFile).not.toHaveBeenCalled();
+  });
+
   it("moves with a note renamed meanwhile", async () => {
     const rename = held<void>();
     files.renameFile.mockReturnValueOnce(rename.promise);
@@ -256,6 +271,34 @@ describe("the watcher reporting a move before it ends", () => {
     expect(files.writeFile).toHaveBeenCalledWith("ws", "c.md", "late alpha\n", 1, expect.anything());
   });
 
+  it("keeps a note another program deletes and writes again during a save", async () => {
+    const write = held<{ lastModifiedMs: number }>();
+    files.writeFile.mockReturnValueOnce(write.promise);
+    store().updateFileContent("ws", "a.md", "one\n");
+    const saved = store().saveActiveFile();
+    const removed = store().handleFsEvent("ws", { kind: "removed", relativePath: "a.md", lastModifiedMs: null });
+    const created = store().handleFsEvent("ws", { kind: "created", relativePath: "a.md", lastModifiedMs: 80, isDir: false });
+    await act(async () => {
+      write.release({ lastModifiedMs: 60 });
+      await Promise.all([saved, removed, created]);
+    });
+    expect(ws().files.map((entry) => entry.relativePath)).toEqual(["a.md", "b.md"]);
+  });
+
+  it("lists a renamed note once when its new name is reported first", async () => {
+    const rename = held<void>();
+    files.renameFile.mockReturnValueOnce(rename.promise);
+    const renamed = store().renameActiveFile("c.md");
+    await pause(5);
+    const heard = store().handleFsEvent("ws", { kind: "created", relativePath: "c.md", lastModifiedMs: 2, isDir: false });
+    await pause(5);
+    await act(async () => {
+      rename.release();
+      await Promise.all([renamed, heard]);
+    });
+    expect(ws().files.map((entry) => entry.relativePath)).toEqual(["b.md", "c.md"]);
+  });
+
   it("keeps unsaved typing when another program removes the folder", async () => {
     const workspace = noteInFolder();
     workspace.fileContents["f/x.md"] = { ...workspace.fileContents["f/x.md"], content: "typed x\n", dirty: true, conflict: true };
@@ -301,6 +344,25 @@ describe("removing an external file from the list", () => {
       await removed;
     });
     expect(external.externalKeepUnsaved).toHaveBeenLastCalledWith(path, "typed more n\n");
+  });
+
+  it("makes one copy when clicked twice", async () => {
+    await act(() => Promise.all([store().removeLooseFile(path), store().removeLooseFile(path)]));
+    expect(external.externalKeepUnsaved).toHaveBeenCalledOnce();
+  });
+
+  it("closes the tab again when the file was opened while it was removed", async () => {
+    const removal = held<{ files: never[]; openPaths: never[]; activePath: string }>();
+    external.externalRemove.mockReturnValueOnce(removal.promise);
+    const removed = store().removeLooseFile(path);
+    await pause(5);
+    await act(() => store().selectLooseFile(path));
+    await act(async () => {
+      removal.release({ files: [], openPaths: [], activePath: "" });
+      await removed;
+    });
+    expect(loose().openFilePaths).toEqual([]);
+    expect(store().focusedArea).toBe("workspace");
   });
 
   it("keeps the file in the list when the copy fails", async () => {

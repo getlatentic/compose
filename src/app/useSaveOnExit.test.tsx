@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { render } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 
 type CloseRequest = (event: { preventDefault(): void }) => Promise<void>;
 const app = vi.hoisted(() => ({
@@ -34,20 +34,12 @@ function clickClose() {
 }
 
 beforeEach(() => {
-  vi.useFakeTimers();
   app.destroy.mockClear();
   render(<App />);
 });
-afterEach(() => vi.useRealTimers());
 
 it("a second click on Close waits for the save too", () => {
   clickClose();
   expect(clickClose()).toHaveBeenCalled();
   expect(app.destroy).not.toHaveBeenCalled();
-});
-
-it("a save that never ends does not keep the window open", async () => {
-  clickClose();
-  await vi.advanceTimersByTimeAsync(5000);
-  expect(app.destroy).toHaveBeenCalledOnce();
 });

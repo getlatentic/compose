@@ -2,7 +2,6 @@ import type { WorkspaceState, WorkspaceStoreGet, WorkspaceStoreSet } from "./typ
 import { showErrorToast, showToast } from "../../features/toast/toastStore";
 import {
   externalAdd,
-  externalKeepUnsaved,
   externalRemove,
 } from "../../lib/ipc/externalFilesClient";
 import { LOOSE_WORKSPACE_ID } from "../workspace/workspaces";
@@ -11,6 +10,7 @@ import { closeWorkspaceFileTab, openWorkspaceFile, reorderOpenTabs } from "../wo
 import type { Workspace } from "../workspace/types";
 import { flushActiveEditor } from "../../lib/editor/editorFlush";
 import { saveBuffer } from "./saveBuffer";
+import { keepBeside } from "./unsavedCopies";
 import { loadBufferIfMissing } from "./bufferLoader";
 import { commitOutgoingFile, settleLooseFocus } from "./editorHandoff";
 import { selectLooseWorkspace } from "./activeWorkspace";
@@ -36,20 +36,20 @@ function looseWorkspaceOf(get: WorkspaceStoreGet): Workspace | null {
 async function keepUnsavedBeside(get: WorkspaceStoreGet, path: string): Promise<boolean> {
   const unsaved = () => {
     flushActiveEditor();
-    const buffer = looseWorkspaceOf(get)?.fileContents[path];
-    return buffer?.dirty ? buffer.content : null;
+    const loose = looseWorkspaceOf(get);
+    const buffer = loose?.fileContents[path];
+    return loose && buffer?.dirty ? { loose, buffer } : null;
   };
   let kept: string | null = null;
   // Again when more was typed while a copy was made.
-  for (let text = unsaved(); text !== kept; text = unsaved()) {
-    if (text === null) break;
+  for (let left = unsaved(); left && left.buffer.content !== kept; left = unsaved()) {
     try {
-      await externalKeepUnsaved(path, text);
+      await keepBeside(left.loose, path, left.buffer);
     } catch {
       showErrorToast("Your unsaved changes could not be kept in a copy. To remove the file anyway, close its tab first.");
       return false;
     }
-    kept = text;
+    kept = left.buffer.content;
   }
   if (kept === null) {
     return true;
@@ -186,7 +186,8 @@ export const createLooseFilesSlice = (
     }
     set((state) => ({
       workspaces: updateWorkspace(state.workspaces, LOOSE_WORKSPACE_ID, (item) => ({
-        ...item,
+        // It may have been opened again meanwhile.
+        ...closeWorkspaceFileTab(item, absolutePath),
         files: looseEntries(registered.files),
       })),
       // Back/Forward must not resurrect the removed file — a loose nav
@@ -201,5 +202,7 @@ export const createLooseFilesSlice = (
           ),
       ),
     }));
+    settleLooseFocus(set, get);
+    persistTabs(get().workspaces, LOOSE_WORKSPACE_ID);
   },
 });

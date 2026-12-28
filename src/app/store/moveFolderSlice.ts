@@ -35,7 +35,8 @@ export const createMoveFolderSlice = (
     await saveLargeDocuments();
     await get().saveAllDirtyBuffers();
     try {
-      const moved = await withoutWrites(workspace.id, writablePathsIn(get, workspace.id, folderPath), () =>
+      const paths = [...writablePathsIn(get, workspace.id, folderPath), target];
+      const moved = await withoutWrites(workspace.id, paths, () =>
         moveFolderIpc(workspace.id, folderPath, target),
       );
       if (!moved) {

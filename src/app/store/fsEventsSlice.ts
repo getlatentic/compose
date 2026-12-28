@@ -86,7 +86,7 @@ export const createFsEventsSlice = (
   handleFsEvent: async (workspaceId: string, event: WorkspaceFsEvent) => {
     // The watcher may report our own write or move before it ends. The store
     // cannot tell it from another program's until then.
-    if (event.kind === "modified" || event.kind === "removed") {
+    if (event.kind === "modified" || event.kind === "removed" || event.kind === "created") {
       await workEndedAt(workspaceId, event.relativePath);
     }
 
