@@ -50,6 +50,16 @@ pub(super) fn split_extension(name: &str) -> (&str, &str) {
     }
 }
 
+/// `start` cut, between letters, so that it fits in a file name with `rest`.
+pub(super) fn within_name_limit<'a>(start: &'a str, rest: &str) -> &'a str {
+    const LONGEST_NAME: usize = 255;
+    let mut end = start.len().min(LONGEST_NAME.saturating_sub(rest.len()));
+    while !start.is_char_boundary(end) {
+        end -= 1;
+    }
+    &start[..end]
+}
+
 /// `Plan copy` and `Plan copy 3` → `Plan`; any other name as it is.
 fn without_copy_suffix(stem: &str) -> &str {
     let Some((base, suffix)) = stem.rsplit_once(" copy") else {

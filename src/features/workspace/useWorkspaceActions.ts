@@ -11,6 +11,7 @@ import {
   importFolderFromPicker,
   type ImportedFile,
 } from "../../lib/workspace/folderImport";
+import { flushActiveEditor } from "../../lib/editor/editorFlush";
 import { countUnsavedBuffers } from "../../lib/workspace/unsavedBuffers";
 import { useConfirm } from "../dialogs/ConfirmProvider";
 import { useWorkspaceStore } from "../../app/workspaceStore";
@@ -138,6 +139,7 @@ export function useWorkspaceActions(): WorkspaceActions {
   async function removeRecent(workspaceId: string) {
     // Removing drops the workspace's in-memory buffers with it, so warn before
     // discarding unsaved edits (the folder's saved files on disk are untouched).
+    flushActiveEditor();
     const workspace = useWorkspaceStore
       .getState()
       .workspaces.find((item) => item.id === workspaceId);

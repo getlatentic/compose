@@ -19,10 +19,28 @@ function writesOf(keys: string[]): Promise<unknown> | null {
   return writes.length > 0 ? Promise.all(writes) : null;
 }
 
-/** The open notes inside a folder, for {@link withoutWrites}. */
+/** Resolves when no note or folder at `path`, inside it or around it is being
+ *  written, moved or deleted here, and the store says how that ended. */
+export async function workEndedAt(workspaceId: string, path: string): Promise<void> {
+  const at = keyOf(workspaceId, path);
+  const touches = (key: string) => key === at || key.startsWith(`${at}/`) || at.startsWith(`${key}/`);
+  const work = () => writesOf([...writesUnderWay.keys()].filter(touches));
+  for (let writes = work(); writes; writes = work()) await writes;
+}
+
+/** The open notes inside a folder. */
 export function openNotesIn(get: WorkspaceStoreGet, workspaceId: string, folderPath: string): string[] {
   const workspace = get().workspaces.find((item) => item.id === workspaceId);
   return Object.keys(workspace?.fileContents ?? {}).filter((path) => path.startsWith(`${folderPath}/`));
+}
+
+/** A folder, and the notes inside it that have a write under way or could
+ *  begin one, for {@link withoutWrites}. A closed note's last write may not have ended. */
+export function writablePathsIn(get: WorkspaceStoreGet, workspaceId: string, folderPath: string): string[] {
+  const inFolder = keyOf(workspaceId, `${folderPath}/`);
+  const written = [...writesUnderWay.keys()].filter((key) => key.startsWith(inFolder));
+  const paths = written.map((key) => key.slice(keyOf(workspaceId, "").length));
+  return [...new Set([folderPath, ...openNotesIn(get, workspaceId, folderPath), ...paths])];
 }
 
 /** Runs `move`, which renames, moves or deletes these notes' files, with no

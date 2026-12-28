@@ -18,7 +18,7 @@ import { newNoteFolder, nextUntitledPath, updateWorkspace } from "./internals";
 import { persistComments, persistTabs } from "./persistence";
 import { pruneNavHistory, renameNavHistory } from "./navigation";
 import { saveBeforeRemoval } from "./saveBeforeRemoval";
-import { openNotesIn, saveMoved, withoutWrites } from "./saveBuffer";
+import { saveMoved, withoutWrites, writablePathsIn } from "./saveBuffer";
 import { offerUndoDelete, offerUndoDeleteFolder } from "./undoDelete";
 
 /** Notes being created, keyed `${workspaceId}\n${path}`: a second "New note"
@@ -109,7 +109,7 @@ export const createFileOpsSlice = (
     const prefix = `${folderPath}/`;
     await saveBeforeRemoval(set, get, workspace.id, (path) => path.startsWith(prefix));
     try {
-      const trashedName = await withoutWrites(workspace.id, openNotesIn(get, workspace.id, folderPath), () =>
+      const trashedName = await withoutWrites(workspace.id, writablePathsIn(get, workspace.id, folderPath), () =>
         deleteFolderIpc(workspace.id, folderPath),
       );
       set((state) => ({
@@ -217,6 +217,10 @@ export const createFileOpsSlice = (
     await saveLargeDocuments();
     try {
       await withoutWrites(workspace.id, [from], () => renameFileIpc(workspace.id, from, trimmed));
+      // What was typed meanwhile is still the old path's, until it moves.
+      if (get().activeWorkspace()?.activeFilePath === from) {
+        flushActiveEditor();
+      }
       set((state) => ({
         workspaces: updateWorkspace(state.workspaces, workspace.id, (item) =>
           moveWorkspacePaths(item, from, trimmed, Date.now()),

@@ -65,12 +65,12 @@ describe("renaming a file by its path", () => {
     expect(flushActiveEditor).not.toHaveBeenCalled();
   });
 
-  it("still renames the open note through renameActiveFile, flushing it first", async () => {
+  it("still renames the open note through renameActiveFile, flushing it before and after the file moves", async () => {
     setUp(["a.md", "b.md"], "a.md");
     await store().renameActiveFile("z.md");
     expect(files.renameFile).toHaveBeenCalledWith("ws", "a.md", "z.md");
     expect(ws().activeFilePath).toBe("z.md");
-    expect(flushActiveEditor).toHaveBeenCalledTimes(1);
+    expect(flushActiveEditor).toHaveBeenCalledTimes(2);
   });
 
   it("points Back and Forward at the new name", async () => {

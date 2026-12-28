@@ -19,6 +19,7 @@ import {
 import {
   persistTabs,
 } from "./persistence";
+import { commitOutgoingFile } from "./editorHandoff";
 import {
   pushNavEntry,
 } from "./navigation";
@@ -109,6 +110,8 @@ export const createLifecycleSlice = (
       return;
     }
 
+    commitOutgoingFile(get, { id: workspaceId, path: workspace.activeFilePath });
+
     const nowMs = Date.now();
     set((state) => {
       const updated = updateWorkspace(state.workspaces, workspaceId, (item) => ({
@@ -136,6 +139,8 @@ export const createLifecycleSlice = (
     void switchWorkspaceIpc(workspaceId).catch(() => undefined);
   },
   hydrateWorkspaces: (workspaceList: WorkspaceListResult) => {
+    const next = get().workspaces.find((item) => item.id === workspaceList.activeWorkspaceId);
+    commitOutgoingFile(get, { id: next?.id ?? "", path: next?.activeFilePath ?? "" });
     set((state) => {
       // Records cover only REAL workspaces — carry the loose pseudo-workspace
       // (and its open external files) across every hydrate, kept last.

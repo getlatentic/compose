@@ -3,7 +3,7 @@ import { flushActiveEditor } from "../../lib/editor/editorFlush";
 
 /** Save the outgoing focused file before the editor swaps documents — the
  *  no-data-loss dance on close (flush the 500ms editor debounce, then write if
- *  dirty), shared by workspace and loose selects so the two switch paths can
+ *  dirty), shared by every way the editor comes to show another file, so they
  *  never drift. `saveActiveFile` captures the focused path synchronously
  *  before its first await, so firing it un-awaited saves the outgoing file in
  *  the background without slowing the switch. */

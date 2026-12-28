@@ -156,9 +156,10 @@ function applyRemovedPath(
   if (workspace.folders.includes(relativePath)) {
     const prefix = `${relativePath}/`;
     let updated = workspace;
-    for (const entry of workspace.files) {
-      if (entry.relativePath.startsWith(prefix)) {
-        updated = closeWorkspaceFileTab(updated, entry.relativePath);
+    for (const { relativePath: path } of workspace.files) {
+      // Unsaved edits outlive the file here too.
+      if (path.startsWith(prefix) && !workspace.fileContents[path]?.dirty) {
+        updated = closeWorkspaceFileTab(updated, path);
       }
     }
     const files = updated.files.filter((entry) => !entry.relativePath.startsWith(prefix));

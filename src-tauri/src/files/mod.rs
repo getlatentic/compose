@@ -958,7 +958,9 @@ pub(crate) fn write_file_atomic(target: &Path, content: impl AsRef<[u8]>) -> Res
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_nanos())
         .unwrap_or(0);
-    let tmp = parent.join(format!(".{file_name}.tmp-{nanos}"));
+    let end = format!(".tmp-{nanos}");
+    let start = format!(".{file_name}");
+    let tmp = parent.join(duplicate::within_name_limit(&start, &end).to_owned() + &end);
     let replaced = write_beside(&tmp, target, content.as_ref()).and_then(|()| std::fs::rename(&tmp, target));
     if let Err(error) = replaced {
         let _ = std::fs::remove_file(&tmp);

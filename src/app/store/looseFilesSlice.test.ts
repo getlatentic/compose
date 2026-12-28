@@ -13,6 +13,7 @@ const externalFiles = vi.hoisted(() => ({
   externalSaveTabs: vi.fn(async () => {}),
   externalReadFile: vi.fn(),
   externalWriteFile: vi.fn(),
+  externalKeepUnsaved: vi.fn(async () => {}),
   externalList: vi.fn(async () => ({ files: [], openPaths: [], activePath: "" })),
   resolveOpenPath: vi.fn(),
 }));

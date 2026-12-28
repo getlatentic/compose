@@ -1,13 +1,19 @@
 import { saveLargeDocuments } from "../lib/editor/largeDocumentSaves";
 import { externalKeepUnsaved } from "../lib/ipc/externalFilesClient";
 import { keepUnsaved } from "../lib/ipc/filesClient";
+import { within } from "../lib/within";
 import type { Workspace, WorkspaceFileBuffer } from "./workspace/types";
 import { useWorkspaceStore } from "./workspaceStore";
+
+/** The app goes after five seconds, saved or not. This leaves time for the
+ *  copies of what a stuck disk did not take. */
+const LONGEST_SAVES_MS = 3000;
 
 /** Writes every unsaved note and every large file on screen, with what was
  *  typed a moment ago, before the app goes. */
 export async function saveEverything(): Promise<void> {
-  await Promise.all([useWorkspaceStore.getState().saveAllDirtyBuffers(), saveLargeDocuments()]);
+  const saves = Promise.all([useWorkspaceStore.getState().saveAllDirtyBuffers(), saveLargeDocuments()]);
+  await within(LONGEST_SAVES_MS, saves);
   await keepUnsavedEdits();
 }
 

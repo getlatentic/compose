@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use tauri::State;
 
 use super::clone::already_exists_or;
-use super::duplicate::split_extension;
+use super::duplicate::{split_extension, within_name_limit};
 use super::new_note::MAX_NAME_ATTEMPTS;
 use super::FileError;
 use crate::external::{require_registered, ExternalFilesRegistry};
@@ -20,11 +20,9 @@ const REPLACED: &str = "replaced";
 
 fn copy_name(name: &str, label: &str, attempt: usize) -> String {
     let (stem, extension) = split_extension(name);
-    if attempt <= 1 {
-        format!("{stem} ({label}){extension}")
-    } else {
-        format!("{stem} ({label}) {attempt}{extension}")
-    }
+    let number = if attempt <= 1 { String::new() } else { format!(" {attempt}") };
+    let end = format!(" ({label}){number}{extension}");
+    within_name_limit(stem, &end).to_owned() + &end
 }
 
 /// Writes `content` to a new file beside `note`, open to the same people. No
@@ -60,6 +58,15 @@ fn keep_beside(note: &Path, label: &str, mut content: impl Read) -> Result<PathB
 /// Keeps the file at `note` as it is, for a write about to replace it.
 pub(super) fn keep_replaced(note: &Path) -> Result<PathBuf, FileError> {
     keep_beside(note, REPLACED, std::fs::File::open(note)?)
+}
+
+/// The same for a file no history has, unless `content` is what it holds.
+pub(crate) fn keep_replaced_external(file: &Path, content: &str) -> Result<(), FileError> {
+    let Ok(metadata) = file.metadata() else { return Ok(()) };
+    if metadata.len() == content.len() as u64 && std::fs::read(file)? == content.as_bytes() {
+        return Ok(());
+    }
+    keep_replaced(file).map(drop)
 }
 
 #[tauri::command(async)]
@@ -118,6 +125,30 @@ mod tests {
         let copy = keep_replaced(&note).expect("copy");
         assert_eq!(copy.file_name().unwrap(), "Plan (replaced).md");
         assert_eq!(std::fs::read(copy).unwrap(), b"caf\xe9");
+    }
+
+    #[test]
+    fn keeps_a_replaced_external_file_only_when_it_differs() {
+        let dir = tempfile::tempdir().expect("dir");
+        let file = dir.path().join("Plan.md");
+        keep_replaced_external(&file, "mine").expect("no file yet");
+        std::fs::write(&file, "mine").expect("same");
+        keep_replaced_external(&file, "mine").expect("same");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+
+        std::fs::write(&file, "them").expect("theirs");
+        keep_replaced_external(&file, "mine").expect("kept");
+        assert_eq!(std::fs::read_to_string(dir.path().join("Plan (replaced).md")).unwrap(), "them");
+    }
+
+    #[test]
+    fn a_note_with_the_longest_name_is_saved_and_has_a_copy() {
+        let dir = tempfile::tempdir().expect("dir");
+        let note = dir.path().join("é".repeat(126) + ".md");
+        crate::files::write_file_atomic(&note, "theirs").expect("saved");
+        let copy = keep_beside(&note, UNSAVED, "mine".as_bytes()).expect("copy");
+        assert!(copy.to_string_lossy().ends_with("é (unsaved changes).md"));
+        assert_eq!(std::fs::read_to_string(&note).unwrap(), "theirs");
     }
 
     #[cfg(unix)]

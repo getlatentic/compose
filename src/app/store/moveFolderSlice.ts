@@ -6,7 +6,7 @@ import { moveFolder as moveFolderIpc } from "../../lib/ipc/filesClient";
 import { movedPath, moveWorkspacePaths } from "../workspace/movePaths";
 import { updateWorkspace } from "./internals";
 import { persistComments, persistTabs } from "./persistence";
-import { openNotesIn, saveMoved, withoutWrites } from "./saveBuffer";
+import { openNotesIn, saveMoved, withoutWrites, writablePathsIn } from "./saveBuffer";
 
 function folderName(path: string): string {
   return path.slice(path.lastIndexOf("/") + 1);
@@ -35,7 +35,7 @@ export const createMoveFolderSlice = (
     await saveLargeDocuments();
     await get().saveAllDirtyBuffers();
     try {
-      const moved = await withoutWrites(workspace.id, openNotesIn(get, workspace.id, folderPath), () =>
+      const moved = await withoutWrites(workspace.id, writablePathsIn(get, workspace.id, folderPath), () =>
         moveFolderIpc(workspace.id, folderPath, target),
       );
       if (!moved) {
@@ -45,6 +45,8 @@ export const createMoveFolderSlice = (
       showErrorToast(error instanceof Error ? error.message : "Could not move the folder");
       return;
     }
+    // What was typed meanwhile is still the old path's, until it moves.
+    flushActiveEditor();
     const move = (path: string) => movedPath(path, folderPath, target);
     set((state) => ({
       workspaces: updateWorkspace(state.workspaces, workspace.id, (item) =>

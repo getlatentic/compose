@@ -11,6 +11,7 @@ use tauri::{AppHandle, Manager, State};
 
 use crate::db::now_ms;
 use crate::document_kind::DocumentKind;
+use crate::files::unsaved_copy::keep_replaced_external;
 use crate::files::{read_at, write_at, FileError, WorkspaceFileContent, WorkspaceWriteResult};
 use crate::workspace::WorkspaceRegistry;
 
@@ -380,6 +381,10 @@ pub fn external_write_file(
     registry: State<'_, ExternalFilesRegistry>,
 ) -> Result<WorkspaceWriteResult, FileError> {
     require_registered(&registry, &path)?;
+    // Expecting no time is the user's choice of their text over the file's.
+    if expected_last_modified_ms.is_none() {
+        keep_replaced_external(Path::new(&path), &content)?;
+    }
     write_at(Path::new(&path), &content, expected_last_modified_ms)
 }
 
