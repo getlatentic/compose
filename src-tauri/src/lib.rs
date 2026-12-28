@@ -45,6 +45,10 @@ mod system;
 mod system_fonts;
 mod workspace;
 
+#[cfg(target_os = "macos")]
+#[doc(hidden)]
+pub use capture::capture_window_is_panel;
+
 
 
 /// Emit a native boot timestamp to stderr (COMPOSE_PERF builds only), so the

@@ -11,6 +11,8 @@ import { playwright } from "@vitest/browser-playwright";
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
+  // Found while a suite runs, this one is bundled again with a second React.
+  optimizeDeps: { include: ["zustand"] },
   test: {
     include: ["**/*.browser.test.{ts,tsx}"],
     exclude: ["**/node_modules/**", "**/dist/**", "**/.claude/**"],
