@@ -14,6 +14,8 @@ const shownText = (app: ComposeApp) => app.page.getByLabel("Converted text");
 const convertButton = (app: ComposeApp) => app.page.getByRole("button", { name: "Convert to UTF-8" });
 const bytes = async (app: ComposeApp, name: string) => new Uint8Array(await readFile(join(app.workspaceDir, name)));
 
+/** The first note opens by itself. One changed on disk while it is shown must
+ *  not be that one: this click would read it again, before or after the change. */
 async function open(app: ComposeApp, name: string) {
   await app.row(name).click();
 }
@@ -75,7 +77,7 @@ describe("a note that is not UTF-8", () => {
   });
 
   it("is not converted over a change made in another app, which is shown instead", async () => {
-    const app = await launch({ files: { "Menu.md": CAFE } });
+    const app = await launch({ files: { "Alpha.md": "# Alpha\n", "Menu.md": CAFE } });
     await open(app, "Menu.md");
     await convertButton(app).waitFor();
     const theirs = latin1("Le thé préféré\n");
@@ -86,7 +88,7 @@ describe("a note that is not UTF-8", () => {
   });
 
   it("is read afresh after a change made in another app, whatever its encoding is now", async () => {
-    const app = await launch({ files: { "Menu.md": CAFE } });
+    const app = await launch({ files: { "Alpha.md": "# Alpha\n", "Menu.md": CAFE } });
     await open(app, "Menu.md");
     await convertButton(app).waitFor();
     await app.write("Menu.md", new Uint8Array([0xff, 0xfe, ...Buffer.from("Le thé\n", "utf16le")]));
@@ -98,7 +100,7 @@ describe("a note that is not UTF-8", () => {
   });
 
   it("opens by itself once another app saves it as UTF-8", async () => {
-    const app = await launch({ files: { "Menu.md": CAFE } });
+    const app = await launch({ files: { "Alpha.md": "# Alpha\n", "Menu.md": CAFE } });
     await open(app, "Menu.md");
     await convertButton(app).waitFor();
     await app.write("Menu.md", "Le thé, corrigé\n");
