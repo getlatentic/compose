@@ -46,7 +46,12 @@ export class OpenNote {
   ) {
     this.standing = live.state;
     this.told = live.state;
-    const { view, start, push, since } = live;
+    const { view, start, since } = live;
+    const push: LiveNote["push"] = async (version, edits) => {
+      const pushed = await live.push(version, edits);
+      this.hasFailed = false;
+      return pushed;
+    };
     const listen = (onNews: (news: NoteNews) => void) =>
       live.listen(
         (news) => {

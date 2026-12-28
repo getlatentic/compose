@@ -64,7 +64,7 @@ async function loadBuffer(set: WorkspaceStoreSet, get: WorkspaceStoreGet, worksp
       return;
     }
     const painted = opened.fileContents[path];
-    if (painted) carryTyping(note, painted);
+    if (painted) carryTyping(note, path, painted);
     set((state) => ({
       workspaces: updateWorkspace(state.workspaces, workspaceId, (item) => applyNote(item, path, note)),
       notUtf8Files: without(state.notUtf8Files, key),

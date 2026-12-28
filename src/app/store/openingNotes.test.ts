@@ -6,10 +6,12 @@ vi.mock("../../lib/ipc/liveNotesClient", async () => (await import("../../testin
 vi.mock("../../lib/ipc/filesClient", async (importOriginal) => ({ ...(await importOriginal<object>()), ...files }));
 
 import { useToastStore } from "../../features/toast/toastStore";
+import type { OpenNote } from "../../lib/documents/openNote";
 import { app, fileCommands } from "../../testing/appForTests";
 import { bufferOf, held, openWorkspaces, settled, store, workspace } from "../../testing/openNotesForTests";
 import { applyPaintedFile } from "../workspace/files";
 import { useWorkspaceStore } from "../workspaceStore";
+import { carryTyping } from "./openNotes";
 
 const toasts = () => useToastStore.getState().toasts.map(({ message }) => message);
 
@@ -110,6 +112,13 @@ describe("typing in the text a launch painted", () => {
     store().typeInPaintedFile("ws", "a.txt", typed);
     await store().saveAllDirtyBuffers();
     expect(app.files.get("ws/a.txt")).toBe(typed);
+  });
+
+  it("goes in a plain-text file that starts with a byte order mark", async () => {
+    const note = { document: { head: "\uFEFF", body: PAINTED }, takeTyping: vi.fn() };
+    const buffer = { painted: `\uFEFF${PAINTED}`, content: `\uFEFF${PAINTED.replace("draft", "done")}`, conflict: false, dirty: true };
+    carryTyping(note as unknown as OpenNote, "a.txt", buffer);
+    expect(note.takeTyping).toHaveBeenCalledWith(PAINTED, PAINTED.replace("draft", "done"));
   });
 
   it("changes nothing when there was none", async () => {

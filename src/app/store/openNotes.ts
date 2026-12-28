@@ -1,8 +1,10 @@
 import { parseFrontmatter } from "@latentic/live-markdown";
 
 import { showErrorToast } from "../../features/toast/toastStore";
+import { isPlainTextPath } from "../../lib/documents/documentKind";
 import { OpenNote, type NoteChange } from "../../lib/documents/openNote";
 import { flushActiveEditor } from "../../lib/editor/editorFlush";
+import { editorText } from "../../lib/editor/editorText";
 import { openLiveNote } from "../../lib/ipc/liveNotesClient";
 import type { TextFile } from "../../lib/ipc/textEncodingClient";
 import { applyNote } from "../workspace/files";
@@ -112,10 +114,11 @@ export async function saveNotesIn(get: WorkspaceStoreGet, workspaceId: string, p
 
 /** Gives the note what was typed in the text a launch painted, before the note
  *  was there. */
-export function carryTyping(note: OpenNote, { painted, content }: WorkspaceFileBuffer): void {
+export function carryTyping(note: OpenNote, path: string, { painted, content }: WorkspaceFileBuffer): void {
   if (painted === undefined || painted === content) return;
-  // A note with no head may be plain text, which has none whatever it looks like.
-  const { head } = note.document;
-  const body = (text: string) => (head === "" ? text : parseFrontmatter(text).body).replace(/\r\n?/g, "\n");
+  // Plain text has no front matter, whatever it looks like: only the mark some
+  // programs put at the start of a file is not in the text.
+  const isPlain = isPlainTextPath(path);
+  const body = (text: string) => editorText(isPlain ? text.replace(/^\uFEFF/, "") : parseFrontmatter(text).body);
   note.takeTyping(body(painted), body(content));
 }

@@ -32,8 +32,11 @@ describe("typing that does not reach the app", () => {
     await settled();
     await note.save();
     expect(note.isStuck).toBe(false);
+    // Closing right after typing asks nothing: it is on its way.
+    note.document.edit({ from: 0, insert: "just " });
+    expect(note.isStuck).toBe(false);
     expect(await note.close()).toBeNull();
-    expect(app.files.get("/n.md")).toBe("one typed");
+    expect(app.files.get("/n.md")).toBe("just one typed");
   });
 });
 
