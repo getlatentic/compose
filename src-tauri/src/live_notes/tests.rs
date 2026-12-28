@@ -4,11 +4,13 @@ use std::time::Duration;
 
 use open_notes::{Edits, Pushed};
 use tauri::test::{mock_app, MockRuntime};
-use tauri::{App, Listener, Manager};
+use tauri::{App, Listener, Manager, WebviewWindowBuilder};
 use tempfile::TempDir;
 
 use super::*;
 use crate::db::MetadataStore;
+use crate::external::ExternalFilesRegistry;
+use crate::text_encoding::TextFile;
 use crate::workspace::WorkspaceRegistry;
 
 const SOON: Timing = Timing { quiet: Duration::from_millis(10), longest: Duration::from_millis(50) };
@@ -153,4 +155,27 @@ fn a_file_that_is_too_large_or_no_text_is_said_to_be() {
     let latin = desk.write("latin.md", b"caf\xe9");
     assert!(matches!(desk.live.open("main", &large), Err(FileError::TooLarge { .. })));
     assert!(matches!(desk.live.open("main", &latin), Err(FileError::NotUtf8)));
+}
+
+#[test]
+fn a_file_outside_every_folder_opens_with_the_images_beside_it() {
+    let desk = desk();
+    let outside = TempDir::new().unwrap();
+    let file = outside.path().canonicalize().unwrap().join("letter.md");
+    std::fs::write(&file, "![](photo.png)").unwrap();
+    let image = file.with_file_name("photo.png");
+    std::fs::write(&image, "png").unwrap();
+
+    let app = desk.app.handle();
+    let external = ExternalFilesRegistry::default();
+    external.init_from_dir(outside.path()).unwrap();
+    let path = external.add(&file.to_string_lossy()).unwrap().path;
+    app.manage(external);
+    app.manage(LiveNotes::with(app, SOON));
+    let window = WebviewWindowBuilder::new(app, "main", Default::default()).build().unwrap();
+    assert!(!app.asset_protocol_scope().is_allowed(&image));
+
+    let file = TextFile::External { path };
+    commands::live_note_open(file, window, app.state(), app.state(), app.state()).unwrap();
+    assert!(app.asset_protocol_scope().is_allowed(&image));
 }

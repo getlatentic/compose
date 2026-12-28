@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager, Runtime, State};
 
 use crate::db::now_ms;
 use crate::document_kind::DocumentKind;
@@ -364,7 +364,7 @@ pub fn external_read_file(
 /// has no root, so its own folder stands in: the scope is additive and covers
 /// only folders holding a file the user opened. Failing to widen it costs the
 /// images, not the file, so it must not fail the read.
-fn allow_images_beside(app: &AppHandle, file: &Path) {
+pub(crate) fn allow_images_beside<R: Runtime>(app: &AppHandle<R>, file: &Path) {
     let Some(dir) = file.parent() else {
         return;
     };

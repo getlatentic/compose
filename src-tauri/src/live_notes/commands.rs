@@ -2,10 +2,10 @@
 
 use open_notes::{Choice, Edits, NoteId, NoteState, Opened, Pushed, Snapshot, ViewId};
 use serde::{Deserialize, Serialize};
-use tauri::{Runtime, State, WebviewWindow};
+use tauri::{Manager, Runtime, State, WebviewWindow};
 
 use super::LiveNotes;
-use crate::external::ExternalFilesRegistry;
+use crate::external::{allow_images_beside, ExternalFilesRegistry};
 use crate::files::FileError;
 use crate::text_encoding::TextFile;
 use crate::workspace::WorkspaceRegistry;
@@ -50,7 +50,11 @@ pub fn live_note_open<R: Runtime>(
     workspaces: State<'_, WorkspaceRegistry>,
     external: State<'_, ExternalFilesRegistry>,
 ) -> Result<OpenedNote, FileError> {
-    Ok(live.open(window.label(), &file.resolve(&workspaces, &external)?)?.into())
+    let path = file.resolve(&workspaces, &external)?;
+    if matches!(file, TextFile::External { .. }) {
+        allow_images_beside(window.app_handle(), &path);
+    }
+    Ok(live.open(window.label(), &path)?.into())
 }
 
 #[tauri::command(async)]
