@@ -927,12 +927,25 @@ pub(crate) fn write_file_atomic(target: &Path, content: impl AsRef<[u8]>) -> Res
         .map(|duration| duration.as_nanos())
         .unwrap_or(0);
     let tmp = parent.join(format!(".{file_name}.tmp-{nanos}"));
-    std::fs::write(&tmp, content.as_ref())?;
-    if let Err(error) = std::fs::rename(&tmp, target) {
+    let replaced = write_beside(&tmp, target, content.as_ref()).and_then(|()| std::fs::rename(&tmp, target));
+    if let Err(error) = replaced {
         let _ = std::fs::remove_file(&tmp);
         return Err(error.into());
     }
     Ok(())
+}
+
+/// Write `tmp`, which is to take the place of `target`, open to the same people
+/// as `target` before it holds anything.
+fn write_beside(tmp: &Path, target: &Path, content: &[u8]) -> std::io::Result<()> {
+    let mut file = std::fs::File::create(tmp)?;
+    #[cfg(unix)]
+    if let Ok(metadata) = target.metadata() {
+        file.set_permissions(metadata.permissions())?;
+    }
+    #[cfg(not(unix))]
+    let _ = target;
+    std::io::Write::write_all(&mut file, content)
 }
 
 /// Write whole-file `content` to a workspace file and record a history
@@ -1023,6 +1036,19 @@ mod tests {
     use super::*;
     use std::fs;
     use tempfile::tempdir;
+
+    #[test]
+    #[cfg(unix)]
+    fn saving_over_a_file_keeps_who_may_read_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let private = root.path().join("private.md");
+        std::fs::write(&private, "old").unwrap();
+        std::fs::set_permissions(&private, std::fs::Permissions::from_mode(0o600)).unwrap();
+        write_file_atomic(&private, "new").unwrap();
+        assert_eq!(std::fs::read_to_string(&private).unwrap(), "new");
+        assert_eq!(std::fs::metadata(&private).unwrap().permissions().mode() & 0o777, 0o600);
+    }
 
     #[test]
     fn a_file_over_the_limit_is_not_read_whole() {
