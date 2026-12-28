@@ -14,6 +14,8 @@ use crate::saver::Timing;
 /// What is done with what happens to the notes. Called with no lock held but
 /// the turn at the note's file.
 pub trait Host: Send + Sync + 'static {
+    /// How the text of the file at `path` is read.
+    fn format(&self, path: &Path) -> Format;
     /// Every window showing the note is to hear of these edits.
     fn edited(&self, note: NoteId, news: News);
     fn state_changed(&self, note: NoteId, state: NoteState);
@@ -62,14 +64,14 @@ impl<H: Host> OpenNotes<H> {
 
     /// Shows the note at `path` in one more view. `read` gives the text of its
     /// file, and is not called when the note is open.
-    pub fn open<E: From<io::Error>>(&self, path: &Path, format: Format, read: impl FnOnce(&Path) -> Result<String, E>) -> Result<Opened, E> {
+    pub fn open<E: From<io::Error>>(&self, path: &Path, read: impl FnOnce(&Path) -> Result<String, E>) -> Result<Opened, E> {
         // One note for one file, whatever way leads to it.
         let path = path.canonicalize()?;
         if let Some(opened) = self.0.attach(&path) {
             return Ok(opened);
         }
         let text = read(&path)?;
-        let opened = self.0.attach_new(path, format, text);
+        let opened = self.0.attach_new(path, text);
         // The file may have changed between the read and here.
         self.0.look_at_file(opened.note);
         Ok(opened)
@@ -127,6 +129,13 @@ impl<H: Host> OpenNotes<H> {
     pub fn save(&self, note: NoteId) -> Option<NoteState> {
         let note = self.0.note(note)?;
         self.0.save(&note, IfGone::Create);
+        Some(note.state())
+    }
+
+    /// As [`save`](Self::save), but a file that is gone stays gone.
+    pub fn save_if_there(&self, note: NoteId) -> Option<NoteState> {
+        let note = self.0.note(note)?;
+        self.0.save(&note, IfGone::Leave);
         Some(note.state())
     }
 
@@ -207,6 +216,9 @@ impl<H: Host> OpenNotes<H> {
                 // Joining an empty path would end a note's own in a slash.
                 place.path = if inside.as_os_str().is_empty() { to.to_owned() } else { to.join(inside) };
             }
+            let format = self.0.host.format(&place.path);
+            drop(place);
+            self.0.change(note, |live| live.set_format(format));
         }
         drop(turns);
         Ok(done)
@@ -235,7 +247,7 @@ impl<H: Host> Shared<H> {
         Some(attach_to(note))
     }
 
-    fn attach_new(&self, path: PathBuf, format: Format, text: String) -> Opened {
+    fn attach_new(&self, path: PathBuf, text: String) -> Opened {
         let mut notes = locked(&self.notes);
         // Another window may have opened it since.
         if let Some(note) = notes.by_id.values().find(|note| locked(&note.place).path == path) {
@@ -243,6 +255,7 @@ impl<H: Host> Shared<H> {
         }
         notes.last_id += 1;
         let id = NoteId(notes.last_id);
+        let format = self.host.format(&path);
         let note = Arc::new(Note::new(id, path, format, text));
         let opened = attach_to(&note);
         notes.by_id.insert(id, note);

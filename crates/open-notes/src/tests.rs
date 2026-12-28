@@ -22,6 +22,9 @@ struct Heard {
 struct Listener(Arc<Mutex<Heard>>);
 
 impl Host for Listener {
+    fn format(&self, path: &Path) -> Format {
+        if path.extension().is_some_and(|extension| extension == "txt") { Format::PlainText } else { Format::Markdown }
+    }
     fn edited(&self, _: NoteId, news: News) {
         locked(&self.0).news.push(news);
     }
@@ -61,7 +64,7 @@ impl Desk {
     }
 
     fn open(&self, path: &Path) -> Opened {
-        self.notes.open::<io::Error>(path, Format::Markdown, |path| fs::read_to_string(path)).unwrap()
+        self.notes.open::<io::Error>(path, |path| fs::read_to_string(path)).unwrap()
     }
 
     /// Types `text` at the UTF-16 place `at`, with nothing else going on.
@@ -102,6 +105,26 @@ fn eventually(what: impl Fn() -> bool) {
 
 fn text(path: &Path) -> String {
     fs::read_to_string(path).unwrap()
+}
+
+#[test]
+fn a_note_renamed_to_plain_text_is_shown_whole_and_back() {
+    let desk = Desk::new(NEVER);
+    let path = desk.write("a.md", "---\nk: 1\n---\none\n");
+    let opened = desk.open(&path);
+    let shown = || match desk.notes.since(opened.note, opened.view, u64::MAX).unwrap() {
+        Pushed::TooFarBehind { snapshot, .. } => (snapshot.head, snapshot.body),
+        other => panic!("{other:?}"),
+    };
+    let plain = desk.folder.join("a.txt");
+    desk.notes.moving(&path, &plain, || fs::rename(&path, &plain)).unwrap();
+    assert_eq!(shown(), (String::new(), "---\nk: 1\n---\none\n".to_owned()));
+    assert!(!desk.notes.state(opened.note).unwrap().is_unsaved);
+    desk.type_at(&opened, 13, "x");
+    desk.notes.moving(&plain, &path, || fs::rename(&plain, &path)).unwrap();
+    assert_eq!(shown(), ("---\nk: 1\n---\n".to_owned(), "xone\n".to_owned()));
+    desk.notes.save(opened.note);
+    assert_eq!(text(&path), "---\nk: 1\n---\nxone\n");
 }
 
 #[test]
@@ -209,6 +232,8 @@ fn only_the_user_brings_a_deleted_file_back() {
     std::thread::sleep(SOON.longest * 2);
     assert!(!path.exists());
     assert_eq!(desk.notes.save_all(), [(path.clone(), "xone\n".to_owned())]);
+    assert!(desk.notes.save_if_there(opened.note).unwrap().is_unsaved);
+    assert!(!path.exists());
     assert_eq!(desk.notes.save(opened.note), Some(NoteState::default()));
     assert_eq!(text(&path), "xone\n");
 }

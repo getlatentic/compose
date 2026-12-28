@@ -63,6 +63,15 @@ impl FileText {
         Self { text: head.to_owned() + body, head: head.len(), format: self.format }
     }
 
+    /// The same text, read as `format`.
+    pub(crate) fn as_format(&self, format: Format) -> Self {
+        Self::read(format, self.text.clone())
+    }
+
+    pub(crate) fn format(&self) -> Format {
+        self.format
+    }
+
     pub(crate) fn takes_head(&self, head: &str) -> bool {
         self.format == Format::Markdown && is_head(head)
     }

@@ -42,5 +42,6 @@ export async function openPreviewNote(workspaceId: string, path: string): Promis
     save,
     resolve: save,
     close: async () => {},
+    discard: async () => {},
   };
 }

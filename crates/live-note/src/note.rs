@@ -203,6 +203,26 @@ impl LiveNote {
         Ok(())
     }
 
+    /// The file's name says its text is `format` from now on. No save may be
+    /// under way. Every view is to be told what it shows then.
+    pub fn set_format(&mut self, format: Format) {
+        if format == self.file.format() {
+            return;
+        }
+        let was_saved = !self.is_unsaved();
+        let shown = FileText::read(format, self.file_text());
+        self.file = self.file.as_format(format);
+        self.file_version += 1;
+        if let Some(conflict) = &mut self.conflict {
+            conflict.theirs = conflict.theirs.as_format(format);
+            conflict.ancestor = conflict.ancestor.as_ref().map(|ancestor| ancestor.as_format(format));
+        }
+        self.show(&shown);
+        if was_saved {
+            self.saved_revision = self.revision;
+        }
+    }
+
     pub fn version(&self) -> u64 {
         self.history.version()
     }
@@ -321,13 +341,18 @@ impl LiveNote {
             return Some(theirs.text().to_owned());
         }
         let mine = self.file_text();
-        let new = read_body(&theirs);
-        let my_body = self.body.text();
-        // From `mine` itself, so there is nothing to disagree with.
-        let changes = merge(&my_body, &new.text(), &my_body).unwrap_or_default();
-        self.change(Some(theirs.head().to_owned()), changes);
-        self.body.set_endings(new.endings().clone());
+        self.show(&theirs);
         Some(mine)
+    }
+
+    /// Puts `new` in place of the text here, as edits.
+    fn show(&mut self, new: &FileText) {
+        let body = read_body(new);
+        let mine = self.body.text();
+        // From `mine` itself, so there is nothing to disagree with.
+        let changes = merge(&mine, &body.text(), &mine).unwrap_or_default();
+        self.change(Some(new.head().to_owned()), changes);
+        self.body.set_endings(body.endings().clone());
     }
 
     /// Makes the change from `before` to `after` here too. `false`, with nothing

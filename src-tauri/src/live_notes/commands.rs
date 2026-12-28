@@ -82,10 +82,11 @@ pub fn live_note_set_head(note: NoteId, head: String, live: State<'_, LiveNotes>
     set.map_err(|error| error.to_string().into())
 }
 
-/// The user saves: a deleted file comes back.
+/// Saves it now. A deleted file comes back only when `bring_back` says so.
 #[tauri::command(async)]
-pub fn live_note_save(note: NoteId, live: State<'_, LiveNotes>) -> Result<NoteState, FileError> {
-    live.notes.save(note).ok_or_else(not_open)
+pub fn live_note_save(note: NoteId, bring_back: bool, live: State<'_, LiveNotes>) -> Result<NoteState, FileError> {
+    let saved = if bring_back { live.notes.save(note) } else { live.notes.save_if_there(note) };
+    saved.ok_or_else(not_open)
 }
 
 #[tauri::command(async)]

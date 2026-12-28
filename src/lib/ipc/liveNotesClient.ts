@@ -64,10 +64,12 @@ export interface LiveNote {
   listen(onNews: (news: NoteNews) => void, onState: (state: NoteState) => void): () => void;
   /** Sets the front matter, which the editor does not show. */
   setHead(head: string): Promise<void>;
-  /** The user saves: a deleted file comes back. */
-  save(): Promise<NoteState>;
+  /** Saves it now. A deleted file comes back only with `bringBack`. */
+  save(options: { bringBack: boolean }): Promise<NoteState>;
   resolve(keep: KeptText): Promise<NoteState>;
   close(): Promise<void>;
+  /** Closes it without what is unsaved. */
+  discard(): Promise<void>;
 }
 
 /** Matches `LIVE_NOTE_EVENT` in `src-tauri/src/live_notes/mod.rs`. */
@@ -142,11 +144,15 @@ function liveNote({ note, view, snapshot, state }: { note: number; view: number;
       return stop;
     },
     setHead: (head) => invokeFile("live_note_set_head", { note, head }),
-    save: () => invokeFile("live_note_save", { note }),
+    save: ({ bringBack }) => invokeFile("live_note_save", { note, bringBack }),
     resolve: (keep) => invokeFile("live_note_resolve", { note, keep }),
     async close() {
       stop();
       await invokeFile("live_note_close", { note, view });
+    },
+    async discard() {
+      stop();
+      await invokeFile("live_note_discard", { note, view });
     },
   };
 }

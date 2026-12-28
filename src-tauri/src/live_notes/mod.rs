@@ -76,11 +76,7 @@ impl LiveNotes {
 
     fn open(&self, label: &str, path: &Path) -> Result<Opened, FileError> {
         self.clear_leftovers(path);
-        let format = match DocumentKind::of(path) {
-            Some(DocumentKind::PlainText) => Format::PlainText,
-            _ => Format::Markdown,
-        };
-        let opened = self.notes.open(path, format, |path| read_at(path).map(|file| file.content))?;
+        let opened = self.notes.open(path, |path| read_at(path).map(|file| file.content))?;
         locked(&self.views).entry(label.to_owned()).or_default().push((opened.note, opened.view));
         Ok(opened)
     }
@@ -173,6 +169,13 @@ impl InApp {
 }
 
 impl Host for InApp {
+    fn format(&self, path: &Path) -> Format {
+        match DocumentKind::of(path) {
+            Some(DocumentKind::PlainText) => Format::PlainText,
+            _ => Format::Markdown,
+        }
+    }
+
     fn edited(&self, note: NoteId, news: News) {
         self.tell_windows(note, &Happened::Edited { news });
     }
