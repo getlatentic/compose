@@ -318,3 +318,32 @@ fn loses_nothing_when_both_write_at_once() {
         assert!(end.contains(&theirs) || kept.iter().any(|text| text.contains(&theirs)), "T{mark}");
     }
 }
+
+#[test]
+fn a_deleted_note_goes_with_its_last_typing_and_stays_gone() {
+    let desk = Desk::new(SOON);
+    let path = desk.write("a.md", "one\n");
+    let opened = desk.open(&path);
+    desk.type_at(&opened, 0, "typed ");
+    let trash = desk.folder.join("trash");
+    desk.notes.removing(&path, || fs::rename(&path, &trash)).unwrap();
+    assert_eq!(text(&trash), "typed one\n");
+    desk.type_at(&opened, 0, "later ");
+    std::thread::sleep(Duration::from_millis(150));
+    assert!(!path.exists());
+    assert_eq!(desk.notes.state(opened.note).unwrap(), NoteState { is_unsaved: true, is_gone: true, ..NoteState::default() });
+    // Put back, as by undo.
+    fs::rename(&trash, &path).unwrap();
+    desk.notes.file_changed(&path);
+    eventually(|| text(&path) == "later typed one\n");
+}
+
+#[test]
+fn a_change_with_no_event_is_found() {
+    let desk = Desk::new(SOON);
+    let path = desk.write("a.md", "one\n");
+    let opened = desk.open(&path);
+    fs::write(&path, "two\n").unwrap();
+    desk.notes.look_at_files();
+    assert_eq!(desk.notes.text(opened.note).unwrap(), "two\n");
+}

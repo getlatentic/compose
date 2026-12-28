@@ -149,10 +149,39 @@ impl<H: Host> OpenNotes<H> {
         }
     }
 
+    /// Events may have been missed: the files of all open notes are looked at.
+    pub fn look_at_files(&self) {
+        for note in self.0.all() {
+            self.0.look_at_file(note.id);
+        }
+    }
+
+    /// Runs `work`, which deletes the file or folder at `path`, once the notes
+    /// in it are saved. What is typed in them later stays unsaved until the
+    /// user saves it.
+    pub fn removing<T, E>(&self, path: &Path, work: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
+        let notes = self.0.inside(path);
+        for note in &notes {
+            self.0.save(note, IfGone::Leave);
+        }
+        let before: Vec<_> = notes.iter().map(|note| note.state()).collect();
+        let turns: Vec<_> = notes.iter().map(|note| locked(&note.file_turn)).collect();
+        let done = work()?;
+        for note in &notes {
+            let mut place = locked(&note.place);
+            place.is_gone = !place.path.exists();
+        }
+        drop(turns);
+        for (note, before) in notes.iter().zip(&before) {
+            self.0.tell_state(note, before);
+        }
+        Ok(done)
+    }
+
     /// Runs `work`, which moves the file or folder `from` to `to`, with no note
     /// in it being saved or read. The notes go with it when it succeeds.
     pub fn moving<T, E>(&self, from: &Path, to: &Path, work: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
-        let notes: Vec<_> = self.0.all().into_iter().filter(|note| note.place().path.starts_with(from)).collect();
+        let notes = self.0.inside(from);
         let turns: Vec<_> = notes.iter().map(|note| locked(&note.file_turn)).collect();
         let done = work()?;
         for note in &notes {
@@ -176,6 +205,11 @@ impl<H: Host> Shared<H> {
     /// do not wait for each other.
     fn all(&self) -> Vec<Arc<Note>> {
         locked(&self.notes).by_id.values().cloned().collect()
+    }
+
+    /// The notes at `path`, or in the folder there.
+    fn inside(&self, path: &Path) -> Vec<Arc<Note>> {
+        self.all().into_iter().filter(|note| locked(&note.place).path.starts_with(path)).collect()
     }
 
     fn attach(&self, path: &Path) -> Option<Opened> {

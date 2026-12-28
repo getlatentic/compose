@@ -6,6 +6,7 @@
 //! every window is to hear.
 
 mod file;
+mod leftovers;
 mod note;
 mod open_notes;
 mod saver;
@@ -13,6 +14,7 @@ mod saver;
 mod tests;
 
 pub use live_note::{BadEdits, Choice, Edits, Pushed, Snapshot, Update, ViewId};
+pub use leftovers::take_leftovers;
 pub use note::{News, NoteId, NoteState};
 pub use open_notes::{Host, OpenNotes, Opened};
 pub use saver::Timing;

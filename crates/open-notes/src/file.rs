@@ -8,7 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The longest file name macOS and Linux take, in bytes.
 const LONGEST_NAME: usize = 255;
-const BESIDE: &str = ".compose-";
+pub(crate) const BESIDE: &str = ".compose-";
 
 /// Puts `text` in the file at `note` and gives what the file had at that very
 /// moment, which another program may have written since it was last read.
