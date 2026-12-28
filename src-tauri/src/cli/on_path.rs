@@ -6,9 +6,10 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 const NAME: &str = "compose";
-/// Where the link is made: on every Mac's default PATH.
+/// On every Mac's default PATH, but usually writable only by an administrator.
 const LINK_DIR: &str = "/usr/local/bin";
-/// Where a link may already be: ours, or the one Homebrew makes.
+/// Where the link may be. Homebrew's folder belongs to the person who installed
+/// Homebrew, and Homebrew leaves a link to the same app there alone.
 const LINK_DIRS: [&str; 2] = [LINK_DIR, "/opt/homebrew/bin"];
 
 /// Run the program a link points at in this process's place. macOS finds an
@@ -101,6 +102,17 @@ fn make_link(_: &Path, _: &Path) -> Result<PathBuf, LinkError> {
     Err(LinkError::Other("installing the command is only supported on macOS".to_owned()))
 }
 
+/// Make the link in the first of `dirs` that is there and ours to write to.
+fn link_without_asking(dirs: &[PathBuf], program: &Path) -> Result<PathBuf, LinkError> {
+    for dir in dirs.iter().filter(|dir| dir.is_dir()) {
+        match make_link(dir, program) {
+            Err(LinkError::NeedsAdmin) => {}
+            made_or_refused => return made_or_refused,
+        }
+    }
+    Err(LinkError::NeedsAdmin)
+}
+
 /// Remove every Compose link in `dirs`; those that need an administrator are
 /// returned.
 fn remove_links(dirs: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
@@ -147,11 +159,11 @@ pub fn install() -> Result<PathBuf, String> {
     if let Some(link) = installed_link(&link_dirs(), &program) {
         return Ok(link);
     }
-    match make_link(Path::new(LINK_DIR), &program) {
+    match link_without_asking(&link_dirs(), &program) {
         Ok(link) => Ok(link),
         Err(LinkError::Other(message)) => Err(message),
         Err(LinkError::NeedsAdmin) => {
-            // `check_free` passed: the permission error comes after it.
+            check_free(&Path::new(LINK_DIR).join(NAME))?;
             let script = format!("\"mkdir -p {LINK_DIR} && ln -sfn \" & quoted form of (item 1 of argv) & \" {LINK_DIR}/{NAME}\"");
             as_administrator(&script, &program)?;
             Ok(Path::new(LINK_DIR).join(NAME))
@@ -259,15 +271,42 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&theirs).unwrap(), "#!/bin/sh");
     }
 
-    #[test]
-    fn a_folder_that_cannot_be_written_asks_for_an_administrator() {
+    fn locked_folder(root: &Path) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
-        let root = tempfile::tempdir().unwrap();
-        let program = app(root.path(), "Compose");
-        let locked = root.path().join("locked");
+        let locked = root.join("locked");
         std::fs::create_dir(&locked).unwrap();
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555)).unwrap();
-        assert_eq!(make_link(&locked, &program), Err(LinkError::NeedsAdmin));
+        locked
+    }
+
+    #[test]
+    fn a_folder_of_the_persons_own_is_used_before_asking_for_an_administrator() {
+        let root = tempfile::tempdir().unwrap();
+        let program = app(root.path(), "Compose");
+        let (locked, own) = (locked_folder(root.path()), root.path().join("homebrew"));
+        std::fs::create_dir(&own).unwrap();
+        assert_eq!(link_without_asking(&[locked, own.clone()], &program), Ok(own.join(NAME)));
+    }
+
+    #[test]
+    fn an_administrator_is_asked_only_when_no_folder_can_be_written() {
+        let root = tempfile::tempdir().unwrap();
+        let program = app(root.path(), "Compose");
+        let absent = root.path().join("absent");
+        let dirs = [locked_folder(root.path()), absent.clone()];
+        assert_eq!(link_without_asking(&dirs, &program), Err(LinkError::NeedsAdmin));
+        assert!(!absent.exists(), "a folder nothing looks in is not made");
+    }
+
+    #[test]
+    fn another_compose_earlier_in_the_folders_stops_the_install() {
+        let root = tempfile::tempdir().unwrap();
+        let program = app(root.path(), "Compose");
+        let (theirs, own) = (root.path().join("theirs"), root.path().join("own"));
+        std::fs::create_dir(&theirs).unwrap();
+        std::fs::create_dir(&own).unwrap();
+        std::fs::write(theirs.join(NAME), "#!/bin/sh").unwrap();
+        assert!(matches!(link_without_asking(&[theirs, own], &program), Err(LinkError::Other(_))));
     }
 
     #[test]
