@@ -75,6 +75,11 @@ export async function externalWriteFile(
   });
 }
 
+/** {@link keepUnsaved} for a file outside every workspace. */
+export async function externalKeepUnsaved(path: string, content: string): Promise<void> {
+  await invokeFile<null>("external_keep_unsaved", { path, content });
+}
+
 export async function resolveOpenPath(path: string): Promise<OpenTarget> {
   return invoke<OpenTarget>("resolve_open_path", { path });
 }

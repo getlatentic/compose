@@ -160,6 +160,8 @@ pub fn run() {
             files::restore_folder::workspace_restore_folder,
             files::folder_contents::workspace_count_other_files,
             files::duplicate::workspace_duplicate,
+            files::unsaved_copy::workspace_keep_unsaved,
+            files::unsaved_copy::external_keep_unsaved,
             files::move_folder::workspace_move_folder,
             files::workspace_list_versions,
             files::workspace_read_file,

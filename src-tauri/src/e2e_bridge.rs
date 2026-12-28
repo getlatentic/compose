@@ -77,6 +77,7 @@ bridge_commands![
     crate::files::restore_folder::workspace_restore_folder,
     crate::files::folder_contents::workspace_count_other_files,
     crate::files::duplicate::workspace_duplicate,
+    crate::files::unsaved_copy::workspace_keep_unsaved,
     crate::files::move_folder::workspace_move_folder,
     crate::files::workspace_list_versions,
     crate::files::workspace_read_file,

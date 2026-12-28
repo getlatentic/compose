@@ -2,18 +2,19 @@ import type { WorkspaceState, WorkspaceStoreGet, WorkspaceStoreSet } from "./typ
 import { showErrorToast } from "../../features/toast/toastStore";
 import { FileConflictError } from "../../lib/ipc/filesClient";
 import { applyWorkspaceDocumentChanges } from "../workspace/comments";
-import { dismissBufferConflict, markBufferConflict, markBufferSaved, applyFileBuffer } from "../workspace/files";
+import { applyFileBuffer } from "../workspace/files";
 import type { DocumentTextChange } from "../workspace/types";
 import { flushActiveEditor } from "../../lib/editor/editorFlush";
-import { readFileFor, writeBufferFor } from "./bufferIo";
+import { readFileFor } from "./bufferIo";
 import { updateWorkspace } from "./internals";
 import { persistComments } from "./persistence";
+import { saveBuffer } from "./saveBuffer";
 
 /** Reading, saving and editing the content of open files. */
 export const createFileSaveSlice = (
   set: WorkspaceStoreSet,
   get: WorkspaceStoreGet,
-): Pick<WorkspaceState, "reloadActiveFile" | "saveActiveFile" | "saveAllDirtyBuffers" | "updateActiveContent" | "updateFileContent" | "dismissConflict"> => ({
+): Pick<WorkspaceState, "reloadActiveFile" | "saveActiveFile" | "saveAllDirtyBuffers" | "updateActiveContent" | "updateFileContent"> => ({
   reloadActiveFile: async () => {
     const workspace = get().focusedWorkspace();
     if (!workspace || !workspace.activeFilePath) {
@@ -60,22 +61,17 @@ export const createFileSaveSlice = (
       return;
     }
 
+    // While the user is asked which text to keep, only their answer writes.
+    if (options?.implicit && buffer.conflict) {
+      return;
+    }
+
     try {
-      const result = await writeBufferFor(workspace, filePath, buffer);
-      set((state) => ({
-        workspaces: updateWorkspace(state.workspaces, workspace.id, (item) =>
-          markBufferSaved(item, filePath, result.lastModifiedMs),
-        ),
-      }));
+      await saveBuffer(set, get, workspace.id, filePath, { replaceOther: buffer.conflict });
       void get().rebuildWorkspaceIndex(workspace.id);
     } catch (error) {
       if (error instanceof FileConflictError) {
-        showErrorToast("File changed on disk — reload before saving.");
-        set((state) => ({
-          workspaces: updateWorkspace(state.workspaces, workspace.id, (item) =>
-            markBufferConflict(item, filePath),
-          ),
-        }));
+        showErrorToast("This note changed on disk. Choose which text to keep.");
         return;
       }
       showErrorToast(error instanceof Error ? error.message : "Save failed");
@@ -100,17 +96,7 @@ export const createFileSaveSlice = (
         if (!workspace.files.some((entry) => entry.relativePath === filePath)) {
           continue;
         }
-        writes.push(
-          writeBufferFor(workspace, filePath, buffer)
-            .then((result) => {
-              set((state) => ({
-                workspaces: updateWorkspace(state.workspaces, workspace.id, (item) =>
-                  markBufferSaved(item, filePath, result.lastModifiedMs),
-                ),
-              }));
-            })
-            .catch(() => {}),
-        );
+        writes.push(saveBuffer(set, get, workspace.id, filePath).catch(() => undefined));
       }
     }
     await Promise.all(writes);
@@ -131,16 +117,5 @@ export const createFileSaveSlice = (
     if (changes.length > 0) {
       persistComments(get().workspaces, workspaceId, showErrorToast);
     }
-  },
-  dismissConflict: (relativePath: string) => {
-    const workspace = get().focusedWorkspace();
-    if (!workspace) {
-      return;
-    }
-    set((state) => ({
-      workspaces: updateWorkspace(state.workspaces, workspace.id, (item) =>
-        dismissBufferConflict(item, relativePath),
-      ),
-    }));
   },
 });

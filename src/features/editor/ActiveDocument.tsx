@@ -14,10 +14,11 @@ import { EMPTY_COMMENTS } from "./useShownDocument";
 
 /**
  * The note on disk changed under unsaved edits. "Reload from disk" throws
- * those edits away, so it asks first; "Keep my changes" loses nothing.
+ * those edits away, so it asks first; "Keep my changes" writes them over the
+ * file. Nothing else writes the note until one is chosen.
  */
 function ConflictBanner({ filePath }: { readonly filePath: string }) {
-  const dismissConflict = useWorkspaceStore((state) => state.dismissConflict);
+  const saveActiveFile = useWorkspaceStore((state) => state.saveActiveFile);
   const reloadActiveFile = useWorkspaceStore((state) => state.reloadActiveFile);
   const confirm = useConfirm();
   const reload = useCallback(async () => {
@@ -31,7 +32,7 @@ function ConflictBanner({ filePath }: { readonly filePath: string }) {
     if (confirmed) void reloadActiveFile();
   }, [confirm, reloadActiveFile, filePath]);
   const reloadClick = useCallback(() => void reload(), [reload]);
-  const keepClick = useCallback(() => dismissConflict(filePath), [dismissConflict, filePath]);
+  const keepClick = useCallback(() => void saveActiveFile(), [saveActiveFile]);
   return (
     <div className="conflict-banner" role="alert">
       <span>{filePath} was changed on disk since you opened it.</span>

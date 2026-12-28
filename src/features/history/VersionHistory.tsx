@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Button, InlineLoading, InlineNotification, Modal } from "@carbon/react";
 
 import { relativeTime } from "../chat/conversationView";
+import { saveBeforeRestore } from "./saveBeforeRestore";
 import {
   listVersions,
   restoreVersion,
@@ -66,6 +67,7 @@ export function VersionHistory({
     setRestoringId(version.revisionId);
     setError(null);
     try {
+      await saveBeforeRestore();
       await restoreVersion(workspaceId, filePath, version.revisionId);
       await onRestored();
       onClose();

@@ -9,15 +9,6 @@ import type { FsEventEffect, Workspace, WorkspaceFileEntry, WorkspaceFsEvent } f
 export function applyFsEvent(
   workspace: Workspace,
   event: WorkspaceFsEvent,
-  /**
-   * Whether this disk change is attributable to a just-run agent (a
-   * `snapshot`-mode run editing the user's real files — see
-   * `agentEditWindow.ts`). When true, an agent's edit to a file the user has
-   * unsaved changes in **auto-reloads** instead of raising a conflict banner:
-   * the edit is intended, already reviewed in-chat, and undoable via version
-   * history. A genuine external edit (no agent run in flight) still conflicts.
-   */
-  agentEdit = false,
 ): { workspace: Workspace; effect: FsEventEffect } {
   if (event.kind === "rescan") {
     // The watcher lost sync (queue overflow, or a gap while re-establishing):
@@ -64,10 +55,9 @@ export function applyFsEvent(
     };
   }
 
-  // A dirty buffer changing on disk is a conflict — *unless* the change is the
-  // agent's own intended edit, in which case we auto-reload to the new content
-  // (the conflict prompt would be redundant with the in-chat applied diff).
-  if (buffer.dirty && !agentEdit) {
+  // Unsaved edits are only here. Whoever changed the file, an assistant
+  // included, the user decides which text stays.
+  if (buffer.dirty) {
     return {
       workspace: markBufferConflict({ ...workspace, files: updatedFiles }, event.relativePath),
       effect: { type: "noop" },
@@ -166,9 +156,10 @@ function applyRemovedPath(
   if (workspace.folders.includes(relativePath)) {
     const prefix = `${relativePath}/`;
     let updated = workspace;
-    for (const entry of workspace.files) {
-      if (entry.relativePath.startsWith(prefix)) {
-        updated = closeWorkspaceFileTab(updated, entry.relativePath);
+    for (const { relativePath: path } of workspace.files) {
+      // Unsaved edits outlive the file here too.
+      if (path.startsWith(prefix) && !workspace.fileContents[path]?.dirty) {
+        updated = closeWorkspaceFileTab(updated, path);
       }
     }
     const files = updated.files.filter((entry) => !entry.relativePath.startsWith(prefix));

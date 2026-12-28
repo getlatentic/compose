@@ -12,10 +12,10 @@ import { useWorkspaceStore } from "./workspaceStore";
  * On desktop there are two ways out, and each waits for the save: closing the
  * window, which asks it first, and quitting, which does not and so is told to
  * wait. Both write all unsaved edits (active and background tabs), even
- * keystrokes still inside the 500ms editor debounce. A save
- * failure still lets the window close (the `finally`) so the user is never
- * trapped. The browser preview can't await an async save during `unload`, so it
- * falls back to the native unsaved-changes warning.
+ * keystrokes still inside the 500ms editor debounce. A save that fails, or
+ * never ends, still lets the window close so the user is never trapped. The
+ * browser preview can't await an async save during `unload`, so it falls back to
+ * the native unsaved-changes warning.
  */
 export function useSaveOnExit() {
   useEffect(() => {
@@ -25,10 +25,10 @@ export function useSaveOnExit() {
       const win = getCurrentWindow();
       void win
         .onCloseRequested(async (event) => {
+          event.preventDefault();
           if (closing) {
             return;
           }
-          event.preventDefault();
           closing = true;
           try {
             await saveEverything();

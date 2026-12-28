@@ -5,9 +5,6 @@ import { applyFileBuffer, applyScanResult, markBufferConflict } from "../workspa
 import { applyFsEvent } from "../workspace/fsEvents";
 import type { WorkspaceFsEvent } from "../workspace/types";
 import {
-  isAgentEditActive,
-} from "../agentEditWindow";
-import {
   persistComments,
   persistTabs,
 } from "./persistence";
@@ -17,6 +14,7 @@ import {
   scanWorkspace,
 } from "../../lib/ipc/filesClient";
 import { loadBufferIfMissing } from "./bufferLoader";
+import { eventTurn } from "./saveBuffer";
 import {
   largeFileKey,
   updateWorkspace,
@@ -75,14 +73,27 @@ async function runGuardedRescan(
   }
 }
 
+/** Whether the editor is showing the note, so may hold edits its buffer lacks. */
+function isOnScreen(get: WorkspaceStoreGet, workspaceId: string, relativePath: string): boolean {
+  const shown = get().focusedWorkspace();
+  return shown?.id === workspaceId && shown.activeFilePath === relativePath;
+}
+
 export const createFsEventsSlice = (
   set: WorkspaceStoreSet,
   get: WorkspaceStoreGet,
 ): Pick<WorkspaceState, "handleFsEvent" | "refreshWorkspaceTree"> => ({
   handleFsEvent: async (workspaceId: string, event: WorkspaceFsEvent) => {
-    // A removal decides by the buffer whether the tab stays. The editor's last
-    // edits must be in it first, or a file with unsaved typing looks clean.
-    if (event.kind === "removed") {
+    // The watcher may report our own write or move before it ends. The store
+    // cannot tell it from another program's until then.
+    if (event.kind === "modified" || event.kind === "removed" || event.kind === "created") {
+      await eventTurn(workspaceId, event.relativePath);
+    }
+
+    // The buffer decides whether a removed file's tab stays, and whether a
+    // changed file is loaded again. The editor's last edits must be in it
+    // first, or a file with unsaved typing looks clean.
+    if (event.kind === "removed" || (event.kind === "modified" && isOnScreen(get, workspaceId, event.relativePath))) {
       flushActiveEditor();
     }
 
@@ -100,14 +111,7 @@ export const createFsEventsSlice = (
       return;
     }
 
-    // A disk change while a snapshot-mode agent run is in flight (or just
-    // finished) is the agent's own intended edit, not a conflict — auto-reload
-    // rather than prompt. See `agentEditWindow.ts`.
-    const { workspace: updated, effect } = applyFsEvent(
-      workspace,
-      event,
-      isAgentEditActive(workspaceId),
-    );
+    const { workspace: updated, effect } = applyFsEvent(workspace, event);
     // Skip the store write when nothing changed (e.g. an echo of our own
     // autosave or create/delete — applyFsEvent returns the workspace
     // unchanged). Writing it anyway would create a fresh `workspaces` array
@@ -124,17 +128,21 @@ export const createFsEventsSlice = (
     } else if (effect.type === "reloadFile") {
       try {
         const fileBuffer = await readFileIpc(workspaceId, effect.relativePath);
-        // Self-write guard (Zettlr does the same — see Zettlr PR #4760).
-        // `applyFsEvent`'s mtime check can race our own autosave and read its
-        // watcher echo as an external edit, yielding `reloadFile`. If the file
-        // on disk is byte-identical to the buffer we already hold, there is
-        // nothing to reload — re-applying it would needlessly churn the editor
-        // (e.g. jump the caret out of a table cell). Reload only on a genuine
-        // difference; a true external edit still differs and reloads.
+        if (isOnScreen(get, workspaceId, effect.relativePath)) {
+          flushActiveEditor();
+        }
         const open = get()
           .workspaces.find((item) => item.id === workspaceId)
           ?.fileContents[effect.relativePath];
-        if (open && open.content === fileBuffer.content) {
+        // The same text comes back after our own save when its event arrives
+        // first: only the file's time is new, and the editor sees no change.
+        if (open?.dirty && open.content !== fileBuffer.content) {
+          // Typed while the file was being read.
+          set((state) => ({
+            workspaces: updateWorkspace(state.workspaces, workspaceId, (item) =>
+              markBufferConflict(item, effect.relativePath),
+            ),
+          }));
           return;
         }
         set((state) => ({

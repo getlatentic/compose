@@ -13,6 +13,7 @@ const externalFiles = vi.hoisted(() => ({
   externalSaveTabs: vi.fn(async () => {}),
   externalReadFile: vi.fn(),
   externalWriteFile: vi.fn(),
+  externalKeepUnsaved: vi.fn(async () => {}),
   externalList: vi.fn(async () => ({ files: [], openPaths: [], activePath: "" })),
   resolveOpenPath: vi.fn(),
 }));
@@ -38,6 +39,7 @@ vi.mock("../../lib/ipc/workspaceClient", async (importOriginal) => {
 });
 vi.mock("../../lib/runtime/desktopRuntime", () => ({ isTauriRuntime: () => true }));
 
+import { FileConflictError } from "../../lib/ipc/filesClient";
 import { useWorkspaceStore } from "../workspaceStore";
 import { LOOSE_WORKSPACE_ID, createLooseWorkspace, createWorkspaceFromPath } from "../workspace/workspaces";
 import { openWorkspaceFile } from "../workspace/tabs";
@@ -202,6 +204,17 @@ describe("removeLooseFile", () => {
     await useWorkspaceStore.getState().removeLooseFile(NOTE);
 
     expect(externalFiles.externalWriteFile).toHaveBeenCalledWith(NOTE, "# last words", 10);
+  });
+
+  it("stays, and asks, when saving finds the file changed on disk", async () => {
+    await useWorkspaceStore.getState().openLooseFile(NOTE);
+    useWorkspaceStore.getState().updateActiveContent("# mine");
+    externalFiles.externalWriteFile.mockRejectedValueOnce(new FileConflictError(99));
+
+    await useWorkspaceStore.getState().removeLooseFile(NOTE);
+
+    expect(externalFiles.externalRemove).not.toHaveBeenCalled();
+    expect(loose().fileContents[NOTE]).toMatchObject({ content: "# mine", dirty: true, conflict: true });
   });
 
   it("never force-writes a CONFLICTED buffer on remove — the newer disk copy wins", async () => {

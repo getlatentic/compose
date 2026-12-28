@@ -1,15 +1,16 @@
 import type { WorkspaceState, WorkspaceStoreGet, WorkspaceStoreSet } from "./types";
-import { showErrorToast } from "../../features/toast/toastStore";
+import { showErrorToast, showToast } from "../../features/toast/toastStore";
 import {
   externalAdd,
   externalRemove,
 } from "../../lib/ipc/externalFilesClient";
 import { LOOSE_WORKSPACE_ID } from "../workspace/workspaces";
-import { applyExternalFiles, looseEntries, markBufferSaved } from "../workspace/files";
+import { applyExternalFiles, looseEntries } from "../workspace/files";
 import { closeWorkspaceFileTab, openWorkspaceFile, reorderOpenTabs } from "../workspace/tabs";
 import type { Workspace } from "../workspace/types";
 import { flushActiveEditor } from "../../lib/editor/editorFlush";
-import { writeBufferFor } from "./bufferIo";
+import { saveBuffer } from "./saveBuffer";
+import { keepBeside } from "./unsavedCopies";
 import { loadBufferIfMissing } from "./bufferLoader";
 import { commitOutgoingFile, settleLooseFocus } from "./editorHandoff";
 import { selectLooseWorkspace } from "./activeWorkspace";
@@ -28,6 +29,33 @@ import { pruneNavHistory, pushNavEntry } from "./navigation";
 
 function looseWorkspaceOf(get: WorkspaceStoreGet): Workspace | null {
   return selectLooseWorkspace(get());
+}
+
+/** Puts what is still unsaved of an external file in a new file beside it, as
+ *  its buffer is about to go. False when that failed. */
+async function keepUnsavedBeside(get: WorkspaceStoreGet, path: string): Promise<boolean> {
+  const unsaved = () => {
+    flushActiveEditor();
+    const loose = looseWorkspaceOf(get);
+    const buffer = loose?.fileContents[path];
+    return loose && buffer?.dirty ? { loose, buffer } : null;
+  };
+  let kept: string | null = null;
+  // Again when more was typed while a copy was made.
+  for (let left = unsaved(); left && left.buffer.content !== kept; left = unsaved()) {
+    try {
+      await keepBeside(left.loose, path, left.buffer);
+    } catch {
+      showErrorToast("Your unsaved changes could not be kept in a copy. To remove the file anyway, close its tab first.");
+      return false;
+    }
+    kept = left.buffer.content;
+  }
+  if (kept === null) {
+    return true;
+  }
+  showToast({ kind: "info", message: "Your unsaved changes are in a new file beside the original." });
+  return true;
 }
 
 export const createLooseFilesSlice = (
@@ -129,24 +157,25 @@ export const createLooseFilesSlice = (
     // Removing = stop tracking; the file on disk is untouched. Persist this
     // file's pending edits first (best-effort) so nothing typed is lost with
     // the tab — just this one buffer, not an app-wide flush. A CONFLICTED
-    // buffer is skipped like the quit-flush skips it: writing it would
-    // force-overwrite the newer on-disk version this row's ✕ promises to
-    // leave alone.
+    // buffer goes in a copy instead: writing it would force-overwrite the
+    // newer on-disk version this row's ✕ promises to leave alone.
     flushActiveEditor();
     const loose = looseWorkspaceOf(get);
     const buffer = loose?.fileContents[absolutePath];
     if (loose && buffer?.dirty && !buffer.conflict) {
-      try {
-        const result = await writeBufferFor(loose, absolutePath, buffer);
-        set((state) => ({
-          workspaces: updateWorkspace(state.workspaces, LOOSE_WORKSPACE_ID, (item) =>
-            markBufferSaved(item, absolutePath, result.lastModifiedMs),
-          ),
-        }));
-      } catch {
-        // The remove still proceeds — the user asked to stop tracking.
+      // One that finds the file changed asks first.
+      await saveBuffer(set, get, LOOSE_WORKSPACE_ID, absolutePath).catch(() => undefined);
+      if (looseWorkspaceOf(get)?.fileContents[absolutePath]?.conflict) {
+        showErrorToast("This file changed on disk. Choose which text to keep, or remove it again.");
+        return;
       }
     }
+
+    if (!(await keepUnsavedBeside(get, absolutePath))) {
+      return;
+    }
+    // Its tab goes now, so nothing more can be typed in it.
+    get().closeLooseTab(absolutePath);
 
     let registered;
     try {
@@ -155,11 +184,13 @@ export const createLooseFilesSlice = (
       showErrorToast(error instanceof Error ? error.message : "Could not remove file");
       return;
     }
+    // It may have been opened again meanwhile, and typed in.
+    const kept = await keepUnsavedBeside(get, absolutePath);
     set((state) => ({
-      workspaces: updateWorkspace(state.workspaces, LOOSE_WORKSPACE_ID, (item) => {
-        const withoutTab = closeWorkspaceFileTab(item, absolutePath);
-        return { ...withoutTab, files: looseEntries(registered.files) };
-      }),
+      workspaces: updateWorkspace(state.workspaces, LOOSE_WORKSPACE_ID, (item) => ({
+        ...(kept ? closeWorkspaceFileTab(item, absolutePath) : item),
+        files: looseEntries(registered.files),
+      })),
       // Back/Forward must not resurrect the removed file — a loose nav
       // entry re-adds on apply, which would undo the removal.
       ...pruneNavHistory(

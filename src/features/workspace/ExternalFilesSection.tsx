@@ -3,7 +3,6 @@ import { memo, useCallback, useMemo } from "react";
 import { Close } from "@carbon/react/icons";
 import { useWorkspaceStore } from "../../app/workspaceStore";
 import { selectLooseWorkspace } from "../../app/store/activeWorkspace";
-import { useConfirm } from "../dialogs/ConfirmProvider";
 import { basename } from "../../lib/workspace/displayPath";
 
 /**
@@ -84,34 +83,15 @@ export function ExternalFilesSection() {
   );
   const selectLooseFile = useWorkspaceStore((state) => state.selectLooseFile);
   const removeLooseFile = useWorkspaceStore((state) => state.removeLooseFile);
-  const confirm = useConfirm();
 
   const handleSelect = useCallback(
     (path: string) => void selectLooseFile(path),
     [selectLooseFile],
   );
   const handleRemove = useCallback(
-    (path: string) => {
-      void (async () => {
-        // A dirty NON-conflicted buffer is saved by removeLooseFile, so the ✕
-        // is loss-free. A CONFLICTED one can't be auto-saved (the disk copy is
-        // newer) — removing would discard the local edits, so ask first.
-        const buffer = selectLooseWorkspace(useWorkspaceStore.getState())?.fileContents[path];
-        if (buffer?.dirty && buffer.conflict) {
-          const confirmed = await confirm({
-            title: "Discard your changes?",
-            message: `${basename(path)} has unsaved changes, and the file also changed on disk. Remove it from the list and discard your changes?`,
-            confirmLabel: "Remove and discard",
-            danger: true,
-          });
-          if (!confirmed) {
-            return;
-          }
-        }
-        await removeLooseFile(path);
-      })();
-    },
-    [removeLooseFile, confirm],
+    // Unsaved changes are saved, or kept in a copy when the file changed on disk.
+    (path: string) => void removeLooseFile(path),
+    [removeLooseFile],
   );
 
   if (paths.length === 0) {

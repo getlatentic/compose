@@ -10,10 +10,6 @@ import {
 import { appendUserChatMessage, finalizeRun, startRun, type FinalizeRunOptions } from "../workspace/chatRun";
 import type { ChatExcerptRef, SourceRange } from "../workspace/types";
 import {
-  beginAgentEditWindow,
-  endAgentEditWindow,
-} from "../agentEditWindow";
-import {
   byteOffsetToLineColumn,
 } from "../../features/text/positionMapper";
 import { formatExcerptPreamble } from "../../features/chat/excerptPreamble";
@@ -135,14 +131,7 @@ export async function runAskAboutSelection(
   const updateWorkspaceForRun = batched.updateWorkspaceForRun;
 
   let releaseSubscription: (() => void) | null = null;
-  // Set when a snapshot-mode run opens the agent-edit window (below); closed
-  // on the terminal event so it can't leak on error.
-  let agentEditWindowOpen = false;
   const finalize = (options: FinalizeRunOptions) => {
-    if (agentEditWindowOpen) {
-      agentEditWindowOpen = false;
-      endAgentEditWindow(workspaceId);
-    }
     batched.flushNow();
     updateThread((current) => finalizeRun(current, runId, options));
     batched.flushNow();
@@ -212,14 +201,6 @@ export async function runAskAboutSelection(
     });
     const chatMode = capabilities.previewsEdits ? "plan" : useHarnessStore.getState().allowEdits ? "code" : "plan";
 
-    // Snapshot mode edits real files mid-run — attribute the watcher's events
-    // to this run so they auto-reload instead of conflicting (see the main
-    // send path + `agentEditWindow.ts`).
-    if (editGuard === "snapshot") {
-      beginAgentEditWindow(workspaceId);
-      agentEditWindowOpen = true;
-    }
-
     releaseSubscription = await subscribeHarnessRun(runId, (event) => {
       handleHarnessRunEvent(event, runId, updateWorkspaceForRun, finalize, ({ cancelled }) => {
         if (!cancelled && useUiStore.getState().soundOnComplete) {
@@ -263,10 +244,6 @@ export async function runAskAboutSelection(
       // The run never started — no streaming events to drain, but
       // still flush + dispose so the error state lands in this tick
       // and the batcher doesn't leak a pending rAF.
-      if (agentEditWindowOpen) {
-        agentEditWindowOpen = false;
-        endAgentEditWindow(workspaceId);
-      }
       updateThread((current) => ({ ...current, runError: message, runState: "error" }));
       batched.flushNow();
       batched.dispose();

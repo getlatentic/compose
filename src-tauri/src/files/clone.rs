@@ -80,7 +80,7 @@ pub(crate) fn clone_new_file(src: &Path, dst: &Path) -> Result<CloneMethod, File
     Ok(CloneMethod::DeepCopy)
 }
 
-fn already_exists_or(error: std::io::Error, path: &Path) -> FileError {
+pub(super) fn already_exists_or(error: std::io::Error, path: &Path) -> FileError {
     if error.kind() == std::io::ErrorKind::AlreadyExists {
         return FileError::AlreadyExists {
             message: format!("{} already exists", path.display()),
