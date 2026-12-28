@@ -4,6 +4,8 @@
 //! starts Tauri. The commands share the app's Rust core (file scan, renderer,
 //! PDF engine) and need no window and no running app. See `docs/cli.md`.
 
+#[cfg(target_os = "macos")]
+mod administrator;
 mod agents_commands;
 mod api;
 mod app_running;
