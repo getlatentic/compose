@@ -50,8 +50,8 @@ importers:
         specifier: 5.3.0
         version: 5.3.0
       '@latentic/live-markdown':
-        specifier: ^0.8.6
-        version: 0.8.6(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+        specifier: ^0.9.0
+        version: 0.9.0(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
       '@tanstack/react-virtual':
         specifier: ^3.14.3
         version: 3.14.3(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
@@ -412,6 +412,9 @@ packages:
 
   '@codemirror/autocomplete@6.20.3':
     resolution: {integrity: sha512-tlosUqb+3BbxCxZdu4tKeRghPFC+QM7q4X5YhKV2eCmPG+1r2F3f4AaSz5sCrFqUtX4Jh20VFTKecl16MgiV9g==}
+
+  '@codemirror/collab@6.1.1':
+    resolution: {integrity: sha512-tkIn9Jguh98ie12dbBuba3lE8LHUkaMrIFuCVeVGhncSczFdKmX25vC12+58+yqQW5AXi3py6jWY0W+jelyglA==}
 
   '@codemirror/commands@6.10.3':
     resolution: {integrity: sha512-JFRiqhKu+bvSkDLI+rUhJwSxQxYb759W5GBezE8Uc8mHLqC9aV/9aTC7yJSqCtB3F00pylrLCwnyS91Ap5ej4Q==}
@@ -899,11 +902,11 @@ packages:
   '@latentic/lezer-markdown@1.0.1':
     resolution: {integrity: sha512-91lkuUgZYeAMyCeRbsMJA6dSvnxlQ4s6IR3Whs/NstsRSZxHGVLzlYsKrBvYaoFHHnb88QzShi8EKGgtVAiRBQ==}
 
-  '@latentic/live-markdown-core@0.8.6':
-    resolution: {integrity: sha512-ycal5NwstKkWJ7W0ZxJeJokKPpMvC13scei9INJYRMe8aTjjMH4Pm7bH+iOkZBgVLJf9ENx+QifIB3pf3qLnSA==}
+  '@latentic/live-markdown-core@0.9.0':
+    resolution: {integrity: sha512-EpntQer+Xbb3ry09Y//WENNp/l1bRNYvIZln7jPKk423yho09A3PtnLcvXvoxLwNDHTIU4CayETUeJ0yidM6Fg==}
 
-  '@latentic/live-markdown@0.8.6':
-    resolution: {integrity: sha512-+O3hUIFpYPjhO58/niJiPMMcEAwlLIuwZRUhfg4fZ+bEAUQHB/h3vGAmmCuqL3m9HwLriYzBzVggxHf50PQLCw==}
+  '@latentic/live-markdown@0.9.0':
+    resolution: {integrity: sha512-ZSpm2fPuqF1o1u22zV2qdNTH+/bF27bn/GsLFbbDPrMsFFRfaZrsSPjRYSaONpKCzkBWJ5deVeZCNUiMPkFFyw==}
     peerDependencies:
       react: ^18.0.0 || ^19.0.0
       react-dom: ^18.0.0 || ^19.0.0
@@ -4671,6 +4674,10 @@ snapshots:
       '@codemirror/view': 6.43.0
       '@lezer/common': 1.5.7
 
+  '@codemirror/collab@6.1.1':
+    dependencies:
+      '@codemirror/state': 6.6.0
+
   '@codemirror/commands@6.10.3':
     dependencies:
       '@codemirror/language': 6.12.3
@@ -5233,8 +5240,9 @@ snapshots:
       '@lezer/common': 1.5.7
       '@lezer/highlight': '@latentic/lezer-highlight@1.0.1'
 
-  '@latentic/live-markdown-core@0.8.6':
+  '@latentic/live-markdown-core@0.9.0':
     dependencies:
+      '@codemirror/collab': 6.1.1
       '@codemirror/commands': 6.10.3
       '@codemirror/lang-markdown': 6.5.0
       '@codemirror/language': 6.12.3
@@ -5251,9 +5259,9 @@ snapshots:
       turndown: 7.2.4
       yaml: 2.9.0
 
-  '@latentic/live-markdown@0.8.6(react-dom@18.3.1(react@18.3.1))(react@18.3.1)':
+  '@latentic/live-markdown@0.9.0(react-dom@18.3.1(react@18.3.1))(react@18.3.1)':
     dependencies:
-      '@latentic/live-markdown-core': 0.8.6
+      '@latentic/live-markdown-core': 0.9.0
       react: 18.3.1
       react-dom: 18.3.1(react@18.3.1)
 
