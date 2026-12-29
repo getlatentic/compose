@@ -181,6 +181,30 @@ fn a_file_outside_every_folder_opens_with_the_images_beside_it() {
 }
 
 #[test]
+fn another_programs_change_to_a_file_outside_every_folder_is_heard() {
+    let desk = desk();
+    let outside = TempDir::new().unwrap();
+    let file = outside.path().canonicalize().unwrap().join("letter.md");
+    std::fs::write(&file, "one\n").unwrap();
+    let app = desk.app.handle();
+    app.manage(LiveNotes::with(app, SOON, outside.path().join(DRAFTS)));
+    let live = app.state::<LiveNotes>();
+    let opened = live.open_outside("main", &file).unwrap();
+    let twice = live.open_outside("main-2", &file).unwrap();
+    live.close("main-2", twice.note, twice.view);
+
+    // As editors save: a new file takes the place of the old.
+    let new = file.with_extension("tmp");
+    std::fs::write(&new, "two\n").unwrap();
+    std::fs::rename(&new, &file).unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while live.notes.text(opened.note).as_deref() != Some("two\n") {
+        assert!(std::time::Instant::now() < deadline, "the change was not heard");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
 fn a_note_renamed_in_letter_case_alone_stays_one_note() {
     let desk = desk();
     let path = desk.write("plan.md", "one\n");

@@ -3,6 +3,7 @@
 
 pub mod commands;
 mod keeping;
+mod watching;
 #[cfg(test)]
 mod tests;
 
@@ -17,6 +18,7 @@ use tauri::{AppHandle, Emitter, Manager, Runtime};
 use crate::document_kind::DocumentKind;
 use crate::files::{icloud, read_at, too_large_to_hold, unsaved_copy, FileError};
 use keeping::Keeping;
+use watching::Watching;
 
 /// Tells a window what happened to a note it shows.
 pub const LIVE_NOTE_EVENT: &str = "live-note";
@@ -47,6 +49,7 @@ pub struct LiveNotes {
     /// Folders looked through for what a crash left there.
     cleared: Mutex<HashSet<PathBuf>>,
     keeping: Arc<Keeping>,
+    watching: Watching,
     quitting: Once,
 }
 
@@ -70,14 +73,19 @@ impl LiveNotes {
         put_back_drafts(&drafts);
         let views = Arc::<Mutex<Views>>::default();
         let keeping = Arc::new(Keeping::new(app));
-        let app = app.clone();
+        let (app, notes_app) = (app.clone(), app.clone());
         let tell = Box::new(move |label: &str, event: NoteEvent| {
             if let Err(error) = app.emit_to(label, LIVE_NOTE_EVENT, event) {
                 eprintln!("live note: could not tell {label}: {error}");
             }
         });
         let host = InApp { views: Arc::clone(&views), keeping: Arc::clone(&keeping), tell };
-        Self { notes: OpenNotes::new(host, timing, drafts), views, cleared: Mutex::default(), keeping, quitting: Once::new() }
+        let watching = Watching::new(move |file| {
+            if let Some(live) = notes_app.try_state::<Self>() {
+                live.file_changed(file);
+            }
+        });
+        Self { notes: OpenNotes::new(host, timing, drafts), views, cleared: Mutex::default(), keeping, watching, quitting: Once::new() }
     }
 
     fn open(&self, label: &str, path: &Path) -> Result<Opened, FileError> {
@@ -86,6 +94,13 @@ impl LiveNotes {
         self.clear_leftovers(&real(path));
         let opened = self.notes.open(path, |path| read_at(path).map(|file| file.content))?;
         locked(&self.views).entry(label.to_owned()).or_default().push((opened.note, opened.view));
+        Ok(opened)
+    }
+
+    /// Opens a file that is in no workspace.
+    fn open_outside(&self, label: &str, path: &Path) -> Result<Opened, FileError> {
+        let opened = self.open(label, path)?;
+        self.watching.shows((opened.note, opened.view), &real(path));
         Ok(opened)
     }
 
@@ -100,6 +115,7 @@ impl LiveNotes {
     }
 
     fn view_left(&self, label: &str, note: NoteId, view: ViewId) {
+        self.watching.left((note, view));
         if let Some(views) = locked(&self.views).get_mut(label) {
             views.retain(|shown| *shown != (note, view));
         }
@@ -109,6 +125,7 @@ impl LiveNotes {
     pub fn window_left(&self, label: &str) {
         let views = locked(&self.views).remove(label).unwrap_or_default();
         for (note, view) in views {
+            self.watching.left((note, view));
             self.notes.close(note, view);
         }
     }

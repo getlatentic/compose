@@ -53,6 +53,7 @@ pub fn live_note_open<R: Runtime>(
     let path = file.resolve(&workspaces, &external)?;
     if matches!(file, TextFile::External { .. }) {
         allow_images_beside(window.app_handle(), &path);
+        return Ok(live.open_outside(window.label(), &path)?.into());
     }
     Ok(live.open(window.label(), &path)?.into())
 }
@@ -109,7 +110,7 @@ pub fn live_notes_save_all(live: State<'_, LiveNotes>) -> usize {
     live.notes.save_all().len()
 }
 
-/// The window came to the front. Files outside a workspace are not watched.
+/// The window came to the front: a watch may have missed something.
 #[tauri::command(async)]
 pub fn live_notes_look_at_files(live: State<'_, LiveNotes>) {
     live.look_at_files();
