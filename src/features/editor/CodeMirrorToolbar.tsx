@@ -33,6 +33,7 @@ import { blockCommands, formatCommands } from "@latentic/live-markdown";
 import { useCaretContext, type CaretContext } from "./caretContext";
 import { useTextPrompt } from "../dialogs/TextPromptProvider";
 import { useLinkPrompt } from "../dialogs/LinkInsertProvider";
+import { InsertMenu } from "../insert/InsertMenu";
 import { useUiStore } from "../../app/store/uiStore";
 import { activeEditorView } from "./editorChrome";
 
@@ -236,6 +237,7 @@ function FormattingButtons({
         }}
         icon={<ImageIcon size={16} />}
       />
+      <InsertMenu view={view} />
     </>
   );
 }

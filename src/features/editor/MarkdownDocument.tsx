@@ -16,10 +16,13 @@ import { resolveDisplaySrc } from "./imagePaths";
 import { registerShownEditor } from "./registerShownEditor";
 import { useDocumentComments } from "./useDocumentComments";
 import { useDocumentToolbar } from "./useDocumentToolbar";
+import { FormulaPanel } from "../insert/FormulaPanel";
+import { insertExtensions } from "../insert/insertExtension";
+import { SlashMenu } from "../insert/SlashMenu";
 import { useSaveImageBytes } from "./useSaveImageBytes";
 import type { ShownDocument } from "./useShownDocument";
 
-const DOCUMENT_EXTENSIONS = [documentStyle, reviewMargin];
+const DOCUMENT_EXTENSIONS = [documentStyle, reviewMargin, ...insertExtensions];
 
 interface MarkdownDocumentProps {
   readonly note: ShownDocument;
@@ -63,6 +66,8 @@ export function MarkdownDocument({ note, fileActions, exportDialog, onChange }: 
         onAfterContentSwap={markTabSwitchEnd}
         onFlushReady={registerShownEditor}
       />
+      <SlashMenu />
+      <FormulaPanel />
       <ReviewMargin agentName={agentName} />
       {exportDialog}
       {tableComment.open ? (

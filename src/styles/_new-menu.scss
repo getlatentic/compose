@@ -12,6 +12,19 @@
   animation: motion-pop-in var(--enter-fast) var(--ease-enter);
 }
 
+.new-menu__panel--below,
+.slash-menu {
+  transform-origin: top left;
+}
+
+.slash-menu {
+  inline-size: 16.5rem;
+  max-block-size: 18rem;
+  margin: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
 .new-menu__item {
   display: flex;
   align-items: center;
@@ -31,7 +44,8 @@
   cursor: default;
 
   &:hover,
-  &:focus-visible {
+  &:focus-visible,
+  &--chosen {
     background: var(--state-hover);
 
     .new-menu__item-icon {
@@ -68,7 +82,8 @@
     linear-gradient(var(--color-edge), var(--color-edge)) no-repeat top center / calc(100% - 24px) 1px;
 }
 
-.new-menu__trigger[aria-expanded="true"] {
+.new-menu__trigger[aria-expanded="true"],
+.insert-menu__trigger[aria-expanded="true"] {
   background: var(--state-hover);
   color: var(--color-text-primary);
 }
