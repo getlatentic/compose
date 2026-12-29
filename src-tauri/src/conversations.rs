@@ -82,7 +82,9 @@ pub fn conversation_load_active<R: Runtime>(
     store: State<'_, MetadataStore>,
 ) -> Result<Option<ConversationSnapshot>, String> {
     if let Some(had) = had.filter(|had| open.take(window.label(), &workspace_id, had).is_ok()) {
-        if let Some(found) = store.read_conversation(&workspace_id, &had)? {
+        // It may have been archived in another window meanwhile.
+        let kept = store.unarchived_conversation(&workspace_id, &had)?;
+        if let Some(found) = kept {
             return Ok(Some(found));
         }
     }

@@ -178,6 +178,24 @@ impl MetadataStore {
         self.snapshot_from_head(&connection, head)
     }
 
+    /// [`Self::read_conversation`], or none for an archived one.
+    pub fn unarchived_conversation(&self, workspace_id: &str, conversation_id: &str) -> Result<Option<ConversationSnapshot>, String> {
+        validate_storage_id(workspace_id, "workspace id")?;
+        let is_archived = self
+            .vault_connection(workspace_id)?
+            .query_row(
+                "select archived_at is not null from conversations where conversation_id = ?1",
+                params![conversation_id],
+                |row| row.get::<_, bool>(0),
+            )
+            .optional()
+            .map_err(|error| format!("could not load conversation: {error}"))?;
+        if is_archived == Some(true) {
+            return Ok(None);
+        }
+        self.read_conversation(workspace_id, conversation_id)
+    }
+
     /// Every non-deleted conversation as a history-list summary, newest
     /// activity first. Archived ones are included only when `include_archived`
     /// is set (so the default list and the Archived filter share one query).
@@ -888,6 +906,15 @@ mod tests {
         };
         assert_eq!(but(&[&second]), Some(first.clone()));
         assert_eq!(but(&[&first, &second]), None);
+    }
+
+    #[test]
+    fn an_archived_conversation_is_not_gone_back_to() {
+        let (_dir, store, vault) = store();
+        let id = store.new_conversation(vault, "bob").expect("new");
+        assert!(store.unarchived_conversation(vault, &id).expect("read").is_some());
+        store.set_conversation_archived(vault, &id, true).expect("archive");
+        assert!(store.unarchived_conversation(vault, &id).expect("read").is_none());
     }
 
     #[test]
