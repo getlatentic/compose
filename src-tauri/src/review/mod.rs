@@ -29,7 +29,7 @@ mod strays;
 #[cfg(test)]
 mod tests;
 
-pub use accept::{apply_review_change, Accepted, AcceptedChange};
+pub use accept::{apply_review_change, Accepted, AcceptedChange, RealFolders};
 pub use folders::RunFolder;
 pub use overlay::{apply_sandbox_overlay, SandboxFile};
 pub use session::ReviewSessionStore;
@@ -39,13 +39,16 @@ use crate::live_notes::LiveNotes;
 use crate::db::MetadataStore;
 use crate::files::clone::clone_workspace;
 use crate::files::diff::{diff_run, FileChange};
+use crate::files::respell::{respell, Renamed};
+use crate::files::FileError;
+use crate::main_windows::moving;
 use crate::workspace::WorkspaceRegistry;
 use serde::{Deserialize, Serialize};
 use session::{ReviewSession, ReviewedFolder, SnapshotBaseline};
 use snapshot::{capture_baseline_manifest, snapshot_baseline};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use tauri::State;
+use tauri::{Runtime, State, WebviewWindow};
 
 /// How a run's edits should be guarded. Chosen by the frontend per harness.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Default)]
@@ -184,15 +187,23 @@ pub fn workspace_snapshot_diff(
 }
 
 #[tauri::command(async)]
-pub fn workspace_apply_review_change(
+pub fn workspace_apply_review_change<R: Runtime>(
     run_id: String,
     change: AcceptedChange,
+    window: WebviewWindow<R>,
     registry: State<'_, WorkspaceRegistry>,
     metadata: State<'_, MetadataStore>,
     review: State<'_, ReviewSessionStore>,
     live: State<'_, LiveNotes>,
 ) -> Result<Accepted, String> {
-    let accepted = apply_review_change(&review, &registry, &metadata, &run_id, &change)?;
+    let rename = |workspace_id: &str, renamed: &Renamed| {
+        let place = |path: &str| registry.resolve_workspace_path(workspace_id, path);
+        let (from, to) = (place(&renamed.from)?, place(&renamed.to)?);
+        moving(&window, &from, &to, || live.moving(&from, &to, || respell(&registry, &metadata, workspace_id, renamed)))
+    };
+    let rename = |workspace_id: &str, renamed: &Renamed| rename(workspace_id, renamed).map_err(|error: FileError| error.to_string());
+    let real = RealFolders { registry: &registry, metadata: &metadata, rename: &rename };
+    let accepted = apply_review_change(&review, &real, &run_id, &change)?;
     live.look_at_files();
     Ok(accepted)
 }

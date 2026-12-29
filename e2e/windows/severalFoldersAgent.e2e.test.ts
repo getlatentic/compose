@@ -118,10 +118,12 @@ describe("the assistant of a window with two folders", () => {
     await editor(app.page).click();
     await app.page.keyboard.press("Meta+ArrowDown");
     await app.page.keyboard.type("typed since");
-    await card.getByRole("button", { name: "Accept" }).click();
+    await card.getByRole("button", { name: "Accept" }).dblclick();
     await card.getByRole("alert").waitFor();
     expect(await app.read("../reading/Else.md")).toContain("typed since");
 
+    // A click right after the warning is taken for the end of the first one.
+    await app.page.waitForTimeout(1100);
     await card.getByRole("button", { name: "Accept" }).click();
     await expect.poll(() => app.read("../reading/Else.md")).toBe("the agent's\n");
   });
@@ -129,8 +131,14 @@ describe("the assistant of a window with two folders", () => {
   it("keeps a note whose name it only capitalised", async () => {
     const app = await start(false);
     await app.agent.willDo({ rename: { "workspace/Plan.md": "workspace/PLAN.md" }, say: "Renamed it." });
+    await app.row("Plan.md").click();
+    await expect.poll(() => editor(app.page).innerText()).toContain("plan");
     await ask(app, "Capitalise it", "Renamed it.");
     await app.row("PLAN.md").waitFor();
-    expect(await app.read("PLAN.md")).toBe("plan\n");
+    await expect.poll(() => app.row("Plan.md").count()).toBe(0);
+    await editor(app.page).click();
+    await app.page.keyboard.press("Meta+ArrowDown");
+    await app.page.keyboard.type("typed after");
+    await expect.poll(() => app.read("PLAN.md"), { timeout: 5_000 }).toContain("typed after");
   });
 });

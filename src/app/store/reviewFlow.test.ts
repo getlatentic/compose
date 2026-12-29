@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { Accepted } from "../../lib/ipc/reviewClient";
+
 const reviewCleanup = vi.fn(async (_runId: string) => {});
-const applyReviewChange = vi.fn(async (_runId: string, _change: unknown): Promise<"applied" | "changedSince"> => "applied");
+const applyReviewChange = vi.fn(async (_runId: string, _change: unknown): Promise<Accepted> => ({ outcome: "applied", renamed: [] }));
 let changed: Suggestion[] = [];
 vi.mock("../../lib/ipc/filesClient", () => ({ scanWorkspace: vi.fn(async () => []) }));
 vi.mock("../../lib/ipc/reviewClient", () => ({
@@ -207,12 +209,23 @@ describe("a run over two folders whose changes need no review", () => {
 
   it("warns of a file that is another by the time it is put there, or that has moved", async () => {
     changed = [change("typed.md"), change("moved.md", { kind: "created", originalText: null, stale: true })];
-    applyReviewChange.mockImplementationOnce(async () => "changedSince");
+    applyReviewChange.mockImplementationOnce(async () => ({ outcome: "changedSince" }));
     const message = await finish();
     expect(message.suggestions).toMatchObject([
       { filePath: "typed.md", kind: "rewrite", stale: true },
       { filePath: "moved.md", kind: "create", stale: true },
     ]);
+  });
+
+  it("deletes nothing in a folder while another change there waits", async () => {
+    changed = [
+      change("taken.md", { stale: true }),
+      change("old.md", { kind: "deleted" }),
+      change("old.md", { kind: "deleted", workspaceId: "ws" }),
+    ];
+    const message = await finish();
+    expect(message.suggestions).toMatchObject([{ filePath: "taken.md" }, { filePath: "old.md", kind: "delete", workspaceId: "reading" }]);
+    expect(message.appliedChanges).toMatchObject([{ filePath: "old.md", workspaceId: "ws" }]);
   });
 
   it("keeps what a stopped run did", async () => {
@@ -229,9 +242,17 @@ it("a change accepted for a file that is another by now goes on waiting, with a 
   };
   applyReviewChange.mockImplementationOnce(async () => {
     expect(saveAllDirtyBuffers).toHaveBeenCalled();
-    return "changedSince";
+    return { outcome: "changedSince" };
   });
   await applyFileReviewChange(set as never, (() => state) as never, "ws", suggestion() as never);
   expect(findWorkspaceSuggestion((state as never as { workspaces: never[] }).workspaces[0], "s1")).toMatchObject({ status: "pending", stale: true });
   expect(reviewCleanup).not.toHaveBeenCalled();
+
+  // The second click of a double click comes before the warning can be read.
+  const warned = findWorkspaceSuggestion((state as never as { workspaces: never[] }).workspaces[0], "s1")!;
+  applyReviewChange.mockClear();
+  await applyFileReviewChange(set as never, (() => state) as never, "ws", warned);
+  expect(applyReviewChange).not.toHaveBeenCalled();
+  await applyFileReviewChange(set as never, (() => state) as never, "ws", { ...warned, updatedAt: Date.now() - 2000 });
+  expect(applyReviewChange).toHaveBeenCalledOnce();
 });

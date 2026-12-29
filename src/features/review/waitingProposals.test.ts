@@ -98,6 +98,12 @@ describe("waitingProposals", () => {
     expect(waitingProposals(chat)).toEqual({ files: [], suggestionIds: [] });
   });
 
+  it("leaves one in doubt waiting, whose warning the next would not have, and a new spelling", () => {
+    const inDoubt = { ...rewrite("s1"), stale: true } as WorkspaceDocumentSuggestion;
+    const renamed = { ...rewrite("s2", "pending", "B.md"), renamedFrom: "b.md" } as WorkspaceDocumentSuggestion;
+    expect(waitingProposals(workspaceWith([inDoubt, renamed], { "a.md": BEFORE, "B.md": BEFORE })).files).toEqual([]);
+  });
+
   it("carries a change of the front matter, unless the writer changed it too", () => {
     const tagged = { ...rewrite("s1"), newText: BEFORE.replace("[a]", "[a, b]") } as WorkspaceDocumentSuggestion;
     const [file] = waitingProposals(workspaceWith([tagged], { "a.md": `${BEFORE}\nMore.\n` })).files;

@@ -1,26 +1,55 @@
 //! Changing only how the names on a path are spelled: their case or accents.
 
-use super::FileError;
+use super::move_folder::move_folder_and_documents;
+use super::{rename_note, FileError};
 use crate::db::MetadataStore;
 use crate::workspace::WorkspaceRegistry;
+use serde::Serialize;
 
-/// Gives the file at `from` the spelling of `to`, with the folders it is in, and
-/// its history and comments with it. Both lead to the same file on this disk.
-pub(crate) fn respell(registry: &WorkspaceRegistry, metadata: &MetadataStore, workspace_id: &str, from: &str, to: &str) -> Result<(), FileError> {
-    let root = registry.workspace_root(workspace_id)?;
-    let names: Vec<(&str, &str)> = from.split('/').zip(to.split('/')).collect();
+/// A note or folder that has another path.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Renamed {
+    pub from: String,
+    pub to: String,
+}
+
+/// The renames, one after the other, that give the file at `from` the spelling of
+/// `to`: of each folder it is in that is spelled another way, then its own.
+pub(crate) fn respellings(from: &str, to: &str) -> Vec<Renamed> {
     let mut around = String::new();
-    for (at, (old, new)) in names.iter().enumerate() {
-        let (before, after) = (format!("{around}{old}"), format!("{around}{new}"));
+    let mut renames = Vec::new();
+    for (old, new) in from.split('/').zip(to.split('/')) {
+        let after = format!("{around}{new}");
         if old != new {
-            std::fs::rename(root.join(&before), root.join(&after))?;
-            if at + 1 == names.len() {
-                metadata.rename_document(workspace_id, &before, &after)?;
-            } else {
-                metadata.rename_folder_documents(workspace_id, &before, &after)?;
-            }
+            renames.push(Renamed { from: format!("{around}{old}"), to: after.clone() });
         }
         around = format!("{after}/");
     }
-    Ok(())
+    renames
+}
+
+/// Renames the note or folder, and its history and comments with it.
+pub(crate) fn respell(
+    registry: &WorkspaceRegistry,
+    metadata: &MetadataStore,
+    workspace_id: &str,
+    Renamed { from, to }: &Renamed,
+) -> Result<(), FileError> {
+    if registry.resolve_workspace_path(workspace_id, from)?.is_dir() {
+        move_folder_and_documents(registry, metadata, workspace_id, from, to)
+    } else {
+        rename_note(registry, metadata, workspace_id, from, to)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_name_spelled_another_way_is_one_rename() {
+        let renamed = |from: &str, to: &str| Renamed { from: from.to_owned(), to: to.to_owned() };
+        assert_eq!(respellings("a/b/c.md", "A/b/C.md"), [renamed("a", "A"), renamed("A/b/c.md", "A/b/C.md")]);
+        assert_eq!(respellings("a/b.md", "a/b.md"), []);
+    }
 }

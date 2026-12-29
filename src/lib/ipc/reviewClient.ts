@@ -15,6 +15,8 @@ export type ReviewFileChangeKind = "created" | "modified" | "deleted";
 export interface ReviewFileChange {
   relativePath: string;
   kind: ReviewFileChangeKind;
+  /** The path it had, where only the spelling of a name on it changed. */
+  renamedFrom?: string | null;
   /** The live file's current text (modified / deleted), when previewable. */
   originalText: string | null;
   /** The clone's proposed text (created / modified), when previewable. */
@@ -60,7 +62,9 @@ export interface AcceptedChange {
 
 /** `changedSince`: nothing was done, as the file is not the one the change was
  *  shown to replace. Accepting again replaces it as it is now. */
-export type Accepted = "applied" | "changedSince";
+export type Accepted =
+  | { readonly outcome: "applied"; readonly renamed: readonly { readonly from: string; readonly to: string }[] }
+  | { readonly outcome: "changedSince" };
 
 /** Apply one approved change to the real workspace (write / create / trash). */
 export async function applyReviewChange(runId: string, change: AcceptedChange): Promise<Accepted> {

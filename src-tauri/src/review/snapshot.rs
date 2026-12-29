@@ -176,6 +176,7 @@ fn build_snapshot_change(
         None => (None, false),
     };
     FileChange {
+        renamed_from: None,
         relative_path: relative_path.to_owned(),
         kind,
         original_text,

@@ -35,6 +35,9 @@ pub enum FileChangeKind {
 pub struct FileChange {
     pub relative_path: String,
     pub kind: FileChangeKind,
+    /// The path it had, where the run changed how its name is spelled, or that of
+    /// a folder it is in. On a Mac disk both lead to one file.
+    pub renamed_from: Option<String>,
     /// The live file's current text (Modified / Deleted), when previewable.
     pub original_text: Option<String>,
     /// The clone's proposed text (Created / Modified), when previewable.
@@ -51,37 +54,63 @@ pub struct FileChange {
 }
 
 /// What a run changed in `copy`, which was as `start` when it began, each with
-/// the file its path led to in the `live` folder now. A change is told against
+/// the file its path leads to in the `live` folder now. A change is told against
 /// that file, as it is what accepting the change replaces; one that is the same
-/// there already is left out. Sorted by path, deletions last: of a name only
-/// spelled another way, the new spelling is then given before the old one goes.
+/// there already is left out. Sorted by path, deletions last.
 pub(crate) fn diff_run(copy: &Path, start: &Path, live: &Path) -> Result<Vec<(FileChange, Option<FoundFile>)>, FileError> {
     let (copies, starts) = (index_tree(copy)?, index_tree(start)?);
-    let hash_in = |index: &BTreeMap<String, IndexedFile>, path: &str| index.get(path).map(|file| file.hash.clone());
     let paths: BTreeSet<&String> = copies.keys().chain(starts.keys()).collect();
     let mut changes = Vec::new();
     for path in paths {
-        let made = hash_in(&copies, path);
-        if made == hash_in(&starts, path) {
+        let made = copies.get(path);
+        // Under a new spelling it is told by that one.
+        if made.is_none() && find_file(copy, path)?.is_some() {
             continue;
         }
-        let found = find_file(live, path)?;
-        let there = found.as_ref().filter(|file| &file.path == path);
-        let kind = match (&made, there) {
+        let before = find_file(start, path)?;
+        let is_respelled = before.as_ref().is_some_and(|file| &file.path != path);
+        let hash_before = before.as_ref().map(|file| &file.hash);
+        if made.map(|file| &file.hash) == hash_before && !is_respelled {
+            continue;
+        }
+        let there = find_file(live, path)?;
+        let renamed_from = before.as_ref().filter(|_| is_respelled && there.as_ref().is_some_and(|file| &file.path != path));
+        let hash_there = there.as_ref().map(|file| &file.hash);
+        let kind = match (made, &there) {
             (None, None) => continue,
-            (Some(made), Some(there)) if made == &there.hash => continue,
+            (Some(made), Some(there)) if made.hash == there.hash && renamed_from.is_none() => continue,
             (None, Some(_)) => FileChangeKind::Deleted,
             (Some(_), None) => FileChangeKind::Created,
             (Some(_), Some(_)) => FileChangeKind::Modified,
         };
-        let sizes = (there.map_or(0, |file| file.size), copies.get(path).map_or(0, |file| file.size));
+        let sizes = (there.as_ref().map_or(0, |file| file.size), made.map_or(0, |file| file.size));
         let mut change = build_change(kind, path, copy, live, sizes.0, sizes.1)?;
-        let as_found = found.as_ref().map_or(path, |file| &file.path);
-        change.stale = found.as_ref().map(|file| file.hash.clone()) != hash_in(&starts, as_found);
-        changes.push((change, found));
+        change.renamed_from = renamed_from.map(|file| file.path.clone());
+        change.stale = hash_there != hash_before;
+        if let (Some(made), None) = (made, &before) {
+            change.stale |= has_moved_elsewhere(made, &copies, &starts, live)?;
+        }
+        changes.push((change, there));
     }
     changes.sort_by_key(|(change, _)| change.kind == FileChangeKind::Deleted);
     Ok(changes)
+}
+
+/// Whether a file the run `made` is one it moved there, which somebody else moved
+/// too: it would be there twice.
+fn has_moved_elsewhere(
+    made: &IndexedFile,
+    copies: &BTreeMap<String, IndexedFile>,
+    starts: &BTreeMap<String, IndexedFile>,
+    live: &Path,
+) -> Result<bool, FileError> {
+    let sources = starts.iter().filter(|(path, file)| file.hash == made.hash && !copies.contains_key(*path));
+    for (path, _) in sources {
+        if find_file(live, path)?.is_none() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 struct IndexedFile {
@@ -151,6 +180,7 @@ fn build_change(
     Ok(FileChange {
         relative_path: relative_path.to_owned(),
         kind,
+        renamed_from: None,
         original_text,
         new_text,
         preview_omitted: original_omitted || new_omitted,

@@ -977,7 +977,7 @@ pub(crate) fn soft_delete(
 
 /// The note's last content, in history: the recovery path that outlives the
 /// physical trash copy once the retention sweep purges it.
-fn snapshot_before_delete(
+pub(crate) fn snapshot_before_delete(
     registry: &WorkspaceRegistry,
     metadata: &MetadataStore,
     workspace_id: &str,

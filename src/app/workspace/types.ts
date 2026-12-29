@@ -218,6 +218,8 @@ export interface WorkspaceCreateSuggestion extends WorkspaceSuggestionBase {
 /** A whole-file rewrite the assistant made in the sandbox. */
 export interface WorkspaceRewriteSuggestion extends WorkspaceSuggestionBase {
   kind: "rewrite";
+  /** The path it had, where only the spelling of a name on it changed. */
+  renamedFrom?: string;
   originalText: string | null;
   newText: string | null;
   originalSize: number;
@@ -270,6 +272,8 @@ export interface WorkspaceSuggestionDraft {
  *  suggestion. The store maps a reviewClient `ReviewFileChange` into this. */
 export interface WorkspaceReviewSuggestionDraft {
   kind: "create" | "rewrite" | "delete";
+  /** The path it had, where only the spelling of a name on it changed. */
+  renamedFrom?: string;
   /** The folder the file is in; the chat's own where it is not said. */
   workspaceId?: string;
   filePath: string;
@@ -288,6 +292,8 @@ export interface WorkspaceAppliedChange {
   /** Unique within the conversation; the review margin records against it. */
   id: string;
   kind: "create" | "rewrite" | "delete";
+  /** The path it had, where only the spelling of a name on it changed. */
+  renamedFrom?: string;
   /** The folder the file is in; the chat's own where it is not said. */
   workspaceId?: string;
   filePath: string;

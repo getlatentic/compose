@@ -78,6 +78,9 @@ interface Waiting {
 /** Null for one that is not carried: the new run would start from a file that is
  *  not the one the proposal was made for. */
 function sandboxFile({ suggestion, folder }: Waiting, notes: NoteTexts): SandboxFile | null {
+  // One in doubt would lose its warning. And a new spelling is not in a text.
+  if (suggestion.kind === "replace" || suggestion.stale) return null;
+  if (suggestion.kind === "rewrite" && suggestion.renamedFrom) return null;
   const file = { workspaceId: folder.id, relativePath: suggestion.filePath };
   const live = folder.fileContents[file.relativePath]?.content ?? notes.get(fileKey({ workspaceId: folder.id, path: file.relativePath }));
   switch (suggestion.kind) {
@@ -93,8 +96,6 @@ function sandboxFile({ suggestion, folder }: Waiting, notes: NoteTexts): Sandbox
       const content = rewriteContent(suggestion, live);
       return content === null ? null : { ...file, content };
     }
-    default:
-      return null;
   }
 }
 

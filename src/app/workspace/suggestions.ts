@@ -136,7 +136,7 @@ export function appendReviewChangeSuggestions(
           runId,
           workspaceId: draft.workspaceId,
           filePath: draft.filePath,
-          title: reviewChangeTitle(draft.kind),
+          title: reviewChangeTitle(draft),
           status: "pending" as const,
           statusMessage: null,
           createdAt: timestamp,
@@ -165,6 +165,7 @@ export function appendReviewChangeSuggestions(
         return {
           ...base,
           kind: "rewrite",
+          renamedFrom: draft.renamedFrom,
           originalText: draft.originalText,
           newText: draft.newText,
           originalSize: draft.originalSize,
@@ -214,6 +215,7 @@ export function appendAppliedChanges(
       const next: WorkspaceAppliedChange[] = drafts.map((draft, index) => ({
         id: `${messageId}-applied-${existing.length + index + 1}`,
         kind: draft.kind,
+        renamedFrom: draft.renamedFrom,
         workspaceId: draft.workspaceId,
         filePath: draft.filePath,
         originalText: draft.originalText,
@@ -232,7 +234,8 @@ export function appendAppliedChanges(
   };
 }
 
-function reviewChangeTitle(kind: WorkspaceReviewSuggestionDraft["kind"]): string {
+function reviewChangeTitle({ kind, renamedFrom }: WorkspaceReviewSuggestionDraft): string {
+  if (renamedFrom) return `Renamed from ${renamedFrom}`;
   switch (kind) {
     case "create":
       return "New file";

@@ -30,7 +30,7 @@ export function AppliedChanges({
         <article className="applied" key={`${change.filePath}-${index}`}>
           <header className="applied__header">
             <span className={`applied__badge applied__badge--${change.kind}`}>
-              {appliedLabel(change.kind)}
+              {change.renamedFrom ? "Renamed" : appliedLabel(change.kind)}
             </span>
             <ChangedFile
               className="applied__path"
@@ -62,7 +62,7 @@ function appliedLabel(kind: WorkspaceAppliedChange["kind"]): string {
  * level) — mirrors UnifiedDiff's empty-diff condition. A previewless change
  * (large/binary, no text to diff) is never treated as a no-op. */
 function isNoOpRewrite(change: WorkspaceAppliedChange): boolean {
-  if (change.kind !== "rewrite" || change.previewOmitted) {
+  if (change.kind !== "rewrite" || change.previewOmitted || change.renamedFrom) {
     return false;
   }
   return computeUnifiedDiff(change.originalText ?? "", change.newText ?? "").hunks.length === 0;

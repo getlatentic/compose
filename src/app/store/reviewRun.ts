@@ -1,3 +1,4 @@
+import { saveTypedText } from "./typedText";
 import type { SandboxFile } from "../../lib/ipc/harnessRunClient";
 import { readFile } from "../../lib/ipc/filesClient";
 import type { ReviewFeedback } from "../../features/review/reviewFeedback";
@@ -51,7 +52,7 @@ async function readClosedNotes(files: readonly ChatFile[]): Promise<NoteTexts> {
  */
 export async function startReviewRun({ set, get, workspace, runId, plan, feedback }: ReviewRunStart): Promise<ReviewRun> {
   // The agent reads the files, so it must find what is on screen in them.
-  await get().saveAllDirtyBuffers();
+  await saveTypedText(get);
   const folders =
     plan.folders.length === 0
       ? [workspace]

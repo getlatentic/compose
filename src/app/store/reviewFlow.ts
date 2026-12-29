@@ -3,6 +3,7 @@ import {
   reviewCleanup,
   reviewDiff,
   snapshotDiff,
+  type Accepted,
   type ReviewFileChange,
   type SandboxChange,
 } from "../../lib/ipc/reviewClient";
@@ -12,6 +13,10 @@ import type { RunPlan } from "../workspace/runFolders";
 import type { Workspace, WorkspaceChatThread, WorkspaceDocumentSuggestion, WorkspaceReviewSuggestionDraft } from "../workspace/types";
 import { scanWorkspace } from "../../lib/ipc/filesClient";
 import { errorMessage, updateWorkspace } from "./internals";
+import { followMove } from "./moves";
+import { asOwnWork } from "./ownWork";
+import { persistComments } from "./commentSaves";
+import { saveTypedText } from "./typedText";
 import type { WorkspaceStoreGet, WorkspaceStoreSet } from "./types";
 import { showErrorToast } from "../../features/toast/toastStore";
 
@@ -23,6 +28,7 @@ export function reviewChangeToDraft(change: ReviewFileChange & { workspaceId?: s
     kind,
     workspaceId: change.workspaceId,
     filePath: change.relativePath,
+    ...(change.renamedFrom ? { renamedFrom: change.renamedFrom } : {}),
     originalText: change.originalText,
     newText: change.newText,
     originalSize: change.originalSize,
@@ -188,20 +194,20 @@ async function finishCloneReview(
 
 /**
  * Put what a run did on its copies in the real files, as the user asked for no
- * review. One whose file the user changed meanwhile is left for them to decide.
+ * review. One whose file the user changed meanwhile is left for them to decide,
+ * and with it every deletion in that folder: it may be the other half of a move.
  * A stopped run keeps what it did so far, as one that edits in place does.
  */
 async function applySandbox(set: WorkspaceStoreSet, get: WorkspaceStoreGet, workspaceId: string, runId: string): Promise<void> {
   // What is typed and not in the file yet is a change of the user's too.
-  await get().saveAllDirtyBuffers();
+  await saveTypedText(get);
   const changes = await sandboxChanges(runId);
   if (!changes) return;
   const applied: SandboxChange[] = [];
   const left: SandboxChange[] = [];
   for (const change of changes) {
-    const { workspaceId: folderId, relativePath } = change;
-    const accept = () => applyReviewChange(runId, { workspaceId: folderId, relativePath }).catch(() => "failed" as const);
-    const outcome = change.stale ? "changedSince" : await accept();
+    const isHeld = change.kind === "deleted" && left.some(({ workspaceId: folderId }) => folderId === change.workspaceId);
+    const outcome = change.stale ? "changedSince" : isHeld ? "failed" : await putInPlace(set, get, runId, change).catch(() => "failed" as const);
     if (outcome === "applied") applied.push(change);
     else left.push({ ...change, stale: outcome === "changedSince" });
   }
@@ -211,6 +217,25 @@ async function applySandbox(set: WorkspaceStoreSet, get: WorkspaceStoreGet, work
   });
   await Promise.all([...new Set(applied.map((change) => change.workspaceId))].map((id) => rescan(set, id)));
   maybeCleanupReview(get, workspaceId, runId);
+}
+
+/** Accepts the change, and follows the notes and folders it renames on the way. */
+async function putInPlace(
+  set: WorkspaceStoreSet,
+  get: WorkspaceStoreGet,
+  runId: string,
+  { workspaceId, relativePath, renamedFrom }: Pick<SandboxChange, "workspaceId" | "relativePath" | "renamedFrom">,
+): Promise<Accepted["outcome"]> {
+  const accept = async () => {
+    const accepted = await applyReviewChange(runId, { workspaceId, relativePath });
+    if (accepted.outcome === "applied" && accepted.renamed.length > 0) {
+      for (const { from, to } of accepted.renamed) followMove(set, get, workspaceId, from, to, Date.now());
+      persistComments(get, workspaceId);
+    }
+    return accepted.outcome;
+  };
+  // The folder watch tells of a rename too, and must wait for this.
+  return renamedFrom ? asOwnWork(workspaceId, [renamedFrom, relativePath], accept) : accept();
 }
 
 /** The watcher tells of a new file too, but late and best-effort: this shows it
@@ -258,6 +283,10 @@ async function finishSnapshotReview(
   }));
 }
 
+const beingApplied = new Set<string>();
+/** Too soon after a warning for it to have been read, as in a double click. */
+const UNREAD_MS = 1000;
+
 /**
  * Apply one approved file-level change to disk through the run's review
  * session, then record the outcome on its suggestion. One whose file is another
@@ -270,14 +299,20 @@ export async function applyFileReviewChange(
   suggestion: WorkspaceDocumentSuggestion,
 ): Promise<void> {
   const folderId = suggestion.workspaceId ?? workspaceId;
+  const isUnread = suggestion.kind !== "replace" && suggestion.stale === true && Date.now() - suggestion.updatedAt < UNREAD_MS;
+  if (beingApplied.has(suggestion.id) || isUnread) return;
+  beingApplied.add(suggestion.id);
   try {
     // What is typed and not in the file yet is a change of the user's too.
-    await get().saveAllDirtyBuffers();
-    const outcome = await applyReviewChange(suggestion.runId, { workspaceId: folderId, relativePath: suggestion.filePath });
+    await saveTypedText(get);
+    const renamedFrom = suggestion.kind === "rewrite" ? suggestion.renamedFrom : undefined;
+    const change = { workspaceId: folderId, relativePath: suggestion.filePath, renamedFrom };
+    const outcome = await putInPlace(set, get, suggestion.runId, change);
     if (outcome === "changedSince") {
       set((state) => ({
         workspaces: updateWorkspace(state.workspaces, workspaceId, (workspace) => warnOfOtherFile(workspace, suggestion.id, Date.now())),
       }));
+      showErrorToast(`“${suggestion.filePath}” has changed since this was shown. Accept again to go ahead.`, "Not accepted yet");
       return;
     }
     set((state) => ({
@@ -293,6 +328,8 @@ export async function applyFileReviewChange(
         markWorkspaceSuggestion(workspace, suggestion.id, "stale", message, Date.now()),
       ),
     }));
+  } finally {
+    beingApplied.delete(suggestion.id);
   }
   maybeCleanupReview(get, workspaceId, suggestion.runId);
 }

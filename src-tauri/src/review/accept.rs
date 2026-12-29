@@ -3,7 +3,7 @@
 use super::ReviewSessionStore;
 use crate::db::MetadataStore;
 use crate::files::find::{find_file, FoundFile};
-use crate::files::respell::respell;
+use crate::files::respell::{respellings, Renamed};
 use crate::workspace::WorkspaceRegistry;
 use serde::{Deserialize, Serialize};
 
@@ -14,21 +14,30 @@ pub struct AcceptedChange {
     pub relative_path: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase", tag = "outcome")]
 pub enum Accepted {
-    Applied,
+    /// With the notes and folders it renamed on the way, in order.
+    Applied { renamed: Vec<Renamed> },
     /// Nothing was done: the file is not the one the change was shown to replace.
     /// Accepting again replaces it as it is now.
     ChangedSince,
 }
 
+/// What it takes to change the real folders.
+pub struct RealFolders<'a> {
+    pub registry: &'a WorkspaceRegistry,
+    pub metadata: &'a MetadataStore,
+    /// Renames a note or folder in the workspace of that id, for all who have it open.
+    pub rename: &'a dyn Fn(&str, &Renamed) -> Result<(), String>,
+}
+
 /// Writes the run's version of a file, recording history, or moves one the run
-/// deleted to the trash.
+/// deleted to the trash. The file is the one the path leads to, however its name
+/// is spelled now, and is respelled only where the run did that.
 pub fn apply_review_change(
     store: &ReviewSessionStore,
-    registry: &WorkspaceRegistry,
-    metadata: &MetadataStore,
+    real: &RealFolders<'_>,
     run_id: &str,
     AcceptedChange { workspace_id, relative_path }: &AcceptedChange,
 ) -> Result<Accepted, String> {
@@ -41,45 +50,44 @@ pub fn apply_review_change(
         .find(|folder| &folder.workspace_id == workspace_id)
         .ok_or_else(|| "the run was not over that folder".to_owned())?;
     let find = |root| find_file(root, relative_path).map_err(|error| error.to_string());
-    let made = find(&folder.copy)?.filter(|file| &file.path == relative_path);
-    let there = find(&folder.real_root)?;
-    let is_there = there.as_ref().is_some_and(|file| &file.path == relative_path);
-    if made.is_none() && !is_there {
-        return Ok(Accepted::Applied);
-    }
-    let shown = match store.shown(run_id, workspace_id, relative_path)? {
-        Some(shown) => shown,
-        None => find(&folder.start)?,
-    };
-    if is_another(relative_path, shown.as_ref(), made.as_ref(), there.as_ref()) {
+    let (made, before, there) = (find(&folder.copy)?, find(&folder.start)?, find(&folder.real_root)?);
+    let shown = store.shown(run_id, workspace_id, relative_path)?.unwrap_or_else(|| before.clone());
+    if is_another(shown.as_ref(), made.as_ref(), there.as_ref()) {
         store.show(run_id, workspace_id, relative_path, there)?;
         return Ok(Accepted::ChangedSince);
     }
-    let Some(_) = made else {
-        crate::files::soft_delete(registry, metadata, workspace_id, relative_path).map_err(|error| error.to_string())?;
-        return Ok(Accepted::Applied);
-    };
-    if let Some(there) = there.filter(|_| !is_there) {
-        respell(registry, metadata, workspace_id, &there.path, relative_path).map_err(|error| error.to_string())?;
+    let is_respelled = before.is_some_and(|file| &file.path != relative_path);
+    let at = there.as_ref().map_or(relative_path, |file| &file.path);
+    if made.is_none() {
+        if there.is_some() {
+            crate::files::soft_delete(real.registry, real.metadata, workspace_id, at).map_err(|error| error.to_string())?;
+        }
+        return Ok(Accepted::Applied { renamed: Vec::new() });
+    }
+    let renamed = if is_respelled { respellings(at, relative_path) } else { Vec::new() };
+    for rename in &renamed {
+        (real.rename)(workspace_id, rename)?;
     }
     let bytes = std::fs::read(folder.copy.join(relative_path)).map_err(|error| error.to_string())?;
-    write(registry, metadata, workspace_id, relative_path, bytes)?;
-    Ok(Accepted::Applied)
+    write(real, workspace_id, if is_respelled { relative_path } else { at }, bytes)?;
+    Ok(Accepted::Applied { renamed })
 }
 
 /// Whether the file `there` is not the one `shown`, nor what the run `made`.
-fn is_another(path: &str, shown: Option<&FoundFile>, made: Option<&FoundFile>, there: Option<&FoundFile>) -> bool {
+fn is_another(shown: Option<&FoundFile>, made: Option<&FoundFile>, there: Option<&FoundFile>) -> bool {
     match there {
         Some(there) => ![shown, made].into_iter().flatten().any(|file| file.hash == there.hash),
-        // One shown under another spelling is a change of its own, and may have
-        // been accepted before this one.
-        None => shown.is_some_and(|file| file.path == path),
+        // One to delete that is gone is as it should be.
+        None => shown.is_some() && made.is_some(),
     }
 }
 
-fn write(registry: &WorkspaceRegistry, metadata: &MetadataStore, workspace_id: &str, path: &str, bytes: Vec<u8>) -> Result<(), String> {
+fn write(real: &RealFolders<'_>, workspace_id: &str, path: &str, bytes: Vec<u8>) -> Result<(), String> {
+    let RealFolders { registry, metadata, .. } = real;
     match String::from_utf8(bytes) {
         Ok(text) => {
+            // What it replaces may be of another program, and in no history yet.
+            crate::files::snapshot_before_delete(registry, metadata, workspace_id, path).map_err(|error| error.to_string())?;
             crate::files::write_and_record(registry, metadata, workspace_id, path, &text).map_err(|error| error.to_string())?;
         }
         // The history holds text only.

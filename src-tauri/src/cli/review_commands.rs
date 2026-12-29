@@ -10,7 +10,8 @@ use std::io::{BufRead, Write};
 use super::line_diff::unified;
 use super::profile::Profile;
 use crate::files::diff::{FileChange, FileChangeKind};
-use crate::review::{apply_review_change, review_diff, snapshot_diff, Accepted, AcceptedChange, ReviewSessionStore};
+use crate::files::respell::{respell, Renamed};
+use crate::review::{apply_review_change, review_diff, snapshot_diff, Accepted, AcceptedChange, RealFolders, ReviewSessionStore};
 
 /// Review the changes a `--edit` run made on its copy of the workspace, and
 /// apply the ones `policy` picks to the real notes.
@@ -31,7 +32,11 @@ pub fn review_clone_run(
             workspace_id: workspace_id.clone(),
             relative_path: change.relative_path.clone(),
         };
-        apply_review_change(reviews, &profile.registry, &profile.metadata, run_id, &accepted)
+        let rename = |workspace_id: &str, renamed: &Renamed| {
+            respell(&profile.registry, &profile.metadata, workspace_id, renamed).map_err(|error| error.to_string())
+        };
+        let real = RealFolders { registry: &profile.registry, metadata: &profile.metadata, rename: &rename };
+        apply_review_change(reviews, &real, run_id, &accepted)
     };
     review(&changes, policy, input, out, apply)
 }
@@ -105,6 +110,8 @@ pub fn review(
         show(change, out)?;
         let take = match (policy, stopped) {
             (_, true) | (Applying::Nothing, _) => false,
+            // The other half of a move that is not done yet.
+            (Applying::All, _) if left + failed > 0 && change.kind == FileChangeKind::Deleted => false,
             (Applying::All, _) => !change.stale,
             (Applying::Ask, _) if rest_all && !change.stale => true,
             (Applying::Ask, _) => match question(change, input, out)? {
@@ -125,7 +132,7 @@ pub fn review(
                 left += 1;
                 continue;
             }
-            Some(Ok(Accepted::Applied)) => {
+            Some(Ok(Accepted::Applied { .. })) => {
                 applied += 1;
                 continue;
             }
@@ -190,7 +197,8 @@ pub fn show(change: &FileChange, out: &mut dyn Write) -> Result<(), String> {
     } else {
         unified(change.original_text.as_deref().unwrap_or(""), change.new_text.as_deref().unwrap_or(""))
     };
-    writeln!(out, "\n{kind} {}{stale}\n{body}", change.relative_path).map_err(|error| error.to_string())
+    let renamed = change.renamed_from.as_ref().map(|from| format!("  (renamed from {from})")).unwrap_or_default();
+    writeln!(out, "\n{kind} {}{renamed}{stale}\n{body}", change.relative_path).map_err(|error| error.to_string())
 }
 
 #[cfg(test)]
@@ -199,6 +207,7 @@ mod tests {
 
     fn change(path: &str, kind: FileChangeKind, old: &str, new: &str, stale: bool) -> FileChange {
         FileChange {
+            renamed_from: None,
             relative_path: path.to_owned(),
             kind,
             original_text: (kind != FileChangeKind::Created).then(|| old.to_owned()),
@@ -214,7 +223,7 @@ mod tests {
         let (mut applied, mut out) = (Vec::new(), Vec::new());
         let result = review(changes, policy, &mut typed.as_bytes(), &mut out, |change| {
             applied.push(change.relative_path.clone());
-            Ok(Accepted::Applied)
+            Ok(Accepted::Applied { renamed: Vec::new() })
         });
         (result.map(|reviewed| reviewed.summary), applied, String::from_utf8(out).unwrap())
     }
@@ -241,6 +250,13 @@ mod tests {
         assert_eq!(applied, ["a.md", "b.md"]);
         assert_eq!(result.unwrap(), "applied 2 change(s), left 1 out");
         assert!(out.contains("changed c.md  (changed since the run began)"));
+    }
+
+    #[test]
+    fn apply_all_deletes_nothing_while_another_change_is_left_out() {
+        let changes = [change("b.md", FileChangeKind::Modified, "x", "y", true), change("a.md", FileChangeKind::Deleted, "x", "", false)];
+        assert!(run(&changes, Applying::All, "").1.is_empty());
+        assert_eq!(run(&changes[1..], Applying::All, "").1, ["a.md"]);
     }
 
     #[test]
@@ -282,7 +298,7 @@ mod tests {
         let reviewed = review(&three(), Applying::Ask, &mut "y\ny\ny\n".as_bytes(), &mut out, |change| match change.relative_path.as_str() {
             "a.md" => Err("disk full".to_owned()),
             "b.md" => Ok(Accepted::ChangedSince),
-            _ => Ok(Accepted::Applied),
+            _ => Ok(Accepted::Applied { renamed: Vec::new() }),
         })
         .unwrap();
         assert_eq!(reviewed, Reviewed { summary: "applied 1 change(s); 2 could not be applied".to_owned(), has_failed: true });

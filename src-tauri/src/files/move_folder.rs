@@ -3,7 +3,7 @@
 use tauri::{Runtime, State, WebviewWindow};
 
 use super::rename_exclusive::rename_exclusive;
-use super::{already_exists_as, ensure_vault_metadata, FileError};
+use super::{already_exists_as, ensure_vault_metadata, same_file, FileError};
 use crate::db::MetadataStore;
 use crate::live_notes::LiveNotes;
 use crate::main_windows::moving;
@@ -35,7 +35,9 @@ pub(crate) fn move_folder(
             message: format!("there is no folder to move {from_relative} into"),
         });
     }
-    rename_exclusive(&from, &to).map_err(|error| already_exists_as(error, to_relative))
+    // Only spelled another way, it is there already, and is itself.
+    let moved = if same_file(&from, &to) { std::fs::rename(&from, &to) } else { rename_exclusive(&from, &to) };
+    moved.map_err(|error| already_exists_as(error, to_relative))
 }
 
 #[tauri::command(async)]
@@ -93,6 +95,16 @@ mod tests {
 
     fn read(dir: &TempDir, relative: &str) -> String {
         fs::read_to_string(dir.path().join(relative)).unwrap()
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_folder_can_be_only_capitalised() {
+        let (dir, registry, id) = workspace();
+        write(&dir, "projects/plan.md", "# Plan");
+        move_folder(&registry, &id, "projects", "Projects").expect("move");
+        let names: Vec<_> = fs::read_dir(dir.path()).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+        assert_eq!(names, ["Projects"]);
     }
 
     #[test]
