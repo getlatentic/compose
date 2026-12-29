@@ -2,8 +2,12 @@ import { type Question, readForm } from "@latentic/live-markdown";
 
 import { fencesDrawn } from "./fencesDrawn";
 
+/** Spaces that a reader would not see: those in front, and all but one between words. */
+const HIDDEN_SPACES = /^[ \t]+| +(?= )/g;
+const asShown = (spaces: string): string => spaces.replace(/\t/g, "    ").replace(/ /g, "&nbsp;");
+
 /** `text` with every sign written so that Markdown leaves it as it is. */
-const plain = (text: string): string => text.trim().replace(/[!-/:-@[-`{-~]/g, "\\$&");
+const plain = (text: string): string => text.trimEnd().replace(/[!-/:-@[-`{-~]/g, "\\$&").replace(HIDDEN_SPACES, asShown);
 
 function questionAsMarkdown({ kind, label, answer }: Question): string {
   if (kind === "text") return plain(label);
@@ -12,6 +16,10 @@ function questionAsMarkdown({ kind, label, answer }: Question): string {
   const lines = answer.split("\n").map((line) => plain(line) || "&nbsp;");
   return [`**${plain(label) || "&nbsp;"}**`, ...(answer.trim() === "" ? [] : lines)].join("\\\n");
 }
+
+const hasText = (line: string | undefined): boolean => line !== undefined && /[^\s>]/.test(line);
+const hasTextBefore = (markdown: string, start: number): boolean => hasText(/([^\n]*)\n[^\n]*$/.exec(markdown.slice(0, start))?.[1]);
+const hasTextAfter = (markdown: string, end: number): boolean => hasText(/^[^\n]*\n([^\n]*)/.exec(markdown.slice(end))?.[1]);
 
 /**
  * The note with each form written as its questions and answers, for a reader
@@ -23,8 +31,12 @@ export function formsAsMarkdown(markdown: string): string {
   let copied = 0;
   for (const { info, source, prefix, start, end } of fencesDrawn(markdown)) {
     if (!/^form$/i.test(info)) continue;
-    const written = readForm(source).map(({ question }) => questionAsMarkdown(question)).join("\n\n");
-    pieces.push(markdown.slice(copied, start), written.split("\n").map((line, at) => (at === 0 ? line : (prefix + line).trimEnd())).join("\n"));
+    const questions = readForm(source.replace(/\r\n?/g, "\n")).map(({ question }) => questionAsMarkdown(question));
+    const lines = questions.join("\n\n").split("\n");
+    // What stands right beside a form would be read as one paragraph with it.
+    if (hasTextBefore(markdown, start)) lines.unshift("");
+    if (hasTextAfter(markdown, end)) lines.push("");
+    pieces.push(markdown.slice(copied, start), lines.map((line, at) => (at === 0 ? line : (prefix + line).trimEnd())).join("\n"));
     copied = end;
   }
   return pieces.join("") + markdown.slice(copied);

@@ -15,19 +15,25 @@ export interface DrawnFence {
 
 type Node = ReturnType<typeof parser.parse>["children"][number];
 
+const CLOSER = /^[\s>]*(?:`{3,}|~{3,})[ \t]*$/;
+/** The parser counts from behind the mark some programs start a file with. */
+const marksBefore = (markdown: string): number => (markdown.startsWith("\ufeff") ? 1 : 0);
+
 /** The fences of a note that stand on lines of their own and are closed, as
  *  the editor finds them: at the top, or in a list item or a quote. */
 export function fencesDrawn(markdown: string): DrawnFence[] {
   const fences: DrawnFence[] = [];
+  const shift = marksBefore(markdown);
   const visit = (node: Node): void => {
     if (node.type === "blockquote" || node.type === "list" || node.type === "listItem") node.children.forEach(visit);
     if (node.type !== "code" || node.position?.start.offset === undefined || node.position.end.offset === undefined) return;
-    const { start, end } = node.position;
-    const prefix = markdown.slice(node.position.start.offset - (start.column - 1), node.position.start.offset);
-    const lines = node.value === "" ? 0 : node.value.split("\n").length;
-    // One with no closing line ends on its last line of text.
-    if (/[^\s>]/.test(prefix) || end.line - start.line + 1 < lines + 2) return;
-    fences.push({ info: [node.lang, node.meta].filter(Boolean).join(" "), source: node.value, prefix, start: node.position.start.offset, end: node.position.end.offset });
+    const start = node.position.start.offset + shift;
+    const end = node.position.end.offset + shift;
+    const prefix = markdown.slice(start - (node.position.start.column - 1), start);
+    const lastLine = markdown.slice(markdown.lastIndexOf("\n", end - 1) + 1, end);
+    const isClosed = node.position.end.line > node.position.start.line && CLOSER.test(lastLine);
+    if (/[^\s>]/.test(prefix) || !isClosed) return;
+    fences.push({ info: [node.lang, node.meta].filter(Boolean).join(" "), source: node.value, prefix, start, end });
   };
   parser.parse(markdown).children.forEach(visit);
   return fences;
