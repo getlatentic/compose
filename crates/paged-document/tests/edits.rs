@@ -200,7 +200,9 @@ fn a_reload_takes_the_text_on_disk_and_refuses_older_edits() {
     let document = PagedDocument::open(file.path()).expect("open");
     let before = document.edit(document.version(), 0, 0, "more ").expect("edit").version;
     std::fs::write(file.path(), "theirs\n").expect("write");
-    document.reload().expect("reload");
+    assert!(!document.reload(false).expect("reload"));
+    assert_eq!(document.window(0, 1000).expect("window").text.len(), 10);
+    assert!(document.reload(true).expect("reload"));
     assert!(!document.is_edited() && !document.changed_on_disk());
     assert_eq!(document.window(0, 1000).expect("window").text, "theirs\n");
     assert!(matches!(document.edit(before, 0, 0, "x"), Err(EditError::Outdated)));

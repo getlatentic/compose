@@ -34,6 +34,8 @@ struct Open {
     /// while it has edits that could not be saved, so opening it again finds
     /// them.
     holders: Vec<String>,
+    /// It was deleted in Compose: with it, the user gave up its text.
+    is_deleted: bool,
 }
 
 /// The files open a window at a time, by the id the interface holds.
@@ -53,6 +55,7 @@ impl PagedDocuments {
         let mut open = self.lock();
         if let Some((id, held)) = open.iter_mut().find(|(_, held)| held.path == path) {
             held.holders.push(label.to_owned());
+            held.is_deleted = false;
             return Ok((*id, Arc::clone(&held.document)));
         }
         if open.len() >= MOST_OPEN {
@@ -62,7 +65,7 @@ impl PagedDocuments {
         // to speak of, and two screens cannot open one file twice.
         let document = Arc::new(PagedDocument::open(path)?);
         let id = self.last_id.fetch_add(1, Ordering::Relaxed) + 1;
-        open.insert(id, Open { path: path.to_owned(), document: Arc::clone(&document), holders: vec![label.to_owned()] });
+        open.insert(id, Open { path: path.to_owned(), document: Arc::clone(&document), holders: vec![label.to_owned()], is_deleted: false });
         Ok((id, document))
     }
 
@@ -72,15 +75,15 @@ impl PagedDocuments {
         self.lock().get(&id).map(|held| Arc::clone(&held.document)).ok_or_else(|| FileError::NotFound { message: format!("no large file is open as {id}") })
     }
 
-    /// One screen of this window let go of the file. The document, when that
-    /// was the last.
-    fn release(&self, label: &str, id: u64) -> Option<Arc<PagedDocument>> {
+    /// One screen of this window let go of the file. The file, when that was
+    /// the last.
+    fn release(&self, label: &str, id: u64) -> Option<Leaving> {
         let mut open = self.lock();
         let held = open.get_mut(&id)?;
         if let Some(at) = held.holders.iter().position(|holder| holder == label) {
             held.holders.remove(at);
         }
-        held.holders.is_empty().then(|| Arc::clone(&held.document))
+        held.holders.is_empty().then(|| Leaving::of(held))
     }
 
     /// The windows with a screen on the file, but for this one.
@@ -92,12 +95,8 @@ impl PagedDocuments {
 
     /// One screen of this window lets go of the file: `paged_close`.
     fn close(&self, label: &str, id: u64) -> Result<(), FileError> {
-        let Some(document) = self.release(label, id) else { return Ok(()) };
-        // A file deleted or moved away is not written back into being.
-        let gone = document.modified_on_disk().is_none();
-        if !gone && document.is_edited() {
-            saved(&document, false)?;
-        }
+        let Some(leaving) = self.release(label, id) else { return Ok(()) };
+        leaving.keep_text()?;
         // Dropped here, off the lock: dropping waits for the indexing thread.
         drop(self.forget(id));
         Ok(())
@@ -144,7 +143,13 @@ impl PagedDocuments {
     /// Runs `work`, which deletes the file or folder at `path`. A write under
     /// way ends first, so none brings the file back.
     pub fn removing<T, E>(&self, path: &Path, work: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
-        self.moving(path, path, work)
+        self.moving(path, path, || {
+            let done = work()?;
+            for held in self.lock().values_mut().filter(|held| held.path.starts_with(path)) {
+                held.is_deleted = true;
+            }
+            Ok(done)
+        })
     }
 
     /// Forgets the file if no screen took it up again meanwhile.
@@ -156,19 +161,39 @@ impl PagedDocuments {
     /// Saves every file with edits, as the app quits. The text of one that
     /// cannot be saved, as another program changed it, goes in a copy beside it.
     pub fn save_all(&self) {
-        let documents: Vec<(PathBuf, Arc<PagedDocument>)> =
-            self.lock().values().map(|held| (held.path.clone(), Arc::clone(&held.document))).collect();
-        for (path, document) in documents.iter().filter(|(_, document)| document.is_edited()) {
-            let Err(error) = document.save() else { continue };
-            // A file deleted or moved away is not written back into being.
-            if document.modified_on_disk().is_none() {
-                continue;
-            }
+        let all: Vec<Leaving> = self.lock().values().map(Leaving::of).collect();
+        for leaving in all {
+            let Err(error) = leaving.keep_text() else { continue };
             eprintln!("a large file was not saved on quit: {error}");
-            if let Err(error) = unsaved_copy::keep_unsaved_document(path, document) {
+            if let Err(error) = unsaved_copy::keep_unsaved_document(&leaving.path, &leaving.document) {
                 eprintln!("a large file: its unsaved text was not kept: {error}");
             }
         }
+    }
+}
+
+/// A file no screen shows any more, or the app is about to close.
+struct Leaving {
+    path: PathBuf,
+    document: Arc<PagedDocument>,
+    is_deleted: bool,
+}
+
+impl Leaving {
+    fn of(held: &Open) -> Self {
+        Self { path: held.path.clone(), document: Arc::clone(&held.document), is_deleted: held.is_deleted }
+    }
+
+    /// Saves the edits. A file that another program deleted or moved is not
+    /// written back into being: its text goes in a copy beside where it was.
+    fn keep_text(&self) -> Result<(), FileError> {
+        if !self.document.is_edited() {
+            return Ok(());
+        }
+        if self.document.modified_on_disk().is_some() {
+            return saved(&self.document, false).map(drop);
+        }
+        if self.is_deleted { Ok(()) } else { unsaved_copy::keep_unsaved_document(&self.path, &self.document) }
     }
 }
 
@@ -326,13 +351,11 @@ pub fn paged_edit<R: Runtime>(
 /// when `discard` says so. Whether it did.
 #[tauri::command(async)]
 pub fn paged_reload<R: Runtime>(id: u64, discard: bool, window: WebviewWindow<R>, documents: State<'_, PagedDocuments>) -> Result<bool, FileError> {
-    let document = documents.get(id)?;
-    if document.is_edited() && !discard {
-        return Ok(false);
+    let is_taken = documents.get(id)?.reload(discard)?;
+    if is_taken {
+        tell_others(&window, &documents, id);
     }
-    document.reload()?;
-    tell_others(&window, &documents, id);
-    Ok(true)
+    Ok(is_taken)
 }
 
 /// Another program changed the file since it was read or saved here.
@@ -359,8 +382,9 @@ pub fn paged_save<R: Runtime>(
 }
 
 /// One screen lets go of the file. When it was the last, the file is saved
-/// if it has edits, and closed; one no longer on disk is closed without
-/// saving. A file whose save fails stays open with its edits, so the screen that opens it next finds them. Closing
+/// if it has edits, and closed; the edits of one that another program deleted
+/// or moved go in a copy. A file whose save fails stays open with its edits,
+/// so the screen that opens it next finds them. Closing
 /// a file that is not open is not an error: the interface closes on unmount,
 /// and may do so twice.
 #[tauri::command(async)]
@@ -442,6 +466,51 @@ mod tests {
         documents.save_all();
         assert_eq!(std::fs::read_to_string(&path).expect("read"), "theirs\n");
         assert_eq!(std::fs::read_to_string(dir.path().join("Big (unsaved changes).md")).expect("copy"), "more mine\n");
+    }
+
+    fn names(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir).expect("dir").map(|entry| entry.expect("entry").file_name().into_string().expect("name")).collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn the_unsaved_text_of_a_file_moved_by_another_program_is_kept() {
+        for quits in [false, true] {
+            let dir = tempfile::tempdir().expect("dir");
+            let path = dir.path().join("Big.md");
+            std::fs::write(&path, "text\n").expect("write");
+            let documents = PagedDocuments::default();
+            let (id, held) = documents.hold("main", &path).expect("hold");
+            held.edit(0, 0, 0, "more ").expect("edit");
+            std::fs::rename(&path, dir.path().join("Moved.md")).expect("rename");
+            if quits {
+                documents.save_all();
+            } else {
+                documents.close("main", id).expect("close");
+            }
+            assert_eq!(names(dir.path()), ["Big (unsaved changes).md", "Moved.md"]);
+            assert_eq!(std::fs::read_to_string(dir.path().join("Big (unsaved changes).md")).expect("copy"), "more text\n");
+        }
+    }
+
+    #[test]
+    fn a_file_deleted_in_compose_leaves_nothing_behind() {
+        for quits in [false, true] {
+            let dir = tempfile::tempdir().expect("dir");
+            let path = dir.path().join("Big.md");
+            std::fs::write(&path, "text\n").expect("write");
+            let documents = PagedDocuments::default();
+            let (id, held) = documents.hold("main", &path).expect("hold");
+            held.edit(0, 0, 0, "more ").expect("edit");
+            documents.removing(&path, || std::fs::remove_file(&path)).expect("delete");
+            if quits {
+                documents.save_all();
+            } else {
+                documents.close("main", id).expect("close");
+            }
+            assert!(names(dir.path()).is_empty());
+        }
     }
 
     #[test]

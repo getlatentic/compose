@@ -118,6 +118,9 @@ struct State {
     /// The file the pieces' runs are read from: the one opened, until a save
     /// with no edit since replaces it by the one written.
     file: Arc<File>,
+    /// When `file` was last written, as this document knows it: another time
+    /// there means that the text the pieces read is gone.
+    file_modified: Option<SystemTime>,
     pieces: Pieces,
     /// The starts found, as far as the text has been read since the last
     /// edit above that place.
@@ -149,6 +152,10 @@ fn modified(path: &Path) -> Option<SystemTime> {
     std::fs::metadata(path).and_then(|metadata| metadata.modified()).ok()
 }
 
+fn file_modified(file: &File) -> Option<SystemTime> {
+    file.metadata().and_then(|metadata| metadata.modified()).ok()
+}
+
 impl PagedDocument {
     /// Opens `path` without reading it, and starts indexing it on a thread
     /// of its own. Windows can be asked for at once.
@@ -176,8 +183,7 @@ impl PagedDocument {
 
     /// The document has edits that are not on disk.
     pub fn is_edited(&self) -> bool {
-        let state = self.read();
-        state.version != state.saved_version
+        self.read().is_edited()
     }
 
     /// The file on disk is not the one this document last read or wrote.
@@ -200,18 +206,22 @@ impl PagedDocument {
         Ok(done)
     }
 
-    /// Takes the text on disk in the place of this one, edits and all.
-    pub fn reload(&self) -> io::Result<()> {
+    /// Takes the text on disk in the place of this one. Edits not saved stay,
+    /// and the text with them, unless `discard` drops them. Whether it did.
+    pub fn reload(&self, discard: bool) -> io::Result<bool> {
         let path = self.path();
         let file = File::open(&*path)?;
         let metadata = file.metadata()?;
         {
             let mut state = self.write();
+            if state.is_edited() && !discard {
+                return Ok(false);
+            }
             let version = state.version + 1;
             *state = State::of_file(file, metadata.len(), modified(&path), version);
         }
         self.wake_indexing();
-        Ok(())
+        Ok(true)
     }
 
     pub fn progress(&self) -> Progress {
@@ -313,13 +323,11 @@ impl PagedDocument {
     /// Writes the text as it is now to `out`, edits and all, and leaves the file
     /// alone.
     pub fn write_to(&self, out: &mut dyn Write) -> Result<(), SaveError> {
-        let (pieces, file, on_disk) = {
+        let (pieces, file) = {
             let state = self.read();
-            (state.pieces.clone(), Arc::clone(&state.file), state.on_disk)
+            state.check_text()?;
+            (state.pieces.clone(), Arc::clone(&state.file))
         };
-        if file.metadata().and_then(|metadata| metadata.modified()).ok() != on_disk {
-            return Err(SaveError::TextLost);
-        }
         let mut writer = BufWriter::with_capacity(1024 * 1024, out);
         pieces.write_to(&file, &mut writer)?;
         writer.flush()?;
@@ -328,25 +336,33 @@ impl PagedDocument {
 
     fn write_file(&self, over_changes: bool) -> Result<Saved, SaveError> {
         let path = self.path();
-        let (pieces, file, version, on_disk) = {
+        let (file, version) = self.write_out(&path, over_changes)?;
+        Ok(self.wrote(file, version)?)
+    }
+
+    /// Writes the text to `path`. The file it made, and the version it has.
+    pub(crate) fn write_out(&self, path: &Path, over_changes: bool) -> Result<(File, u64), SaveError> {
+        let (pieces, file, version) = {
             let state = self.read();
-            (state.pieces.clone(), Arc::clone(&state.file), state.version, state.on_disk)
+            if !over_changes && modified(path) != state.on_disk {
+                return Err(SaveError::ChangedOnDisk);
+            }
+            state.check_text()?;
+            (state.pieces.clone(), Arc::clone(&state.file), state.version)
         };
-        if !over_changes && modified(&path) != on_disk {
-            return Err(SaveError::ChangedOnDisk);
-        }
-        if file.metadata().and_then(|metadata| metadata.modified()).ok() != on_disk {
-            return Err(SaveError::TextLost);
-        }
-        let beside = beside(&path);
-        let written = write_beside(&pieces, &file, &path, &beside);
+        let beside = beside(path);
+        let written = write_beside(&pieces, &file, path, &beside);
         if written.is_err() {
             // Best effort: the file itself was not touched.
             let _ = std::fs::remove_file(&beside);
         }
         written?;
-        let saved_file = File::open(&*path)?;
-        let metadata = saved_file.metadata()?;
+        Ok((File::open(path)?, version))
+    }
+
+    /// `file` was written, and has the text as it was at `version`.
+    pub(crate) fn wrote(&self, file: File, version: u64) -> io::Result<Saved> {
+        let metadata = file.metadata()?;
         let saved = Saved { size: metadata.len(), modified: metadata.modified()? };
         let mut state = self.write();
         state.on_disk = Some(saved.modified);
@@ -355,7 +371,8 @@ impl PagedDocument {
         // one, the pieces go on reading the file that was replaced: it is
         // there as long as it is held open.
         if state.version == version {
-            state.file = Arc::new(saved_file);
+            state.file = Arc::new(file);
+            state.file_modified = Some(saved.modified);
             state.pieces = Pieces::of_file(saved.size);
         }
         Ok(saved)
@@ -418,6 +435,7 @@ fn write_beside(pieces: &Pieces, file: &File, path: &Path, beside: &Path) -> io:
 impl State {
     fn of_file(file: File, size: u64, on_disk: Option<SystemTime>, version: u64) -> Self {
         Self {
+            file_modified: file_modified(&file),
             file: Arc::new(file),
             pieces: Pieces::of_file(size),
             builder: IndexBuilder::default(),
@@ -427,6 +445,15 @@ impl State {
             saved_version: version,
             on_disk,
         }
+    }
+
+    fn is_edited(&self) -> bool {
+        self.version != self.saved_version
+    }
+
+    /// The text the pieces read is still in the file.
+    fn check_text(&self) -> Result<(), SaveError> {
+        if file_modified(&self.file) == self.file_modified { Ok(()) } else { Err(SaveError::TextLost) }
     }
 
     fn read_bytes(&self, from: u64, to: u64) -> io::Result<Vec<u8>> {

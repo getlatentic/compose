@@ -162,6 +162,13 @@ fn run(seed: u64, from: &[&str], fragments: usize, edits: usize) {
                 document.save().expect("save");
                 assert!(std::fs::read_to_string(file.path()).expect("read") == text, "step {step}: the saved file");
             }
+            3 => {
+                let (written, version) = document.write_out(file.path(), false).expect("write");
+                assert!(std::fs::read_to_string(file.path()).expect("read") == text, "step {step}: the written file");
+                edit_at_random(&document, &mut text, &mut random, from);
+                document.wrote(written, version).expect("wrote");
+                assert!(document.is_edited(), "step {step}");
+            }
             _ => {}
         }
     }
