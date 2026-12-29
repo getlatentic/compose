@@ -85,7 +85,7 @@ function SaveStatus({ save, onKeepMine, onReload }: { save: SaveState; onKeepMin
   if (save.status === "conflict") {
     return (
       <p className="large-document__status large-document__status--alert" role="alert">
-        Another program changed this file. Your edits are not saved.
+        {save.error ? `Not saved: ${save.error}.` : "Another program changed this file. Your edits are not saved."}
         <button type="button" className="large-document__action" onClick={onKeepMine}>
           Keep my version
         </button>

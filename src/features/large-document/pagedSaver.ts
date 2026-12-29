@@ -6,8 +6,8 @@ export type SaveState =
   | { status: "edited" }
   | { status: "saving" }
   /** Another program changed the file: nothing is written until the user
-   *  says which text to keep. */
-  | { status: "conflict" }
+   *  says which text to keep. `error`: why their answer was not done. */
+  | { status: "conflict"; error?: string }
   | { status: "failed"; message: string };
 
 export interface PagedSaverOptions {
@@ -33,6 +33,8 @@ export interface PagedSaver {
   isAsking(): boolean;
   /** The text was read again. */
   readAgain(text: TextReadAgain): void;
+  /** Another window settled which text to keep: it is the one read again. */
+  settledElsewhere(text: TextReadAgain): void;
   /** No edit is waiting to be written. */
   isClean(): boolean;
   dispose(): void;
@@ -41,8 +43,6 @@ export interface PagedSaver {
 export interface TextReadAgain {
   /** The file on disk has all of it. */
   isSaved: boolean;
-  /** The user has still to say which text to keep. */
-  isAsking?: boolean;
   /** What to say of an edit that was not made. */
   refused?: SaveState;
 }
@@ -77,8 +77,12 @@ export function createPagedSaver({ sent, save, delayMs, onState }: PagedSaverOpt
       onState(edits ? { status: "edited" } : { status: "saved" });
     } catch (error) {
       edits = true;
-      conflict = error instanceof FileConflictError;
-      onState(conflict ? { status: "conflict" } : { status: "failed", message: error instanceof Error ? error.message : "Could not save the file" });
+      const isConflict = error instanceof FileConflictError;
+      const message = error instanceof Error ? error.message : "Could not save the file";
+      // Asked still when their answer could not be done.
+      conflict ||= isConflict;
+      if (!conflict) onState({ status: "failed", message });
+      else onState(isConflict ? { status: "conflict" } : { status: "conflict", error: message });
     }
   }
 
@@ -100,6 +104,17 @@ export function createPagedSaver({ sent, save, delayMs, onState }: PagedSaverOpt
     timer = setTimeout(() => void written(false), delayMs);
   }
 
+  function readAgain({ isSaved, refused }: TextReadAgain): void {
+    stopTimer();
+    edits = false;
+    if (isSaved) conflict = false;
+    if (conflict) return;
+    // The window whose edit came first writes it.
+    if (refused) onState(refused);
+    else if (isSaved) onState({ status: "saved" });
+    else edited();
+  }
+
   return {
     edited,
     async saveNow() {
@@ -113,15 +128,12 @@ export function createPagedSaver({ sent, save, delayMs, onState }: PagedSaverOpt
       onState({ status: "conflict" });
     },
     isAsking: () => conflict,
-    readAgain({ isSaved, isAsking = false, refused }) {
-      stopTimer();
-      edits = false;
-      conflict = isAsking;
-      if (conflict) return;
-      // The window whose edit came first writes it.
-      if (refused) onState(refused);
-      else if (isSaved) onState({ status: "saved" });
-      else edited();
+    readAgain,
+    settledElsewhere(text) {
+      conflict = false;
+      // Typed since it was read again.
+      if (edits) edited();
+      else readAgain(text);
     },
     isClean: () => !edits && writing === null,
     dispose: stopTimer,
