@@ -78,13 +78,10 @@ export function applyNavEntry(get: WorkspaceStoreGet, entry: NavEntry) {
       void get().selectLooseFile(entry.id);
       return;
     }
-    if (get().activeWorkspaceId !== entry.workspaceId) {
-      get().switchWorkspace(entry.workspaceId);
-    }
     if (entry.kind === "file") {
-      void get().selectFile(entry.id);
+      void get().selectFile(entry.id, entry.workspaceId);
     } else {
-      void get().openConversation(entry.id);
+      void get().openConversation(entry.id, entry.workspaceId);
     }
   } finally {
     suppressNavPush = false;

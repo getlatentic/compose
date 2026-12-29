@@ -7,6 +7,7 @@ function payloadFor(overrides: Record<string, unknown> = {}) {
   return {
     workspaces: {
       activeWorkspaceId: WORKSPACE_ID,
+      shownWorkspaceIds: [WORKSPACE_ID],
       onboarding: { completedAt: 1700000000000 },
       workspaces: [
         {
@@ -17,9 +18,15 @@ function payloadFor(overrides: Record<string, unknown> = {}) {
         },
       ],
     },
-    files: [
-      { relativePath: "note.md", lastModifiedMs: 10, sizeBytes: 6 },
-      { relativePath: "other.md", lastModifiedMs: 20, sizeBytes: 7 },
+    trees: [
+      {
+        workspaceId: WORKSPACE_ID,
+        files: [
+          { relativePath: "note.md", lastModifiedMs: 10, sizeBytes: 6 },
+          { relativePath: "other.md", lastModifiedMs: 20, sizeBytes: 7 },
+        ],
+        folders: [],
+      },
     ],
     activeFile: {
       workspaceId: WORKSPACE_ID,

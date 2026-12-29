@@ -375,6 +375,8 @@ export interface OnboardingState {
 
 export interface WorkspaceListResult {
   activeWorkspaceId: string | null;
+  /** The folders this window shows, the active one among them. */
+  shownWorkspaceIds: string[];
   onboarding: OnboardingState;
   workspaces: WorkspaceRecord[];
 }

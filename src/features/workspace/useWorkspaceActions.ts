@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import {
+  addFolderToWindow,
   addWorkspace,
   canUseNativeFolderPicker,
   removeWorkspace,
@@ -45,6 +46,8 @@ export interface WorkspaceActions {
   /** Open the OS folder picker (desktop) or import a folder (browser), then
    * activate the resulting workspace. */
   openFolder: () => Promise<void>;
+  /** Picks a folder and shows it beside those here. */
+  addFolder: () => Promise<void>;
   /** Browser-only: open the bundled sample workspace. */
   openSample: () => Promise<void>;
   /** Activate an already-known workspace by id. */
@@ -129,6 +132,16 @@ export function useWorkspaceActions(): WorkspaceActions {
     await openPath(`/${imported.folderName}`, imported.files);
   }
 
+  async function addFolder() {
+    const path = await selectWorkspaceFolder();
+    if (!path) return;
+    try {
+      hydrateWorkspaces(await addFolderToWindow(path));
+    } catch (caught) {
+      showErrorToast(errorMessage(caught, "Could not add the folder"));
+    }
+  }
+
   async function openSample() {
     setError(null);
     await openPath(browserPreviewWorkspacePath);
@@ -182,6 +195,7 @@ export function useWorkspaceActions(): WorkspaceActions {
     error,
     canOpenNativeFolder: canUseNativeFolderPicker(),
     openFolder,
+    addFolder,
     openSample,
     openWorkspace,
     openInWindow,

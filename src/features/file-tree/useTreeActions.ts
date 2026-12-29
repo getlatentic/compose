@@ -7,9 +7,17 @@ import { useTextPrompt } from "../dialogs/TextPromptProvider";
 import { deleteFolderMessage } from "./deleteFolderMessage";
 
 interface TreeActionsInput {
-  readonly workspaceRoot: string;
-  readonly toggleFolder: (path: string) => void;
-  readonly onSelectFile: (relativePath: string) => void;
+  readonly toggleFolder: (path: string, folderId: string) => void;
+  readonly onSelectFile: (relativePath: string, folderId: string) => void;
+}
+
+const isActive = (folderId: string) => useWorkspaceStore.getState().activeWorkspaceId === folderId;
+
+/** Where a path of a shown folder is on disk. */
+function onDisk(relativePath: string, folderId: string): string {
+  const root = useWorkspaceStore.getState().workspaces.find((item) => item.id === folderId)?.path;
+  if (!root) return relativePath;
+  return relativePath ? `${root.replace(/\/+$/, "")}/${relativePath}` : root;
 }
 
 /**
@@ -18,7 +26,7 @@ interface TreeActionsInput {
  * keep the folder a plain "New note" lands in following the selection. Each
  * is stable, so the memoised rows do not re-render because of them.
  */
-export function useTreeActions({ workspaceRoot, toggleFolder, onSelectFile }: TreeActionsInput) {
+export function useTreeActions({ toggleFolder, onSelectFile }: TreeActionsInput) {
   const promptText = useTextPrompt();
   const setNewNoteDir = useWorkspaceStore((state) => state.setNewNoteDir);
   const createNote = useWorkspaceStore((state) => state.createNote);
@@ -26,47 +34,42 @@ export function useTreeActions({ workspaceRoot, toggleFolder, onSelectFile }: Tr
   const deleteFolder = useWorkspaceStore((state) => state.deleteFolder);
   const confirm = useConfirm();
 
-  // File-row actions needing the absolute path (workspace root + relative path).
-  const absPath = useCallback(
-    (relativePath: string) =>
-      workspaceRoot ? `${workspaceRoot.replace(/\/+$/, "")}/${relativePath}` : relativePath,
-    [workspaceRoot],
-  );
   const copyPath = useCallback(
-    (relativePath: string) => void navigator.clipboard?.writeText(absPath(relativePath)),
-    [absPath],
+    (relativePath: string, folderId: string) => void navigator.clipboard?.writeText(onDisk(relativePath, folderId)),
+    [],
   );
   const revealInFinder = useCallback(
-    (relativePath: string) => {
+    (relativePath: string, folderId: string) => {
       void import("@tauri-apps/plugin-opener")
-        .then(({ revealItemInDir }) => revealItemInDir(absPath(relativePath)))
+        .then(({ revealItemInDir }) => revealItemInDir(onDisk(relativePath, folderId)))
         .catch(() => {});
     },
-    [absPath],
+    [],
   );
 
   // Clicking a folder both toggles it and marks it as the new-note target;
   // clicking a file targets its parent folder — so the highlighted target
   // always tracks where the user is, and gives a way back to the root (open a
-  // root-level note). Stable so the memoised rows don't churn.
+  // root-level note). New notes go in the active folder, so one of another is
+  // only opened. Stable so the memoised rows don't churn.
   const activateFolder = useCallback(
-    (path: string) => {
-      toggleFolder(path);
-      setNewNoteDir(path);
+    (path: string, folderId: string) => {
+      toggleFolder(path, folderId);
+      if (isActive(folderId)) setNewNoteDir(path);
     },
     [toggleFolder, setNewNoteDir],
   );
   const newNoteHere = useCallback(
-    (path: string) => {
-      setNewNoteDir(path);
-      void createNote({ dir: path });
+    (path: string, folderId: string) => {
+      if (isActive(folderId)) setNewNoteDir(path);
+      void createNote({ dir: path, workspaceId: folderId });
     },
     [setNewNoteDir, createNote],
   );
   // "New folder here" creates a real empty directory. `path === ""` makes a
   // top-level folder.
   const newFolderHere = useCallback(
-    (path: string) => {
+    (path: string, folderId: string) => {
       void (async () => {
         const name = await promptText({
           title: "New folder",
@@ -78,16 +81,15 @@ export function useTreeActions({ workspaceRoot, toggleFolder, onSelectFile }: Tr
           return;
         }
         const dir = path ? `${path}/${trimmed}` : trimmed;
-        await createFolder(dir);
+        await createFolder(dir, folderId);
       })();
     },
     [promptText, createFolder],
   );
   const handleDeleteFolder = useCallback(
-    (path: string) => {
+    (path: string, folderId: string) => {
       void (async () => {
-        const state = useWorkspaceStore.getState();
-        const ws = state.workspaces.find((item) => item.id === state.activeWorkspaceId);
+        const ws = useWorkspaceStore.getState().workspaces.find((item) => item.id === folderId);
         const notes = ws
           ? ws.files.filter(
               (entry) => entry.relativePath === path || entry.relativePath.startsWith(`${path}/`),
@@ -101,15 +103,15 @@ export function useTreeActions({ workspaceRoot, toggleFolder, onSelectFile }: Tr
           danger: true,
         });
         if (confirmed) {
-          await deleteFolder(path);
+          await deleteFolder(path, folderId);
         }
       })();
     },
     [confirm, deleteFolder],
   );
   const selectFileTrackingDir = useCallback(
-    (relativePath: string) => {
-      onSelectFile(relativePath);
+    (relativePath: string, folderId: string) => {
+      onSelectFile(relativePath, folderId);
       const slash = relativePath.lastIndexOf("/");
       setNewNoteDir(slash >= 0 ? relativePath.slice(0, slash) : "");
     },

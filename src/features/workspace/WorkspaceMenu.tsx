@@ -12,7 +12,7 @@ import { useAnchoredPopover } from "../shared/useAnchoredPopover";
  * The trigger shows the active folder; the dropdown lists recent workspaces one
  * row each (folder + name + home-relative path), marks the active one with a
  * checkmark + accent bar, reveals the others' "new window" and remove (✕)
- * buttons on hover, and offers "Open a folder…" and "Open in New Window". All open logic lives in {@link useWorkspaceActions}, shared
+ * buttons on hover, and offers "Open a folder…", "Add a folder to this window…" and "Open in New Window". All open logic lives in {@link useWorkspaceActions}, shared
  * with the no-workspace welcome card.
  *
  * A hand-rolled popover (not Carbon's `OverflowMenu`) so each row can compose an
@@ -26,12 +26,16 @@ export interface WorkspaceMenuItem {
   name: string;
   /** Absolute path; rendered home-relative via {@link tildePath}. */
   path: string;
+  /** Whether this window shows it. */
   isActive: boolean;
 }
 
 export interface WorkspaceMenuViewProps {
+  /** The names of the folders shown here, and where they are. */
   activeName: string;
   activePath?: string;
+  /** The folder of the note the user is in. */
+  activeId?: string;
   items: WorkspaceMenuItem[];
   /** Browser preview only: offer the bundled sample workspace. */
   showSample: boolean;
@@ -40,6 +44,8 @@ export interface WorkspaceMenuViewProps {
   onOpenInNewWindow?: (id: string) => void;
   onRemove: (id: string) => void;
   onOpenFolder: () => void;
+  /** Shows another folder beside those here. Absent where there is none, or no windows. */
+  onAddFolder?: () => void;
   onOpenSample: () => void;
 }
 
@@ -48,12 +54,14 @@ const ROW = ".ws-item__open";
 export function WorkspaceMenuView({
   activeName,
   activePath,
+  activeId,
   items,
   showSample,
   onOpenWorkspace,
   onOpenInNewWindow,
   onRemove,
   onOpenFolder,
+  onAddFolder,
   onOpenSample,
 }: WorkspaceMenuViewProps) {
   const { open, setOpen, coords, triggerRef, popoverRef } = useAnchoredPopover<
@@ -88,7 +96,10 @@ export function WorkspaceMenuView({
     onOpenInNewWindow?.(id);
   }
 
-  const active = items.find((item) => item.isActive);
+  function pick(run: () => void) {
+    setOpen(false);
+    run();
+  }
 
   return (
     <div className="workspace-switcher">
@@ -145,7 +156,8 @@ export function WorkspaceMenuView({
                   <Add size={16} className="ws-item__icon" aria-hidden />
                   <span className="ws-item__name">Open a folder…</span>
                 </button>
-                {active && onOpenInNewWindow ? <NewWindowItem id={active.id} onOpen={openInNewWindow} /> : null}
+                {onAddFolder ? <AddFolderItem onPick={pick} onAdd={onAddFolder} /> : null}
+                {activeId && onOpenInNewWindow ? <NewWindowItem id={activeId} onOpen={openInNewWindow} /> : null}
                 {showSample ? (
                   <button
                     type="button"
@@ -187,7 +199,7 @@ function WorkspaceRow({ item, onOpen, onOpenInNewWindow, onRemove }: WorkspaceRo
         <Folder size={16} className="ws-item__icon" aria-hidden />
         <span className="ws-item__name truncate">{name}</span>
         <span className="ws-item__path truncate">{tildePath(path)}</span>
-        {isActive ? <Checkmark size={16} className="ws-item__check" aria-label="Current workspace" /> : null}
+        {isActive ? <Checkmark size={16} className="ws-item__check" aria-label="In this window" /> : null}
       </button>
       {isActive ? null : (
         <div className="ws-item__buttons">
@@ -211,7 +223,18 @@ function WorkspaceRow({ item, onOpen, onOpenInNewWindow, onRemove }: WorkspaceRo
   );
 }
 
-/** The folder shown here, in a window of its own. */
+/** Another folder, beside those shown here. */
+function AddFolderItem({ onPick, onAdd }: { onPick: (run: () => void) => void; onAdd: () => void }) {
+  const add = useCallback(() => onPick(onAdd), [onPick, onAdd]);
+  return (
+    <button type="button" role="menuitem" className="ws-item__open ws-item__action" onClick={add}>
+      <Add size={16} className="ws-item__icon" aria-hidden />
+      <span className="ws-item__name">Add a folder to this window…</span>
+    </button>
+  );
+}
+
+/** The folder of the note the user is in, in a window of its own. */
 function NewWindowItem({ id, onOpen }: { id: string; onOpen: (id: string) => void }) {
   const open = useCallback(() => onOpen(id), [id, onOpen]);
   return (
@@ -223,29 +246,32 @@ function NewWindowItem({ id, onOpen }: { id: string; onOpen: (id: string) => voi
 }
 
 function WorkspaceMenuInner() {
-  const { recent, openFolder, openSample, openWorkspace, openInWindow, removeRecent, canOpenNativeFolder } =
+  const { recent, openFolder, addFolder, openSample, openWorkspace, openInWindow, removeRecent, canOpenNativeFolder } =
     useWorkspaceActions();
   // Narrow selector: just the active id (a workspace switch, not a note edit,
   // re-renders the switcher). Name/path come from `recent`, already subscribed.
   const activeWorkspaceId = useWorkspaceStore((state) => state.activeWorkspaceId);
-  const active = recent.find((record) => record.id === activeWorkspaceId);
+  const folderIds = useWorkspaceStore((state) => state.folderIds);
+  const shown = folderIds.flatMap((id) => recent.find((record) => record.id === id) ?? []);
   const items = recent.slice(0, 8).map((record) => ({
     id: record.id,
     name: record.name,
     path: record.path,
-    isActive: record.id === activeWorkspaceId,
+    isActive: folderIds.includes(record.id),
   }));
 
   return (
     <WorkspaceMenuView
-      activeName={active?.name ?? "No folder open"}
-      activePath={active?.path}
+      activeName={shown.map(({ name }) => name).join(", ") || "No folder open"}
+      activePath={shown.map(({ path }) => path).join("\n") || undefined}
+      activeId={activeWorkspaceId ?? undefined}
       items={items}
       showSample={!canOpenNativeFolder}
       onOpenWorkspace={openWorkspace}
       onOpenInNewWindow={canOpenNativeFolder ? openInWindow : undefined}
       onRemove={removeRecent}
       onOpenFolder={() => void openFolder()}
+      onAddFolder={canOpenNativeFolder && shown.length > 0 ? () => void addFolder() : undefined}
       onOpenSample={() => void openSample()}
     />
   );

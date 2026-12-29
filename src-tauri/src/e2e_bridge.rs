@@ -63,6 +63,8 @@ bridge_commands![
     crate::workspace::workspace_status,
     crate::workspace::commands::workspace_switch,
     crate::main_windows::window_folders_elsewhere,
+    crate::workspace::commands::window_add_folder,
+    crate::workspace::commands::window_remove_folder,
     crate::conversations::conversation_archive,
     crate::conversations::conversation_check_deletable,
     crate::conversations::conversation_read,
@@ -270,8 +272,8 @@ fn window(app: &App<MockRuntime>, label: &str) -> Result<WebviewWindow<MockRunti
     if let Some(open) = app.get_webview_window(label) {
         return Ok(open);
     }
-    let active = app.state::<WorkspaceRegistry>().list()?.active_workspace_id;
-    open_window(app, label, active.map_or(Shown::LastUsed, Shown::Folder))
+    let used_last = app.state::<WorkspaceRegistry>().used_last();
+    open_window(app, label, used_last.map_or(Shown::LastUsed, Shown::Folders))
 }
 
 fn open_window(app: &App<MockRuntime>, label: &str, shown: Shown) -> Result<WebviewWindow<MockRuntime>, String> {

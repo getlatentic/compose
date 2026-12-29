@@ -9,7 +9,7 @@ use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewWi
 
 use crate::launch_window::{self, Place};
 use crate::main_windows::{self, MainWindows, Shown, FIRST_LABEL};
-use crate::workspace::WorkspaceRegistry;
+use crate::workspace::{WindowFolders, WorkspaceRegistry};
 use crate::{app_identity, boot_payload};
 
 /// How far a new window is from the corner of the one it opens over.
@@ -24,41 +24,37 @@ pub fn open_at_launch(app: &AppHandle, boot_script: String) {
     }
 }
 
-/// Once the registry is read: the first window has its folder, and the other
+/// Once the registry is read: the first window has its folders, and the other
 /// windows of the last run open behind it. After a login launch there is no
 /// first window yet, and they wait for it.
 pub fn open_the_others(app: &AppHandle) {
     let Some(first) = app.get_webview_window(FIRST_LABEL) else { return };
-    let Some(active) = active_folder(app) else { return };
-    let others = others_of_the_last_run(app, &active);
-    app.state::<MainWindows>().shows(FIRST_LABEL, &active);
-    main_windows::name_after_folder(&first, &active);
+    let Some(used_last) = app.state::<WorkspaceRegistry>().used_last() else { return };
+    let others = others_of_the_last_run(app, &used_last);
+    main_windows::name_after_folders(&first, &used_last);
+    app.state::<MainWindows>().shows(FIRST_LABEL, used_last);
     let app = app.clone();
     std::thread::spawn(move || open_behind(&app, others));
 }
 
-/// The folders of the last run's windows but the front one, which shows `front`.
+/// What the last run's windows showed, but the front one, which shows `front`.
 /// None once they were opened.
-fn others_of_the_last_run(app: &AppHandle, front: &str) -> Vec<String> {
+fn others_of_the_last_run(app: &AppHandle, front: &WindowFolders) -> Vec<WindowFolders> {
     if !app.state::<MainWindows>().begins_to_restore() {
         return Vec::new();
     }
-    let mut folders = app.state::<WorkspaceRegistry>().open_windows();
-    if let Some(at) = folders.iter().rposition(|id| id == front) {
-        folders.remove(at);
+    let mut windows = app.state::<WorkspaceRegistry>().windows();
+    if let Some(at) = windows.iter().rposition(|folders| folders == front) {
+        windows.remove(at);
     }
-    folders
+    windows
 }
 
 /// From the front one back: each opens behind those already there.
-fn open_behind(app: &AppHandle, folders: Vec<String>) {
-    for workspace_id in folders.into_iter().rev() {
-        open(app, Shown::Folder(workspace_id), Place::Behind);
+fn open_behind(app: &AppHandle, windows: Vec<WindowFolders>) {
+    for folders in windows.into_iter().rev() {
+        open(app, Shown::Folders(folders), Place::Behind);
     }
-}
-
-fn active_folder(app: &AppHandle) -> Option<String> {
-    app.state::<WorkspaceRegistry>().list().ok()?.active_workspace_id
 }
 
 /// Bring the window used last forward, or make one if there is none. One still on
@@ -74,13 +70,13 @@ pub fn ensure(app: &AppHandle) {
     let app = app.clone();
     // Off the main thread, as the folder may be a cold iCloud one.
     std::thread::spawn(move || {
-        let active = active_folder(&app);
-        if let Some(id) = &active {
-            app.state::<MainWindows>().shows(&label, id);
+        let used_last = app.state::<WorkspaceRegistry>().used_last();
+        if let Some(folders) = &used_last {
+            app.state::<MainWindows>().shows(&label, folders.clone());
         }
         // Read before this window is counted as all there is.
-        let others = active.as_deref().map(|id| others_of_the_last_run(&app, id)).unwrap_or_default();
-        open_as(&app, &label, None, active.map_or(Shown::LastUsed, Shown::Folder), Place::InFront);
+        let others = used_last.as_ref().map(|folders| others_of_the_last_run(&app, folders)).unwrap_or_default();
+        open_as(&app, &label, None, used_last.map_or(Shown::LastUsed, Shown::Folders), Place::InFront);
         open_behind(&app, others);
     });
 }
@@ -118,7 +114,7 @@ pub fn open_another(app: &AppHandle) {
 #[tauri::command(async)]
 pub fn window_open(workspace_id: String, app: AppHandle) -> Result<(), String> {
     app.state::<WorkspaceRegistry>().mark_opened(&workspace_id)?;
-    open(&app, Shown::Folder(workspace_id), Place::InFront);
+    open(&app, Shown::only(&workspace_id), Place::InFront);
     Ok(())
 }
 
@@ -147,7 +143,7 @@ fn build(
 ) -> tauri::Result<()> {
     let window = make(app, label, over, place, boot_script).inspect_err(|_| app.state::<MainWindows>().closed(label))?;
     match app.state::<MainWindows>().shown_in(label) {
-        Some(Shown::Folder(id)) => main_windows::name_after_folder(&window, &id),
+        Some(Shown::Folders(folders)) => main_windows::name_after_folders(&window, &folders),
         Some(Shown::Choosing) => window.set_title("Choose a Folder")?,
         Some(Shown::LastUsed) | None => {}
     }

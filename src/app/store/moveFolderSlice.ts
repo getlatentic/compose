@@ -3,6 +3,7 @@ import { showErrorToast } from "../../features/toast/toastStore";
 import { saveLargeDocuments } from "../../lib/editor/largeDocumentSaves";
 import { moveFolder as moveFolderIpc } from "../../lib/ipc/filesClient";
 import { persistComments } from "./commentSaves";
+import { folderFor } from "./internals";
 import { followMove } from "./moves";
 import { asOwnWork } from "./ownWork";
 
@@ -15,8 +16,8 @@ export const createMoveFolderSlice = (
   set: WorkspaceStoreSet,
   get: WorkspaceStoreGet,
 ): Pick<WorkspaceState, "moveFolder"> => ({
-  moveFolder: async (folderPath, intoFolder) => {
-    const workspace = get().activeWorkspace();
+  moveFolder: async (folderPath, intoFolder, workspaceId) => {
+    const workspace = folderFor(get, workspaceId);
     if (!workspace) {
       return;
     }

@@ -25,7 +25,7 @@ const heard = (kind: "created" | "removed", relativePath: string) =>
 describe("typing just before the note leaves the editor", () => {
   const other = () => [{ id: "other", name: "other", path: "/tmp/other", openFiles: ["a.md"], activeFile: "a.md" }];
   const hydrate = (records: object[]) =>
-    store().hydrateWorkspaces({ activeWorkspaceId: "other", onboarding: store().onboarding, workspaces: records as never });
+    store().hydrateWorkspaces({ activeWorkspaceId: "other", shownWorkspaceIds: ["other"], onboarding: store().onboarding, workspaces: records as never });
 
   it.each([
     ["another tab is selected", () => store().selectFile("b.md")],

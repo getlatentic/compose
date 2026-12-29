@@ -80,6 +80,8 @@ vi.mock("../lib/ipc/harnessSetupClient", () => ({
   harnessCredentialStatus: vi.fn(async () => ({ configured: false })),
 }));
 
+const loadShownFolder = () => useWorkspaceStore.getState().loadWorkspaceFiles(useWorkspaceStore.getState().folderIds[0]);
+
 describe("workspace store", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -121,7 +123,7 @@ describe("workspace store", () => {
     useWorkspaceStore.getState().addWorkspace("/tmp/vault");
     // Attempt 1 fails and schedules a retry — the workspace stays "loading"
     // (recovering), never a false "failed" or empty "ready".
-    await useWorkspaceStore.getState().loadActiveWorkspaceFiles();
+    await loadShownFolder();
     expect(useWorkspaceStore.getState().activeWorkspace()?.scanState).toBe("loading");
 
     await vi.runAllTimersAsync(); // the backoff retry fires and succeeds
@@ -147,7 +149,7 @@ describe("workspace store", () => {
       workspaces: state.workspaces.map((ws) => ({ ...ws, comments: existing })),
     }));
 
-    await useWorkspaceStore.getState().loadActiveWorkspaceFiles();
+    await loadShownFolder();
 
     const ws = useWorkspaceStore.getState().activeWorkspace();
     expect(ws?.scanState).toBe("ready");
@@ -162,7 +164,7 @@ describe("workspace store", () => {
     useWorkspaceStore.setState((state) => ({
       workspaces: state.workspaces.map((ws) => (ws.id === id ? { ...ws, chatThread: { ...ws.chatThread, conversationId: "mine", runState: "streaming" } } : ws)),
     }));
-    await useWorkspaceStore.getState().loadActiveWorkspaceFiles();
+    await loadShownFolder();
     expect(useWorkspaceStore.getState().activeWorkspace()?.chatThread).toMatchObject({ conversationId: "mine", runState: "streaming" });
   });
 
@@ -199,7 +201,7 @@ describe("workspace store", () => {
     vi.mocked(scanWorkspace).mockRejectedValue(new Error("root unreadable"));
 
     useWorkspaceStore.getState().addWorkspace("/tmp/vault");
-    await useWorkspaceStore.getState().loadActiveWorkspaceFiles();
+    await loadShownFolder();
     await vi.runAllTimersAsync();
 
     expect(useWorkspaceStore.getState().activeWorkspace()?.scanState).toBe("failed");
@@ -569,7 +571,7 @@ describe("workspace store", () => {
   });
 
   describe("workspace switch persistence", () => {
-    it("persists the active workspace on the backend so the next launch restores it", () => {
+    it("persists the active workspace on the backend so the next launch restores it", async () => {
       const first = useWorkspaceStore.getState().addWorkspace("/tmp/first");
       const second = useWorkspaceStore.getState().addWorkspace("/tmp/second");
       // addWorkspace activates the most-recently-added one.
@@ -581,7 +583,7 @@ describe("workspace store", () => {
       // workspace_switch is the only backend command that writes
       // active_workspace_id; mark_opened would only bump last_opened_at and the
       // wrong workspace would be restored on the next boot.
-      expect(switchWorkspaceIpc).toHaveBeenCalledWith(first);
+      await vi.waitFor(() => expect(switchWorkspaceIpc).toHaveBeenCalledWith(first));
     });
 
     it("ignores a switch to an unknown workspace", () => {

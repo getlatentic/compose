@@ -1,12 +1,12 @@
-//! What a window asks of the folders the user has. Each window shows a folder of
-//! its own, which its list has as the active one.
+//! What a window asks of the folders the user has. Each window shows folders of
+//! its own, which its list has as the shown ones.
 
-use tauri::{Runtime, State, WebviewWindow};
+use tauri::{Manager, Runtime, State, WebviewWindow};
 
-use super::{WorkspaceList, WorkspaceRegistry};
-use crate::main_windows::{list_for, show_folder, tell_others, MainWindows, News};
+use super::{WindowFolders, WorkspaceList, WorkspaceRegistry};
+use crate::main_windows::{list_for, show_folders, tell_others, MainWindows, News};
 
-/// Adds the folder, unless it is there, and shows it in this window.
+/// Adds the folder to the list, unless it is there, and goes to it in this window.
 #[tauri::command(async)]
 pub fn workspace_add<R: Runtime>(
     path: String,
@@ -14,11 +14,18 @@ pub fn workspace_add<R: Runtime>(
     registry: State<'_, WorkspaceRegistry>,
 ) -> Result<WorkspaceList, String> {
     let list = registry.add(path)?;
-    if let Some(added) = &list.active_workspace_id {
-        show_folder(&window, added);
-    }
-    tell_others(&window, News::Folders);
-    Ok(list_for(&window, list))
+    Ok(go_to_active(&window, list, WindowFolders::switch_to))
+}
+
+/// Adds the folder to the list, unless it is there, and to those this window shows.
+#[tauri::command(async)]
+pub fn window_add_folder<R: Runtime>(
+    path: String,
+    window: WebviewWindow<R>,
+    registry: State<'_, WorkspaceRegistry>,
+) -> Result<WorkspaceList, String> {
+    let list = registry.add(path)?;
+    Ok(go_to_active(&window, list, WindowFolders::add))
 }
 
 #[tauri::command(async)]
@@ -42,13 +49,31 @@ pub fn workspace_remove<R: Runtime>(
         return Err("This folder is open in another window. Close that window first.".to_owned());
     }
     let list = registry.remove(workspace_id.clone())?;
-    if windows.folder_of(window.label()) == Some(workspace_id) {
-        if let Some(next) = &list.active_workspace_id {
-            show_folder(&window, next);
+    if let Some(shown) = windows.folders_of(window.label()).filter(|folders| folders.shown().contains(&workspace_id)) {
+        let left = shown.keeping(|id| id != workspace_id);
+        if let Some(folders) = left.or_else(|| list.active_workspace_id.as_deref().map(WindowFolders::only)) {
+            show_folders(&window, folders);
         }
     }
     tell_others(&window, News::Folders);
     Ok(list_for(&window, list))
+}
+
+/// Takes the folder out of this window. It stays on the list, and the only one
+/// shown stays in the window.
+#[tauri::command(async)]
+pub fn window_remove_folder<R: Runtime>(
+    workspace_id: String,
+    window: WebviewWindow<R>,
+    registry: State<'_, WorkspaceRegistry>,
+    windows: State<'_, MainWindows>,
+) -> Result<WorkspaceList, String> {
+    let shown = windows.folders_of(window.label());
+    if let Some(left) = shown.and_then(|folders| folders.keeping(|id| id != workspace_id)) {
+        show_folders(&window, left);
+        tell_others(&window, News::Folders);
+    }
+    Ok(list_for(&window, registry.list()?))
 }
 
 #[tauri::command(async)]
@@ -57,8 +82,22 @@ pub fn workspace_switch<R: Runtime>(
     window: WebviewWindow<R>,
     registry: State<'_, WorkspaceRegistry>,
 ) -> Result<WorkspaceList, String> {
-    let list = registry.switch(workspace_id.clone())?;
-    show_folder(&window, &workspace_id);
-    tell_others(&window, News::Folders);
-    Ok(list_for(&window, list))
+    let list = registry.switch(workspace_id)?;
+    Ok(go_to_active(&window, list, WindowFolders::switch_to))
+}
+
+/// `window` shows the active folder of `list`, as `go` has it among the others.
+fn go_to_active<R: Runtime>(
+    window: &WebviewWindow<R>,
+    list: WorkspaceList,
+    go: fn(&mut WindowFolders, &str),
+) -> WorkspaceList {
+    if let Some(active) = &list.active_workspace_id {
+        let shown = window.state::<MainWindows>().folders_of(window.label());
+        let mut folders = shown.unwrap_or_else(|| WindowFolders::only(active));
+        go(&mut folders, active);
+        show_folders(window, folders);
+    }
+    tell_others(window, News::Folders);
+    list_for(window, list)
 }

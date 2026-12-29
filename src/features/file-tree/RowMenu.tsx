@@ -3,23 +3,34 @@ import { Fragment, useCallback, useMemo, useRef, useState, type MouseEvent } fro
 
 import { canShowNativeMenu, showNativeMenu, type MenuAction } from "../../lib/runtime/nativeMenu";
 
-export type RowKind = "file" | "folder";
+/** A note, a folder in the tree, or the name of a folder the window shows. */
+export type RowKind = "file" | "folder" | "name";
 
-/** What a row's right-click can do, each given the row's path. */
+/** What a row's right-click can do, each given the row's path and the shown folder it is in. */
 export interface RowMenuHandlers {
-  readonly rename: (path: string) => void;
-  readonly duplicate: (path: string) => void;
-  readonly copyPath: (path: string) => void;
-  readonly reveal: (path: string) => void;
-  readonly deleteFile: (path: string) => void;
-  readonly newNoteHere: (path: string) => void;
-  readonly newFolderHere: (path: string) => void;
-  readonly deleteFolder: (path: string) => void;
+  readonly rename: (path: string, folderId: string) => void;
+  readonly duplicate: (path: string, folderId: string) => void;
+  readonly copyPath: (path: string, folderId: string) => void;
+  readonly reveal: (path: string, folderId: string) => void;
+  readonly deleteFile: (path: string, folderId: string) => void;
+  readonly newNoteHere: (path: string, folderId: string) => void;
+  readonly newFolderHere: (path: string, folderId: string) => void;
+  readonly deleteFolder: (path: string, folderId: string) => void;
+  readonly removeFromWindow: (path: string, folderId: string) => void;
 }
 
 /** The menu for one row, as the native and the HTML menu both draw it. */
-export function rowMenuActions(kind: RowKind, path: string, handlers: RowMenuHandlers): MenuAction[] {
-  const on = (handler: (path: string) => void) => () => handler(path);
+export function rowMenuActions(kind: RowKind, path: string, folderId: string, handlers: RowMenuHandlers): MenuAction[] {
+  const on = (handler: RowMenuHandlers[keyof RowMenuHandlers]) => () => handler(path, folderId);
+  if (kind === "name") {
+    return [
+      { label: "New note here", run: on(handlers.newNoteHere) },
+      { label: "New folder here", run: on(handlers.newFolderHere) },
+      { label: "Copy path", run: on(handlers.copyPath) },
+      { label: "Reveal in Finder", run: on(handlers.reveal) },
+      { label: "Remove from this window", run: on(handlers.removeFromWindow), startsGroup: true },
+    ];
+  }
   if (kind === "file") {
     return [
       { label: "Rename…", run: on(handlers.rename) },
@@ -40,7 +51,7 @@ export function rowMenuActions(kind: RowKind, path: string, handlers: RowMenuHan
 }
 
 /** Opens the tree's context menu for one row. Rows pass their own kind/path. */
-export type OpenRowMenu = (event: MouseEvent<HTMLDivElement>, kind: RowKind, path: string) => void;
+export type OpenRowMenu = (event: MouseEvent<HTMLDivElement>, kind: RowKind, path: string, folderId: string) => void;
 
 interface OpenMenu {
   readonly path: string;
@@ -60,10 +71,10 @@ export function useRowMenu(handlers: RowMenuHandlers) {
   current.current = handlers;
   const [open, setOpen] = useState<OpenMenu | null>(null);
 
-  const openRowMenu = useCallback<OpenRowMenu>((event, kind, path) => {
+  const openRowMenu = useCallback<OpenRowMenu>((event, kind, path, folderId) => {
     event.preventDefault();
     const { clientX: x, clientY: y } = event;
-    const actions = rowMenuActions(kind, path, current.current);
+    const actions = rowMenuActions(kind, path, folderId, current.current);
     if (canShowNativeMenu()) {
       void showNativeMenu(actions, { x, y });
       return;

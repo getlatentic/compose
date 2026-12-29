@@ -20,6 +20,7 @@ const files = [
   { relativePath: "Projects/Plan.md", lastModifiedMs: 1, sizeBytes: 1 },
 ];
 const folders = ["Inbox", "Projects", "Projects/Archive"];
+const shown = [{ id: "w", name: "notes", path: "/notes", files, folders, scan: "done" as const }];
 
 const moveFolder = vi.fn(async () => {});
 const duplicatePath = vi.fn(async () => {});
@@ -31,8 +32,7 @@ function renderTree() {
       <TextPromptProvider>
         <FileTree
           activePath="Projects/Archive/Old.md"
-          files={files}
-          folders={folders}
+          shown={shown} activeFolderId="w"
           onDelete={vi.fn()}
           onRename={vi.fn()}
           onMoveFile={onMoveFile}
@@ -87,13 +87,13 @@ describe("dragging a folder", () => {
   it("onto another folder moves it there", () => {
     renderTree();
     expect(dragOnto(folderButton("Archive"), rowOf(folderButton("Inbox")))).toBe(true);
-    expect(moveFolder).toHaveBeenCalledWith("Projects/Archive", "Inbox");
+    expect(moveFolder).toHaveBeenCalledWith("Projects/Archive", "Inbox", "w");
   });
 
   it("onto a note at the top moves it to the top", () => {
     renderTree();
     expect(dragOnto(folderButton("Archive"), rowOf(fileButton("Todo.md")))).toBe(true);
-    expect(moveFolder).toHaveBeenCalledWith("Projects/Archive", "");
+    expect(moveFolder).toHaveBeenCalledWith("Projects/Archive", "", "w");
   });
 
   it.each([
@@ -118,7 +118,7 @@ describe("dragging a note", () => {
   it("onto a folder still moves the note", () => {
     renderTree();
     expect(dragOnto(fileButton("Projects/Plan.md"), rowOf(folderButton("Inbox")))).toBe(true);
-    expect(onMoveFile).toHaveBeenCalledWith("Projects/Plan.md", "Inbox");
+    expect(onMoveFile).toHaveBeenCalledWith("Projects/Plan.md", "Inbox", "w");
     expect(moveFolder).not.toHaveBeenCalled();
   });
 });
@@ -128,14 +128,14 @@ describe("⌘D in the tree", () => {
     renderTree();
     fireEvent.click(fileButton("Todo.md"));
     fireEvent.keyDown(tree(), { key: "d", metaKey: true });
-    expect(duplicatePath).toHaveBeenCalledWith("Todo.md");
+    expect(duplicatePath).toHaveBeenCalledWith("Todo.md", "w");
   });
 
   it("duplicates the folder last clicked", () => {
     renderTree();
     fireEvent.click(folderButton("Inbox"));
     fireEvent.keyDown(tree(), { key: "d", metaKey: true });
-    expect(duplicatePath).toHaveBeenCalledWith("Inbox");
+    expect(duplicatePath).toHaveBeenCalledWith("Inbox", "w");
   });
 
   it("does nothing before a row is clicked, or with other modifiers", () => {

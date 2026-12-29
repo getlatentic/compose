@@ -1,5 +1,5 @@
 import { type CSSProperties, useState, useCallback, type DragEvent, memo, type MouseEvent } from "react";
-import { File, ChevronRight, Folder } from "lucide-react";
+import { File, ChevronRight, Folder, Plus } from "lucide-react";
 import { useWorkspaceStore } from "../../app/workspaceStore";
 import { parentDirOf } from "./treeModel";
 import type { OpenRowMenu } from "./RowMenu";
@@ -11,8 +11,14 @@ import { createDragGhost } from "./dragGhost";
 
 export type RowKind = "file" | "folder";
 
-/** Moves the dragged row into `folderPath` ("" is the workspace's top). */
-export type MoveHere = (fromPath: string, folderPath: string, kind: RowKind) => void;
+/** Moves the dragged row into `folderPath` ("" is the top) of the shown folder both are in. */
+export type MoveHere = (fromPath: string, folderPath: string, kind: RowKind, folderId: string) => void;
+
+interface DraggedRow {
+  readonly path: string;
+  readonly folderId: string;
+  readonly kind: RowKind;
+}
 
 /** The row being dragged, tracked here rather than read back from
  *  `dataTransfer`: WebKit doesn't expose a custom MIME in `dataTransfer.types`
@@ -20,12 +26,12 @@ export type MoveHere = (fromPath: string, folderPath: string, kind: RowKind) => 
  *  an in-app drag from any other, never called `preventDefault()`, and so never
  *  became a drop target (the drag showed a "copy" cursor and the drop was dropped).
  *  Set on dragstart, read on dragover/drop, cleared on dragend. */
-let dragged: { path: string; kind: RowKind } | null = null;
+let dragged: DraggedRow | null = null;
 
 /** Whether the dragged row may land in `targetDir`: not where it already is,
  *  and a folder never in itself or anything inside it. */
-function acceptsDrop(row: { path: string; kind: RowKind }, targetDir: string): boolean {
-  if (parentDirOf(row.path) === targetDir) {
+function acceptsDrop(row: DraggedRow, targetDir: string, folderId: string): boolean {
+  if (row.folderId !== folderId || parentDirOf(row.path) === targetDir) {
     return false;
   }
   return row.kind === "file" || (targetDir !== row.path && !targetDir.startsWith(`${row.path}/`));
@@ -36,7 +42,7 @@ function depthStyle(depth: number): CSSProperties {
   return { "--depth": depth } as CSSProperties;
 }
 
-/** dataTransfer MIME for a row path dragged to move it into a folder. */
+/** WebKit starts no drag that carries nothing. */
 const DRAG_FILE_MIME = "application/x-compose-file-path";
 
 /**
@@ -46,9 +52,9 @@ const DRAG_FILE_MIME = "application/x-compose-file-path";
  * in PaneTabs: a `dirty` prop would flip twice per edit burst (dirty on first
  * keystroke, clean on autosave) and re-render the row each time.
  */
-function FileRowDirtyDot({ path }: { path: string }) {
+function FileRowDirtyDot({ path, folderId }: { path: string; folderId: string }) {
   const dirty = useWorkspaceStore((state) => {
-    const ws = state.workspaces.find((w) => w.id === state.activeWorkspaceId);
+    const ws = state.workspaces.find((w) => w.id === folderId);
     return Boolean(ws?.fileContents[path]?.dirty);
   });
   return dirty ? <span className="dirty-dot" aria-label="Unsaved" /> : null;
@@ -61,11 +67,11 @@ function FileRowDirtyDot({ path }: { path: string }) {
  *  for a no-op move, so the source row and its siblings don't light up.
  *  Handlers are memoised (like {@link useRowMenu}) so the memoised rows keep
  *  stable identities across renders. */
-function useDropInto(targetDir: string, onMoveHere: MoveHere) {
+function useDropInto(targetDir: string, folderId: string, onMoveHere: MoveHere) {
   const [dropTarget, setDropTarget] = useState(false);
   const onDragOver = useCallback(
     (event: DragEvent<HTMLDivElement>) => {
-      if (dragged === null || !acceptsDrop(dragged, targetDir)) {
+      if (dragged === null || !acceptsDrop(dragged, targetDir, folderId)) {
         return;
       }
       // preventDefault is what marks this row a valid drop target — without it
@@ -74,34 +80,33 @@ function useDropInto(targetDir: string, onMoveHere: MoveHere) {
       event.dataTransfer.dropEffect = "move";
       setDropTarget(true);
     },
-    [targetDir],
+    [targetDir, folderId],
   );
   const onDragLeave = useCallback(() => setDropTarget(false), []);
   const onDrop = useCallback(
     (event: DragEvent<HTMLDivElement>) => {
       event.preventDefault();
       setDropTarget(false);
-      const fallback = event.dataTransfer.getData(DRAG_FILE_MIME);
-      const row = dragged ?? (fallback ? { path: fallback, kind: "file" as const } : null);
+      const row = dragged;
       dragged = null;
-      if (row && acceptsDrop(row, targetDir)) {
-        onMoveHere(row.path, targetDir, row.kind);
+      if (row && acceptsDrop(row, targetDir, folderId)) {
+        onMoveHere(row.path, targetDir, row.kind, folderId);
       }
     },
-    [targetDir, onMoveHere],
+    [targetDir, folderId, onMoveHere],
   );
   return { dropTarget, onDragOver, onDragLeave, onDrop };
 }
 
 /** Drag handlers for a row that can be moved by dragging it. */
-function useDragSource(path: string, name: string, kind: RowKind) {
+function useDragSource(path: string, folderId: string, name: string, kind: RowKind) {
   const onDragStart = useCallback(
     (event: DragEvent<HTMLButtonElement>) => {
       if (kind === "file") {
         event.dataTransfer.setData(DRAG_FILE_MIME, path);
       }
       event.dataTransfer.effectAllowed = "move";
-      dragged = { path, kind };
+      dragged = { path, folderId, kind };
       // Explicit drag image: rows sit in a translateY virtualizer, and
       // WebKit's default snapshot captures the untransformed origin, i.e. the
       // wrong row. A tile with the row's name is deterministic.
@@ -110,7 +115,7 @@ function useDragSource(path: string, name: string, kind: RowKind) {
       event.dataTransfer.setDragImage(ghost, 12, 12);
       setTimeout(() => ghost.remove(), 0);
     },
-    [path, name, kind],
+    [path, folderId, name, kind],
   );
   // Clears the tracked row when a drag ends anywhere (dropped outside a folder,
   // or cancelled) so a later dragover doesn't see a stale drag.
@@ -131,6 +136,7 @@ function useDragSource(path: string, name: string, kind: RowKind) {
  */
 export const FileRow = memo(function FileRow({
   path,
+  folderId,
   name,
   depth,
   active,
@@ -139,23 +145,26 @@ export const FileRow = memo(function FileRow({
   onMoveHere,
 }: {
   path: string;
+  /** The shown folder the row is in. */
+  folderId: string;
   name: string;
   depth: number;
   active: boolean;
-  onSelect: (relativePath: string) => void;
+  onSelect: (path: string, folderId: string) => void;
   onMenu: OpenRowMenu;
   onMoveHere: MoveHere;
 }) {
   const onContextMenu = useCallback(
-    (event: MouseEvent<HTMLDivElement>) => onMenu(event, "file", path),
-    [onMenu, path],
+    (event: MouseEvent<HTMLDivElement>) => onMenu(event, "file", path, folderId),
+    [onMenu, path, folderId],
   );
-  const handleSelect = useCallback(() => onSelect(path), [onSelect, path]);
-  const { onDragStart, onDragEnd } = useDragSource(path, name, "file");
+  const handleSelect = useCallback(() => onSelect(path, folderId), [onSelect, path, folderId]);
+  const { onDragStart, onDragEnd } = useDragSource(path, folderId, name, "file");
   // A file row is also a drop target: dropping onto it lands the dragged file in
   // this file's folder (VS Code-style), so you needn't aim for the folder row.
   const { dropTarget, onDragOver, onDragLeave, onDrop } = useDropInto(
     parentDirOf(path),
+    folderId,
     onMoveHere,
   );
   return (
@@ -188,7 +197,7 @@ export const FileRow = memo(function FileRow({
         <span aria-hidden />
         <File size={16} strokeWidth={1.5} aria-hidden />
         <span className="truncate">{name}</span>
-        <FileRowDirtyDot path={path} />
+        <FileRowDirtyDot path={path} folderId={folderId} />
       </button>
     </div>
   );
@@ -200,6 +209,7 @@ export const FileRow = memo(function FileRow({
  * `selected` marks it as the destination a plain "New note" lands in. */
 export const FolderRow = memo(function FolderRow({
   path,
+  folderId,
   name,
   depth,
   open,
@@ -209,21 +219,23 @@ export const FolderRow = memo(function FolderRow({
   onMoveHere,
 }: {
   path: string;
+  /** The shown folder the row is in. */
+  folderId: string;
   name: string;
   depth: number;
   open: boolean;
   selected: boolean;
-  onActivate: (path: string) => void;
+  onActivate: (path: string, folderId: string) => void;
   onMenu: OpenRowMenu;
   onMoveHere: MoveHere;
 }) {
   const onContextMenu = useCallback(
-    (event: MouseEvent<HTMLDivElement>) => onMenu(event, "folder", path),
-    [onMenu, path],
+    (event: MouseEvent<HTMLDivElement>) => onMenu(event, "folder", path, folderId),
+    [onMenu, path, folderId],
   );
-  const handleActivate = useCallback(() => onActivate(path), [onActivate, path]);
-  const { dropTarget, onDragOver, onDragLeave, onDrop } = useDropInto(path, onMoveHere);
-  const { onDragStart, onDragEnd } = useDragSource(path, name, "folder");
+  const handleActivate = useCallback(() => onActivate(path, folderId), [onActivate, path, folderId]);
+  const { dropTarget, onDragOver, onDragLeave, onDrop } = useDropInto(path, folderId, onMoveHere);
+  const { onDragStart, onDragEnd } = useDragSource(path, folderId, name, "folder");
   return (
     <div
       className={[
@@ -252,6 +264,59 @@ export const FolderRow = memo(function FolderRow({
         <ChevronRight className="file-row__chevron" size={16} strokeWidth={1.5} aria-hidden />
         <Folder size={16} strokeWidth={1.5} aria-hidden />
         <span className="truncate">{name}</span>
+      </button>
+    </div>
+  );
+});
+
+/** The name of a folder the window shows, over what is in it: a click folds or
+ *  unfolds it, and + makes a note in it. Rows dropped here move to its top. */
+export const FolderNameRow = memo(function FolderNameRow({
+  folderId,
+  name,
+  path,
+  open,
+  onToggle,
+  onNewNote,
+  onMenu,
+  onMoveHere,
+}: {
+  folderId: string;
+  name: string;
+  path: string;
+  open: boolean;
+  onToggle: (folderId: string) => void;
+  onNewNote: (dir: string, folderId: string) => void;
+  onMenu: OpenRowMenu;
+  onMoveHere: MoveHere;
+}) {
+  const onContextMenu = useCallback(
+    (event: MouseEvent<HTMLDivElement>) => onMenu(event, "name", "", folderId),
+    [onMenu, folderId],
+  );
+  const toggle = useCallback(() => onToggle(folderId), [onToggle, folderId]);
+  const newNote = useCallback(() => onNewNote("", folderId), [onNewNote, folderId]);
+  const { dropTarget, onDragOver, onDragLeave, onDrop } = useDropInto("", folderId, onMoveHere);
+  return (
+    <div
+      className={["folder-name", dropTarget ? "file-row-wrapper--drop" : ""].filter(Boolean).join(" ")}
+      onContextMenu={onContextMenu}
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={onDrop}
+    >
+      <button type="button" className="folder-name__toggle" aria-expanded={open} title={path} onClick={toggle}>
+        <ChevronRight className="file-row__chevron" size={14} strokeWidth={1.75} aria-hidden />
+        <span className="truncate">{name}</span>
+      </button>
+      <button
+        type="button"
+        className="folder-name__new"
+        aria-label={`New note in ${name}`}
+        title={`New note in ${name}`}
+        onClick={newNote}
+      >
+        <Plus size={14} strokeWidth={1.75} aria-hidden />
       </button>
     </div>
   );

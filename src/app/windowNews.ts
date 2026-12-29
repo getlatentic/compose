@@ -10,8 +10,12 @@ import { useUiStore } from "./store/uiStore";
 /** Takes in what another window did to something this one may show too. */
 export async function takeInNews(news: WindowNews, set: WorkspaceStoreSet, get: WorkspaceStoreGet): Promise<void> {
   switch (news.kind) {
-    case "folders":
-      return get().hydrateWorkspaces(await listWorkspaces());
+    case "folders": {
+      const list = await listWorkspaces();
+      // Which of them this window shows is its own to say.
+      const { activeWorkspaceId, folderIds } = get();
+      return get().hydrateWorkspaces({ ...list, activeWorkspaceId, shownWorkspaceIds: folderIds });
+    }
     case "outsideFiles":
       return get().outsideFilesChanged(await externalList());
     case "comments":
@@ -25,7 +29,7 @@ export async function takeInNews(news: WindowNews, set: WorkspaceStoreSet, get: 
     case "moved":
       return moveEnded(news.from, news.to, news.isDone);
     case "showConversation":
-      if (get().activeWorkspaceId !== news.workspaceId) get().switchWorkspace(news.workspaceId);
+      if (get().chatWorkspace()?.id !== news.workspaceId) get().showChatOf(news.workspaceId);
       return useUiStore.getState().openChat();
   }
 }

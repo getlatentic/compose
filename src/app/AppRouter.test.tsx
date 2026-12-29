@@ -41,6 +41,7 @@ const WORKSPACE_ID = "11111111-2222-3333-4444-555555555555";
 const PAYLOAD = {
   workspaces: {
     activeWorkspaceId: WORKSPACE_ID,
+    shownWorkspaceIds: [WORKSPACE_ID],
     onboarding: { completedAt: 1700000000000 },
     workspaces: [
       {
@@ -51,7 +52,7 @@ const PAYLOAD = {
       },
     ],
   },
-  files: [{ relativePath: "note.md", lastModifiedMs: 10, sizeBytes: 6 }],
+  trees: [{ workspaceId: WORKSPACE_ID, files: [{ relativePath: "note.md", lastModifiedMs: 10, sizeBytes: 6 }], folders: [] }],
   activeFile: {
     workspaceId: WORKSPACE_ID,
     relativePath: "note.md",

@@ -199,6 +199,8 @@ pub fn run() {
             files::workspace_files_snapshot,
             main_window::window_open,
             main_windows::window_folders_elsewhere,
+            workspace::commands::window_add_folder,
+            workspace::commands::window_remove_folder,
             launch_window::launch_window_ready,
             launch_window::launch_document_parsed,
             login_item::login_item_status,

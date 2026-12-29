@@ -4,6 +4,8 @@ use std::sync::{Mutex, OnceLock};
 use tauri::{AppHandle, Manager, State};
 
 pub mod commands;
+mod window_folders;
+pub use window_folders::WindowFolders;
 use uuid::Uuid;
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
@@ -47,6 +49,8 @@ pub struct OnboardingState {
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceList {
     pub active_workspace_id: Option<String>,
+    /// The folders shown together with the active one, which is among them.
+    pub shown_workspace_ids: Vec<String>,
     pub onboarding: OnboardingState,
     pub workspaces: Vec<WorkspaceRecord>,
 }
@@ -65,8 +69,8 @@ pub struct WorkspaceRegistry {
 struct WorkspaceRegistryState {
     active_workspace_id: Option<String>,
     onboarding: OnboardingState,
-    /// The folder of each main window, the front one's last.
-    open_windows: Vec<String>,
+    /// The folders of each main window, the front one's last.
+    windows: Vec<WindowFolders>,
     persist_path: Option<PathBuf>,
     workspaces: Vec<WorkspaceRecord>,
 }
@@ -81,7 +85,7 @@ struct PersistedRegistry {
     #[serde(default)]
     onboarding: OnboardingState,
     #[serde(default)]
-    open_windows: Vec<String>,
+    windows: Vec<WindowFolders>,
     #[serde(default)]
     workspaces: Vec<WorkspaceRecord>,
 }
@@ -125,24 +129,30 @@ impl WorkspaceRegistry {
                 .first()
                 .map(|workspace| workspace.id.clone());
         }
-        state.open_windows = loaded.open_windows;
+        state.windows = loaded.windows;
         state.forget_windows_of_gone_folders();
         Ok(())
     }
 
-    pub fn open_windows(&self) -> Vec<String> {
-        self.lock_state().map(|state| state.open_windows.clone()).unwrap_or_default()
+    pub fn windows(&self) -> Vec<WindowFolders> {
+        self.lock_state().map(|state| state.windows.clone()).unwrap_or_default()
     }
 
-    /// The folder of each main window, the front one's last: it is the one used last.
-    pub fn set_open_windows(&self, folders: Vec<String>) -> Result<(), String> {
+    /// The folders of the window used last.
+    pub fn used_last(&self) -> Option<WindowFolders> {
+        self.lock_state().ok()?.used_last()
+    }
+
+    /// The folders of each main window, the front one's last: it is the one used last.
+    pub fn set_windows(&self, windows: Vec<WindowFolders>) -> Result<(), String> {
         let mut state = self.lock_state()?;
-        if state.open_windows == folders && state.active_workspace_id.as_ref() == folders.last() {
+        let front = windows.last().map(|front| front.active().to_owned());
+        if state.windows == windows && state.active_workspace_id == front {
             return Ok(());
         }
-        state.open_windows = folders;
+        state.windows = windows;
         state.forget_windows_of_gone_folders();
-        if let Some(front) = state.open_windows.last().cloned() {
+        if let Some(front) = state.windows.last().map(|front| front.active().to_owned()) {
             state.active_workspace_id = Some(front);
         }
         let list = state.to_list();
@@ -456,7 +466,7 @@ fn persist_state(state: &WorkspaceRegistryState) -> Result<(), String> {
         version: PERSIST_VERSION,
         active_workspace_id: state.active_workspace_id.clone(),
         onboarding: state.onboarding.clone(),
-        open_windows: state.open_windows.clone(),
+        windows: state.windows.clone(),
         workspaces: state.workspaces.clone(),
     };
     let serialized = serde_json::to_string_pretty(&payload)
@@ -473,13 +483,21 @@ fn persist_state(state: &WorkspaceRegistryState) -> Result<(), String> {
 
 impl WorkspaceRegistryState {
     fn forget_windows_of_gone_folders(&mut self) {
-        let Self { open_windows, workspaces, .. } = self;
-        open_windows.retain(|id| workspaces.iter().any(|workspace| workspace.id == *id));
+        let Self { windows, workspaces, .. } = self;
+        let is_there = |id: &str| workspaces.iter().any(|workspace| workspace.id == id);
+        *windows = std::mem::take(windows).into_iter().filter_map(|window| window.keeping(is_there)).collect();
+    }
+
+    fn used_last(&self) -> Option<WindowFolders> {
+        let active = self.active_workspace_id.as_deref()?;
+        let window = self.windows.iter().rfind(|window| window.active() == active);
+        Some(window.cloned().unwrap_or_else(|| WindowFolders::only(active)))
     }
 
     fn to_list(&self) -> WorkspaceList {
         WorkspaceList {
             active_workspace_id: self.active_workspace_id.clone(),
+            shown_workspace_ids: self.used_last().map(|window| window.shown().to_vec()).unwrap_or_default(),
             onboarding: self.onboarding.clone(),
             workspaces: self.workspaces.clone(),
         }
@@ -527,17 +545,22 @@ mod tests {
             list.active_workspace_id.expect("active")
         };
         let (notes_id, thesis_id) = (id_of(&notes), id_of(&thesis));
-        registry.set_open_windows(vec![thesis_id.clone(), notes_id.clone()]).expect("set");
+        let mut both = WindowFolders::only(&thesis_id);
+        both.add(&notes_id);
+        both.switch_to(&notes_id);
+        registry.set_windows(vec![WindowFolders::only(&thesis_id), both.clone()]).expect("set");
 
         let next = WorkspaceRegistry::default();
         next.init_from_dir(config.path()).expect("init again");
-        assert_eq!(next.open_windows(), [thesis_id.clone(), notes_id.clone()]);
-        assert_eq!(next.list().expect("list").active_workspace_id, Some(notes_id.clone()), "the front one's");
+        assert_eq!(next.windows(), [WindowFolders::only(&thesis_id), both]);
+        let list = next.list().expect("list");
+        assert_eq!(list.active_workspace_id, Some(notes_id.clone()), "the front one's");
+        assert_eq!(list.shown_workspace_ids, [thesis_id, notes_id.clone()]);
 
         drop(thesis);
         let later = WorkspaceRegistry::default();
         later.init_from_dir(config.path()).expect("init without it");
-        assert_eq!(later.open_windows(), [notes_id], "a folder that is gone has no window");
+        assert_eq!(later.windows(), [WindowFolders::only(&notes_id)], "a folder that is gone is in no window");
     }
 
     #[test]

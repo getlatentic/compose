@@ -18,6 +18,17 @@ export function selectActiveWorkspace(state: {
   return state.workspaces.find((workspace) => workspace.id === state.activeWorkspaceId) ?? null;
 }
 
+/** The folder whose chat is on screen: the active one, or the one the chat stays
+ *  with while the user goes between notes of several folders. */
+export function selectChatWorkspace(state: {
+  workspaces: Workspace[];
+  activeWorkspaceId: string | null;
+  chatFolderId: string | null;
+}): Workspace | null {
+  const id = state.chatFolderId ?? state.activeWorkspaceId;
+  return state.workspaces.find((workspace) => workspace.id === id) ?? null;
+}
+
 /** The loose pseudo-workspace holding external files — the single
  *  lookup every consumer shares. */
 export function selectLooseWorkspace(state: { workspaces: Workspace[] }): Workspace | null {

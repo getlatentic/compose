@@ -40,9 +40,9 @@ export function isChatEmpty(thread: WorkspaceChatThread | undefined): boolean {
 /** Lets another window open the chat of a folder this one no longer shows. One
  *  with a reply under way stays until it ends. */
 export function leaveChatNotShown(get: WorkspaceStoreGet, workspaceId: string): void {
-  const { activeWorkspaceId, workspaces } = get();
+  const { folderIds, workspaces } = get();
   const thread = workspaces.find((item) => item.id === workspaceId)?.chatThread;
-  if (activeWorkspaceId === workspaceId || !thread || isChatRunning(thread)) return;
+  if (folderIds.includes(workspaceId) || !thread || isChatRunning(thread)) return;
   void leaveConversation(workspaceId).catch(() => undefined);
 }
 

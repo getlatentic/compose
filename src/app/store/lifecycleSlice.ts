@@ -8,9 +8,8 @@ import { useIndexStore } from "./indexStore";
 import {
   loadActiveConversation,
 } from "../../lib/ipc/conversationsClient";
-import {
-  switchWorkspace as switchWorkspaceIpc,
-} from "../../lib/ipc/workspaceClient";
+import { selectChatWorkspace } from "./activeWorkspace";
+import { inFolder, showingFolders, tellFolder } from "./windowFolders";
 import { readComments } from "./commentSaves";
 import { chatFound, isChatRead } from "./conversationsHelpers";
 import {
@@ -45,15 +44,25 @@ function whenIdle(task: () => void): void {
   }
 }
 
+/** The folder's note that the editor shows, or none: only that one is read. */
+function noteOnScreen(get: WorkspaceStoreGet, workspaceId: string): string {
+  const { activeWorkspaceId, workspaces } = get();
+  if (activeWorkspaceId !== workspaceId) return "";
+  return workspaces.find((item) => item.id === workspaceId)?.activeFilePath ?? "";
+}
+
 export const createLifecycleSlice = (
   set: WorkspaceStoreSet,
   get: WorkspaceStoreGet,
-): Pick<WorkspaceState, "activeWorkspace" | "activeWorkspaceId" | "workspaces" | "addWorkspace" | "switchWorkspace" | "hydrateWorkspaces" | "loadActiveWorkspaceFiles" | "rebuildWorkspaceIndex"> => ({
+): Pick<WorkspaceState, "activeWorkspace" | "chatWorkspace" | "activeWorkspaceId" | "folderIds" | "chatFolderId" | "workspaces" | "addWorkspace" | "switchWorkspace" | "hydrateWorkspaces" | "loadWorkspaceFiles" | "rebuildWorkspaceIndex"> => ({
   activeWorkspace: () => {
     const { activeWorkspaceId, workspaces } = get();
     return workspaces.find((workspace) => workspace.id === activeWorkspaceId) ?? null;
   },
+  chatWorkspace: () => selectChatWorkspace(get()),
   activeWorkspaceId: null,
+  folderIds: [],
+  chatFolderId: null,
   // The loose pseudo-workspace (external files) is always present and
   // always LAST; `activeWorkspaceId` never points at it — `focusedArea` says
   // whether the editor is showing one of its files.
@@ -64,15 +73,13 @@ export const createLifecycleSlice = (
     set((state) => {
       const existingWorkspace = state.workspaces.find((item) => item.id === workspace.id);
       if (existingWorkspace) {
-        return {
-          activeWorkspaceId: existingWorkspace.id,
-        };
+        return inFolder(state, existingWorkspace.id);
       }
 
       // Insert before the loose pseudo-workspace so it stays last.
       const loose = state.workspaces.filter((item) => item.kind === "loose");
       return {
-        activeWorkspaceId: workspace.id,
+        ...inFolder(state, workspace.id),
         workspaces: [...realWorkspaces(state.workspaces), workspace, ...loose],
       };
     });
@@ -100,7 +107,7 @@ export const createLifecycleSlice = (
         : null;
       // Switching workspaces hands the editor to that workspace's document.
       return {
-        activeWorkspaceId: workspace.id,
+        ...inFolder(state, workspace.id),
         workspaces: updated,
         focusedArea: "workspace" as const,
         ...(navPatch ?? {}),
@@ -109,7 +116,7 @@ export const createLifecycleSlice = (
     // Persist the active workspace AND its open timestamp on the backend so the
     // next launch restores this workspace (workspace_switch is the only command
     // that writes active_workspace_id; mark_opened bumps last_opened_at only).
-    void switchWorkspaceIpc(workspaceId).catch(() => undefined);
+    tellFolder(workspaceId);
   },
   hydrateWorkspaces: (workspaceList: WorkspaceListResult) => {
     set((state) => {
@@ -123,17 +130,13 @@ export const createLifecycleSlice = (
         workspaceList.workspaces,
       );
       return {
-        activeWorkspaceId: workspaceList.activeWorkspaceId,
+        ...showingFolders(state, workspaceList.shownWorkspaceIds, workspaceList.activeWorkspaceId),
         onboarding: workspaceList.onboarding,
         workspaces: [...real, loose],
       };
     });
   },
-  loadActiveWorkspaceFiles: async (attempt = 1) => {
-    const workspaceId = get().activeWorkspaceId;
-    if (!workspaceId) {
-      return;
-    }
+  loadWorkspaceFiles: async (workspaceId, attempt = 1) => {
     set((state) => ({
       workspaces: updateWorkspace(state.workspaces, workspaceId, (item) =>
         item.scanState === "loading" ? item : { ...item, scanState: "loading", scanError: null },
@@ -160,8 +163,9 @@ export const createLifecycleSlice = (
     // open its note CONCURRENTLY with the scan/comments/conversation so the
     // editor paints in one round-trip, not a second sequential read. A fresh
     // folder has no active file yet; its note is opened after the scan.
-    const chat = get().activeWorkspace()?.chatThread;
-    const knownActiveFile = get().activeWorkspace()?.activeFilePath || "";
+    const folder = get().workspaces.find((item) => item.id === workspaceId);
+    const chat = folder?.chatThread;
+    const knownActiveFile = noteOnScreen(get, workspaceId);
     try {
       // Independent IPC calls, run concurrently rather than awaited in series —
       // the load is a single round-trip instead of four.
@@ -189,7 +193,9 @@ export const createLifecycleSlice = (
           // result — a freshly opened folder (the onboarding starter, or any
           // first open) then resolves straight to a document, with no "No note
           // open" flicker between the scan landing and the file opening.
+          // One shown beside the folder the user is in opens nothing.
           const withActiveFile =
+            state.activeWorkspaceId === workspaceId &&
             !scanned.activeFilePath &&
             scanned.openFilePaths.length === 0 &&
             scanned.files.length > 0
@@ -211,9 +217,7 @@ export const createLifecycleSlice = (
       // Populate the conversation history list for the panel's switcher.
       void get().loadConversations(workspaceId);
 
-      const refreshed = get().workspaces.find((item) => item.id === workspaceId);
-      const activeFilePath = refreshed?.activeFilePath ?? "";
-      await loadBufferIfMissing(set, get, workspaceId, activeFilePath);
+      await loadBufferIfMissing(set, get, workspaceId, noteOnScreen(get, workspaceId));
       // Build the search index off the launch path: for a large workspace the
       // full snapshot build is CPU-heavy and, run inline with load, competes
       // with first paint. Defer to idle — search shows "Indexing…" until it lands.
@@ -223,12 +227,12 @@ export const createLifecycleSlice = (
       // yet materialized, or a relaunch racing the previous instance's handles.
       // Re-read after a backoff so it heals itself once the vault is readable,
       // rather than stranding the tree on a false "no notes". Retry only while
-      // this workspace is still the active one, and only a few times before
+      // this workspace is still shown, and only a few times before
       // giving up to a retryable "failed" state (the tree shows a Retry button).
       const MAX_ATTEMPTS = 4;
-      if (attempt < MAX_ATTEMPTS && get().activeWorkspaceId === workspaceId) {
+      if (attempt < MAX_ATTEMPTS && get().folderIds.includes(workspaceId)) {
         const delayMs = [1000, 2500, 5000][attempt - 1] ?? 5000;
-        setTimeout(() => void get().loadActiveWorkspaceFiles(attempt + 1), delayMs);
+        setTimeout(() => void get().loadWorkspaceFiles(workspaceId, attempt + 1), delayMs);
       } else {
         const message = error instanceof Error ? error.message : "Workspace scan failed";
         set((state) => ({

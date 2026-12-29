@@ -21,6 +21,8 @@ export interface OnboardingState {
 
 export interface WorkspaceListResult {
   activeWorkspaceId: string | null;
+  /** The folders this window shows, the active one among them. */
+  shownWorkspaceIds: string[];
   onboarding: OnboardingState;
   workspaces: WorkspaceRecord[];
 }
@@ -29,12 +31,14 @@ export interface WorkspaceListResult {
 // belongs in the Rust backend (workspaces.json), reached via Tauri.
 let devList: WorkspaceListResult = {
   activeWorkspaceId: null,
+  shownWorkspaceIds: [],
   onboarding: {},
   workspaces: [],
 };
 
 function mutateDevList(transform: (current: WorkspaceListResult) => WorkspaceListResult) {
-  devList = transform(devList);
+  const next = transform(devList);
+  devList = { ...next, shownWorkspaceIds: next.activeWorkspaceId ? [next.activeWorkspaceId] : [] };
   return devList;
 }
 
@@ -63,6 +67,18 @@ export async function addWorkspace(path: string) {
   }
 
   return invoke<WorkspaceListResult>("workspace_add", { path });
+}
+
+/** Adds a folder beside those this window shows. */
+export async function addFolderToWindow(path: string): Promise<WorkspaceListResult> {
+  if (!isTauriRuntime()) return addWorkspace(path);
+  return invoke<WorkspaceListResult>("window_add_folder", { path });
+}
+
+/** Takes a folder out of this window. It stays on the list. */
+export async function removeFolderFromWindow(workspaceId: string): Promise<WorkspaceListResult> {
+  if (!isTauriRuntime()) return listWorkspaces();
+  return invoke<WorkspaceListResult>("window_remove_folder", { workspaceId });
 }
 
 export function canUseNativeFolderPicker() {

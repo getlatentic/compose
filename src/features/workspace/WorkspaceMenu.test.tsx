@@ -89,7 +89,7 @@ describe("WorkspaceMenuView", () => {
 
   it("opens another folder, and this one, in a new window", () => {
     const onOpenInNewWindow = vi.fn();
-    render({ onOpenInNewWindow });
+    render({ onOpenInNewWindow, activeId: "a" });
     clickEl(container.querySelector(".workspace-switcher__trigger"));
     expect(document.querySelector(".ws-item--active .ws-item__button")).toBeNull();
     clickEl(document.querySelector('[aria-label="Open MSC Thesis in new window"]'));

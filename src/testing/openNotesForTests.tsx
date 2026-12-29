@@ -41,6 +41,8 @@ export async function openWorkspaces(...seeds: Seed[]): Promise<void> {
   useWorkspaceStore.setState({
     workspaces,
     activeWorkspaceId: workspaces[0].id,
+    folderIds: [workspaces[0].id],
+    chatFolderId: null,
     focusedArea: "workspace",
     navHistory: [],
     navIndex: -1,

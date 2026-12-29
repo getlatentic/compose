@@ -11,7 +11,7 @@ use tauri::{AppHandle, Emitter, Manager, Runtime, WebviewWindow};
 
 use crate::launch_window::Place;
 use crate::paged::PagedDocuments;
-use crate::workspace::{WorkspaceList, WorkspaceRegistry};
+use crate::workspace::{WindowFolders, WorkspaceList, WorkspaceRegistry};
 
 /// The first window. Its configuration is every main window's.
 pub const FIRST_LABEL: &str = "main";
@@ -43,30 +43,39 @@ pub enum News {
 /// What a main window shows.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Shown {
-    /// The folder used last, whichever it is: at launch it is not read yet.
+    /// The folders of the window used last: at launch they are not read yet.
     LastUsed,
     /// None yet: its page asks the user for one.
     Choosing,
-    Folder(String),
+    Folders(WindowFolders),
 }
 
 impl Shown {
-    fn folder(&self) -> Option<&str> {
+    pub fn only(id: &str) -> Self {
+        Shown::Folders(WindowFolders::only(id))
+    }
+
+    pub fn folders(&self) -> Option<&WindowFolders> {
         match self {
-            Shown::Folder(id) => Some(id),
+            Shown::Folders(folders) => Some(folders),
             Shown::LastUsed | Shown::Choosing => None,
         }
     }
 
-    /// `list` with the folder shown as the active one. One that is gone leaves
-    /// the folder used last.
+    /// `list` with the folders shown and the active one of them. With all of them
+    /// gone it has the ones used last.
     pub fn activate_in(&self, list: &mut WorkspaceList) {
         match self {
             Shown::LastUsed => {}
-            Shown::Choosing => list.active_workspace_id = None,
-            Shown::Folder(id) => {
-                if list.workspaces.iter().any(|workspace| workspace.id == *id) {
-                    list.active_workspace_id = Some(id.clone());
+            Shown::Choosing => {
+                list.active_workspace_id = None;
+                list.shown_workspace_ids.clear();
+            }
+            Shown::Folders(folders) => {
+                let is_there = |id: &str| list.workspaces.iter().any(|workspace| workspace.id == id);
+                if let Some(folders) = folders.clone().keeping(is_there) {
+                    list.active_workspace_id = Some(folders.active().to_owned());
+                    list.shown_workspace_ids = folders.shown().to_vec();
                 }
             }
         }
@@ -98,8 +107,8 @@ fn add_to(open: &mut Vec<MainWindow>, so_far: &AtomicU64, shown: Shown, place: P
     label
 }
 
-fn folders_in<'a>(windows: impl Iterator<Item = &'a MainWindow>) -> Vec<String> {
-    windows.filter_map(|window| window.shown.folder().map(str::to_owned)).collect()
+fn folders_in<'a>(windows: impl Iterator<Item = &'a MainWindow>) -> Vec<WindowFolders> {
+    windows.filter_map(|window| window.shown.folders().cloned()).collect()
 }
 
 impl MainWindows {
@@ -133,9 +142,9 @@ impl MainWindows {
         }
     }
 
-    pub fn shows(&self, label: &str, workspace_id: &str) {
+    pub fn shows(&self, label: &str, folders: WindowFolders) {
         if let Some(window) = self.open().iter_mut().find(|window| window.label == label) {
-            window.shown = Shown::Folder(workspace_id.to_owned());
+            window.shown = Shown::Folders(folders);
         }
     }
 
@@ -160,8 +169,8 @@ impl MainWindows {
         self.open().iter().find(|window| window.label == label).map(|window| window.shown.clone())
     }
 
-    pub fn folder_of(&self, label: &str) -> Option<String> {
-        self.shown_in(label)?.folder().map(str::to_owned)
+    pub fn folders_of(&self, label: &str) -> Option<WindowFolders> {
+        self.shown_in(label)?.folders().cloned()
     }
 
     pub fn is_shown_by_another(&self, label: &str, workspace_id: &str) -> bool {
@@ -169,11 +178,12 @@ impl MainWindows {
     }
 
     pub fn folders_of_others(&self, label: &str) -> Vec<String> {
-        folders_in(self.open().iter().filter(|window| window.label != label))
+        let others = folders_in(self.open().iter().filter(|window| window.label != label));
+        others.iter().flat_map(|folders| folders.shown().to_vec()).collect()
     }
 
-    /// The folder of each window that has one, the front one's last.
-    pub fn folders(&self) -> Vec<String> {
+    /// The folders of each window that has any, the front one's last.
+    pub fn folders(&self) -> Vec<WindowFolders> {
         folders_in(self.open().iter())
     }
 
@@ -231,7 +241,7 @@ pub fn window_folders_elsewhere<R: Runtime>(window: WebviewWindow<R>, windows: t
     windows.folders_of_others(window.label())
 }
 
-/// `list` as this window has it: its own folder is the active one, and none is
+/// `list` as this window has it: its own folders are the ones shown, and none is
 /// while it asks for one.
 pub fn list_for<R: Runtime>(window: &WebviewWindow<R>, mut list: WorkspaceList) -> WorkspaceList {
     if let Some(shown) = window.state::<MainWindows>().shown_in(window.label()) {
@@ -240,32 +250,32 @@ pub fn list_for<R: Runtime>(window: &WebviewWindow<R>, mut list: WorkspaceList) 
     list
 }
 
-/// `window` shows this folder from now on.
-pub fn show_folder<R: Runtime>(window: &WebviewWindow<R>, workspace_id: &str) {
-    window.state::<MainWindows>().shows(window.label(), workspace_id);
-    name_after_folder(window, workspace_id);
+/// `window` shows these folders from now on.
+pub fn show_folders<R: Runtime>(window: &WebviewWindow<R>, folders: WindowFolders) {
+    name_after_folders(window, &folders);
+    window.state::<MainWindows>().shows(window.label(), folders);
     remember(window.app_handle());
 }
 
 /// The title is not drawn, but it tells the windows apart in the Window menu,
 /// Mission Control and to a screen reader.
-pub fn name_after_folder<R: Runtime>(window: &WebviewWindow<R>, workspace_id: &str) {
-    let name = window.state::<WorkspaceRegistry>().list().ok().and_then(|list| {
-        list.workspaces.into_iter().find(|workspace| workspace.id == workspace_id).map(|workspace| workspace.name)
-    });
-    if let Some(name) = name {
-        let _ = window.set_title(&name);
+pub fn name_after_folders<R: Runtime>(window: &WebviewWindow<R>, folders: &WindowFolders) {
+    let Ok(list) = window.state::<WorkspaceRegistry>().list() else { return };
+    let name_of = |id: &String| list.workspaces.iter().find(|workspace| workspace.id == *id).map(|workspace| workspace.name.as_str());
+    let names: Vec<&str> = folders.shown().iter().filter_map(name_of).collect();
+    if !names.is_empty() {
+        let _ = window.set_title(&names.join(", "));
     }
 }
 
-/// Keeps which folders have a window, for the next launch. The last window's
-/// stays when it closes: Compose opens there again.
+/// Keeps the folders of each window, for the next launch. The last window's
+/// stay when it closes: Compose opens there again.
 pub fn remember<R: Runtime>(app: &AppHandle<R>) {
     let folders = app.state::<MainWindows>().folders();
     if folders.is_empty() {
         return;
     }
-    if let Err(error) = app.state::<WorkspaceRegistry>().set_open_windows(folders) {
+    if let Err(error) = app.state::<WorkspaceRegistry>().set_windows(folders) {
         eprintln!("main windows: {error}");
     }
 }
@@ -283,7 +293,17 @@ mod tests {
     }
 
     fn folder(id: &str) -> Shown {
-        Shown::Folder(id.to_owned())
+        Shown::only(id)
+    }
+
+    fn each_alone(ids: &[&str]) -> Vec<WindowFolders> {
+        ids.iter().map(|id| WindowFolders::only(id)).collect()
+    }
+
+    fn notes_and_thesis() -> WindowFolders {
+        let mut folders = WindowFolders::only("notes");
+        folders.add("thesis");
+        folders
     }
 
     fn with_two() -> MainWindows {
@@ -299,7 +319,7 @@ mod tests {
         assert_eq!(windows.front().as_deref(), Some("main-2"));
         windows.came_to_front("main");
         assert_eq!(windows.front().as_deref(), Some("main"));
-        assert_eq!(windows.folders(), ["thesis", "notes"]);
+        assert_eq!(windows.folders(), each_alone(&["thesis", "notes"]));
         windows.closed("main");
         assert_eq!(windows.front().as_deref(), Some("main-2"));
     }
@@ -309,18 +329,19 @@ mod tests {
         let windows = with_two();
         windows.add(folder("notes"), Place::Behind);
         assert_eq!(windows.front().as_deref(), Some("main-2"));
-        assert_eq!(windows.folders(), ["notes", "notes", "thesis"]);
+        assert_eq!(windows.folders(), each_alone(&["notes", "notes", "thesis"]));
     }
 
     #[test]
     fn each_window_shows_its_own_folder() {
         let windows = with_two();
         assert!(!windows.is_shown_by_another("main", "notes"));
-        windows.shows("main-2", "notes");
+        windows.shows("main-2", notes_and_thesis());
         assert!(windows.is_shown_by_another("main", "notes"));
-        assert_eq!(windows.folder_of("main").as_deref(), Some("notes"));
-        windows.shows("capture", "notes");
-        assert_eq!(windows.folder_of("capture"), None, "the quick note is no main window");
+        assert_eq!(windows.folders_of_others("main"), ["notes", "thesis"], "each of the folders it shows together");
+        assert_eq!(windows.folders_of("main"), Some(WindowFolders::only("notes")));
+        windows.shows("capture", WindowFolders::only("notes"));
+        assert_eq!(windows.folders_of("capture"), None, "the quick note is no main window");
     }
 
     #[test]
@@ -328,15 +349,15 @@ mod tests {
         let windows = with_two();
         let asking = windows.add(Shown::Choosing, Place::InFront);
         assert_eq!(windows.shown_in(&asking), Some(Shown::Choosing));
-        assert_eq!(windows.folders(), ["notes", "thesis"]);
+        assert_eq!(windows.folders(), each_alone(&["notes", "thesis"]));
         assert_eq!(windows.folders_of_others(&asking), ["notes", "thesis"]);
-        windows.shows(&asking, "notes");
-        assert_eq!(windows.folders(), ["notes", "thesis", "notes"]);
+        windows.shows(&asking, WindowFolders::only("notes"));
+        assert_eq!(windows.folders(), each_alone(&["notes", "thesis", "notes"]));
         assert_eq!(windows.folders_of_others(&asking), ["notes", "thesis"]);
     }
 
     #[test]
-    fn the_active_folder_of_a_list_is_the_one_the_window_shows() {
+    fn a_list_has_the_folders_the_window_shows() {
         let active = |shown: Shown| {
             let record = |id: &str| crate::workspace::WorkspaceRecord {
                 id: id.to_owned(),
@@ -347,16 +368,19 @@ mod tests {
             };
             let mut list = WorkspaceList {
                 active_workspace_id: Some("notes".to_owned()),
+                shown_workspace_ids: vec!["notes".to_owned()],
                 onboarding: Default::default(),
                 workspaces: vec![record("notes"), record("thesis")],
             };
             shown.activate_in(&mut list);
-            list.active_workspace_id
+            (list.active_workspace_id.unwrap_or_default(), list.shown_workspace_ids.join(" "))
         };
-        assert_eq!(active(Shown::LastUsed).as_deref(), Some("notes"));
-        assert_eq!(active(Shown::Choosing), None);
-        assert_eq!(active(folder("thesis")).as_deref(), Some("thesis"));
-        assert_eq!(active(folder("gone")).as_deref(), Some("notes"));
+        let has = |active: &str, shown: &str| (active.to_owned(), shown.to_owned());
+        assert_eq!(active(Shown::LastUsed), has("notes", "notes"));
+        assert_eq!(active(Shown::Choosing), has("", ""));
+        assert_eq!(active(folder("thesis")), has("thesis", "thesis"));
+        assert_eq!(active(folder("gone")), has("notes", "notes"));
+        assert_eq!(active(Shown::Folders(notes_and_thesis())), has("notes", "notes thesis"));
     }
 
     #[test]

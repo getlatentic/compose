@@ -285,6 +285,7 @@ describe("hydrateExternalFiles", () => {
 
     useWorkspaceStore.getState().hydrateWorkspaces({
       activeWorkspaceId: "ws-1",
+      shownWorkspaceIds: ["ws-1"],
       onboarding: {},
       workspaces: [{ id: "ws-1", name: "Notes", path: "/Users/someone/Notes" }],
     });

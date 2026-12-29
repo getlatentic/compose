@@ -62,6 +62,7 @@ mod tests {
         metadata.record_document_written("w2", "ch/1.md", "# Chapter one", 20, 13).expect("1");
         let list = WorkspaceList {
             active_workspace_id: Some("w1".to_owned()),
+            shown_workspace_ids: Vec::new(),
             onboarding: Default::default(),
             workspaces: vec![workspace("w1", "Notes"), workspace("w2", "Thesis"), workspace("w3", "Unopened")],
         };

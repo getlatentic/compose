@@ -6,7 +6,7 @@ import type { WorkspaceState, WorkspaceStoreGet } from "./types";
 /** Long enough to notice the toast and reach for Undo. */
 const UNDO_TOAST_MS = 10_000;
 
-type UndoStore = Pick<WorkspaceState, "refreshWorkspaceTree" | "selectFile" | "activeWorkspace">;
+type UndoStore = Pick<WorkspaceState, "refreshWorkspaceTree" | "selectFile" | "folderIds">;
 
 /**
  * Offer to bring a just-deleted note back. Deleting snapshots the note's last
@@ -64,8 +64,8 @@ async function undoDelete(get: () => UndoStore, workspaceId: string, relativePat
     }
     await restoreVersion(workspaceId, relativePath, latest.revisionId);
     await get().refreshWorkspaceTree(workspaceId);
-    if (get().activeWorkspace()?.id === workspaceId) {
-      await get().selectFile(relativePath);
+    if (get().folderIds.includes(workspaceId)) {
+      await get().selectFile(relativePath, workspaceId);
     }
   } catch (error) {
     showErrorToast(error instanceof Error ? error.message : "Could not restore the note.", "Could not undo");

@@ -1,5 +1,4 @@
 import type { WorkspaceFileEntry } from "./fileTreeTypes";
-import { useWorkspaceStore } from "../../app/workspaceStore";
 
 /**
  * The file tree as data: folders and notes from the workspace's file list, flattened to the rows on screen.
@@ -27,12 +26,6 @@ interface FileNode {
 }
 
 export type TreeNode = FolderNode | FileNode;
-
-/** Stable virtual-list key for a row, so collapse/expand reorders reconcile
- * by identity rather than index. */
-export function rowKey(node: TreeNode): string {
-  return node.type === "folder" ? `folder:${node.path}` : `file:${node.path}`;
-}
 
 export function buildTree(files: WorkspaceFileEntry[], folders: string[]): TreeNode[] {
   const root: TreeNode[] = [];
@@ -101,21 +94,6 @@ export function flatten(nodes: TreeNode[], expanded: Set<string>, out: TreeNode[
     }
   }
   return out;
-}
-
-/** The document whose folders should be open. The `activePath` prop is blank
- *  while an external file holds focus — the tree drops its highlight then — but
- *  the workspace's own open file is still what the folders should be showing,
- *  so collapsing them on that blank is a jump with nothing behind it. */
-export function revealedPath(activePath: string): string {
-  if (activePath) {
-    return activePath;
-  }
-  const state = useWorkspaceStore.getState();
-  return (
-    state.workspaces.find((workspace) => workspace.id === state.activeWorkspaceId)
-      ?.activeFilePath ?? ""
-  );
 }
 
 /** The folder paths leading to a file, outermost first — the ancestors that

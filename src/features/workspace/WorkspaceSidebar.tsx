@@ -1,14 +1,15 @@
-import { memo, useCallback, useMemo } from "react";
+import { memo, useCallback } from "react";
 import { InlineNotification } from "@carbon/react";
 import { useNewItemActions } from "./useNewItemActions";
 import { PanelLeft, Search, Settings } from "lucide-react";
 import { useWorkspaceStore } from "../../app/workspaceStore";
+import { selectActiveWorkspace } from "../../app/store/activeWorkspace";
 import { useUiStore } from "../../app/store/uiStore";
 import { useWindowDrag } from "../../lib/runtime/useWindowDrag";
 import { useRename } from "../dialogs/RenameProvider";
 import { useConfirm } from "../dialogs/ConfirmProvider";
 import { FileTree } from "../file-tree/FileTree";
-import type { WorkspaceFileEntry } from "../file-tree/fileTreeTypes";
+import { useTreeFolders } from "../file-tree/useTreeFolders";
 import { SidebarChatList } from "../chat/SidebarChatList";
 import { ExternalFilesSection } from "./ExternalFilesSection";
 import { PaneSplitter } from "./PaneSplitter";
@@ -64,26 +65,22 @@ export function WorkspaceSidebar() {
   const hasWorkspace = useWorkspaceStore((state) =>
     state.workspaces.some((workspace) => workspace.id === state.activeWorkspaceId),
   );
-  const noteCount = useWorkspaceStore((state) => {
-    const ws = state.workspaces.find((workspace) => workspace.id === state.activeWorkspaceId);
-    return ws ? ws.files.filter((entry) => isMarkdownPath(entry.relativePath)).length : 0;
-  });
 
   // Stable callbacks so FileTree's memo can short-circuit on
   // workspace store ticks that don't actually shift the file list
   // (chat tokens, autosaves, fs events).
   const handleRename = useCallback(
-    async (relativePath: string) => {
+    async (relativePath: string, folderId: string) => {
       const target = await requestRename(relativePath);
       if (target && target !== relativePath) {
-        await renameFile(relativePath, target);
+        await renameFile(relativePath, target, folderId);
       }
     },
     [renameFile, requestRename],
   );
 
   const handleDelete = useCallback(
-    async (relativePath: string) => {
+    async (relativePath: string, folderId: string) => {
       const confirmed = await confirm({
         title: "Delete file",
         message: `Delete ${relativePath}? It moves to trash.`,
@@ -93,7 +90,7 @@ export function WorkspaceSidebar() {
       if (!confirmed) {
         return;
       }
-      await deleteFile(relativePath);
+      await deleteFile(relativePath, folderId);
     },
     [deleteFile, confirm],
   );
@@ -102,28 +99,28 @@ export function WorkspaceSidebar() {
   // would be new references every render — useCallback keeps FilesTab's (and
   // FileTree's) memo stable so the file list doesn't re-render on store ticks.
   const handleSelectFile = useCallback(
-    (relativePath: string) => void selectFile(relativePath),
+    (relativePath: string, folderId: string) => void selectFile(relativePath, folderId),
     [selectFile],
   );
   const handleDeleteAdapter = useCallback(
-    (relativePath: string) => void handleDelete(relativePath),
+    (relativePath: string, folderId: string) => void handleDelete(relativePath, folderId),
     [handleDelete],
   );
   const handleRenameAdapter = useCallback(
-    (relativePath: string) => void handleRename(relativePath),
+    (relativePath: string, folderId: string) => void handleRename(relativePath, folderId),
     [handleRename],
   );
   // Moving a file into a folder is a rename into that folder, which carries
   // the open tab, chat context, comments and version history along.
   const handleMoveFile = useCallback(
-    (from: string, folderPath: string) => {
+    (from: string, folderPath: string, folderId: string) => {
       const slash = from.lastIndexOf("/");
       const base = slash >= 0 ? from.slice(slash + 1) : from;
       const dest = folderPath ? `${folderPath}/${base}` : base;
       if (dest === from) {
         return;
       }
-      void renameFile(from, dest);
+      void renameFile(from, dest, folderId);
     },
     [renameFile],
   );
@@ -233,9 +230,7 @@ export function WorkspaceSidebar() {
       </div>
 
       <div className="sidebar-footer">
-        <span className="sidebar-footer__count">
-          {hasWorkspace ? `${noteCount} note${noteCount === 1 ? "" : "s"}` : "No folder"}
-        </span>
+        <NoteCount />
         <div className="sidebar-footer__actions">
           <button
             type="button"
@@ -259,44 +254,49 @@ export function WorkspaceSidebar() {
   );
 }
 
+const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
+
+/** How many notes the window's folders have, and how many folders when more than one. */
+function NoteCount() {
+  const folderCount = useWorkspaceStore((state) => state.folderIds.length);
+  const noteCount = useWorkspaceStore((state) =>
+    state.workspaces
+      .filter(({ id }) => state.folderIds.includes(id))
+      .reduce((sum, { files }) => sum + files.filter((entry) => isMarkdownPath(entry.relativePath)).length, 0),
+  );
+  const notes = plural(noteCount, "note");
+  return (
+    <span className="sidebar-footer__count">
+      {folderCount === 0 ? "No folder" : folderCount === 1 ? notes : `${plural(folderCount, "folder")} · ${notes}`}
+    </span>
+  );
+}
+
+interface FilesTabProps {
+  readonly onSelectFile: (path: string, folderId: string) => void;
+  readonly onRenameFile: (path: string, folderId: string) => void;
+  readonly onDeleteFile: (path: string, folderId: string) => void;
+  readonly onMoveFile: (fromPath: string, folderPath: string, folderId: string) => void;
+}
+
 /**
- * Memoised on FILE-ONLY props (`files`, `activeFilePath`, callbacks) — all
- * stable across content edits and the autosave index rebuild. So a keystroke no
- * longer re-renders the files pane. The unsaved-dot is NOT read here — each row
- * self-subscribes via `FileRowDirtyDot`, so a dirty flip re-renders only that
- * one dot, not this pane or the file tree.
+ * The folders are read here, each the same until what the tree draws of it
+ * changes, so a structural change re-renders this pane and not the sidebar, and
+ * a keystroke or a save neither. Each row reads its own unsaved dot.
  */
-const FilesTab = memo(function FilesTab({
-  onSelectFile,
-  onRenameFile,
-  onDeleteFile,
-  onMoveFile,
-}: {
-  onSelectFile: (path: string) => void;
-  onRenameFile: (path: string) => void;
-  onDeleteFile: (path: string) => void;
-  onMoveFile: (fromPath: string, folderPath: string) => void;
-}) {
-  // Self-subscribing leaf: the file list and active path are read here via
-  // NARROW selectors, so a structural change re-renders this pane WITHOUT
-  // re-rendering the sidebar shell. The dirty set is deliberately NOT read here
-  // (it flipped this pane on every edit/save) — each row owns its own dot.
-  const files = useStableFileList();
-  const folders = useFolderList();
+const FilesTab = memo(function FilesTab({ onSelectFile, onRenameFile, onDeleteFile, onMoveFile }: FilesTabProps) {
+  const shown = useTreeFolders();
+  const activeFolderId = useWorkspaceStore((state) => state.activeWorkspaceId ?? "");
   // While an external file is focused the editor shows THAT document — the
   // tree drops its highlight so exactly one row ever reads as "open".
-  const activeFilePath = useWorkspaceStore((state) => {
-    if (state.focusedArea === "loose") {
-      return "";
-    }
-    const ws = state.workspaces.find((workspace) => workspace.id === state.activeWorkspaceId);
-    return ws?.activeFilePath ?? "";
-  });
+  const activeFilePath = useWorkspaceStore((state) =>
+    state.focusedArea === "loose" ? "" : (selectActiveWorkspace(state)?.activeFilePath ?? ""),
+  );
 
   return (
     <div className="sidebar-pane sidebar-pane--files">
       <ExternalFilesSection />
-      {!files ? (
+      {shown.length === 0 ? (
         <InlineNotification
           hideCloseButton
           kind="info"
@@ -305,57 +305,18 @@ const FilesTab = memo(function FilesTab({
           title="No folder open"
         />
       ) : (
-        <>
-          <div className="sidebar-files">
-            <FileTree
-              activePath={activeFilePath}
-              files={files}
-              folders={folders}
-              onDelete={onDeleteFile}
-              onRename={onRenameFile}
-              onMoveFile={onMoveFile}
-              onSelectFile={onSelectFile}
-            />
-          </div>
-
-        </>
+        <div className="sidebar-files">
+          <FileTree
+            shown={shown}
+            activeFolderId={activeFolderId}
+            activePath={activeFilePath}
+            onDelete={onDeleteFile}
+            onRename={onRenameFile}
+            onMoveFile={onMoveFile}
+            onSelectFile={onSelectFile}
+          />
+        </div>
       )}
     </div>
   );
 });
-
-/**
- * The file list with a STABLE reference when the DISPLAYED structure (relative
- * paths, in order) is unchanged. The tree shows only names, so a save's
- * `lastModifiedMs`/`sizeBytes` update on an entry — which creates a fresh
- * `files` array every save — must NOT re-render it. We compare the paths and
- * reuse the previous array reference when they match. Returns null for "no
- * workspace" so FilesTab can show its empty state.
- */
-function useStableFileList(): WorkspaceFileEntry[] | null {
-  // Subscribe to a paths KEY (a string) so a save's mtime/size churn on an entry
-  // — which makes a fresh `files` array every save — doesn't re-render the tree.
-  const key = useWorkspaceStore((state) => {
-    const ws = state.workspaces.find((workspace) => workspace.id === state.activeWorkspaceId);
-    return ws ? ws.files.map((entry) => entry.relativePath).join("\n") : null;
-  });
-  return useMemo(() => {
-    if (key === null) return null;
-    const state = useWorkspaceStore.getState();
-    const ws = state.workspaces.find((workspace) => workspace.id === state.activeWorkspaceId);
-    return ws?.files ?? null;
-  }, [key]);
-}
-
-const EMPTY_FOLDERS: string[] = [];
-
-/** The active workspace's folder paths. They change only on a scan or a
- *  create/delete — not on a save — so the stored array reference is already
- *  stable to pass straight to the memoised tree. */
-function useFolderList(): string[] {
-  return useWorkspaceStore((state) => {
-    const ws = state.workspaces.find((workspace) => workspace.id === state.activeWorkspaceId);
-    return ws?.folders ?? EMPTY_FOLDERS;
-  });
-}
-

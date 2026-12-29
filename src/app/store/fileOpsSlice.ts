@@ -11,13 +11,14 @@ import { applyNote, removeDeletedFile, removeWorkspaceFolder } from "../workspac
 import { openWorkspaceFile } from "../workspace/tabs";
 import type { WorkspaceFileEntry } from "../workspace/types";
 import { saveLargeDocuments } from "../../lib/editor/largeDocumentSaves";
-import { newNoteFolder, nextUntitledPath, updateWorkspace } from "./internals";
+import { folderFor, newNoteFolder, nextUntitledPath, updateWorkspace } from "./internals";
 import { persistComments } from "./commentSaves";
 import { persistTabs } from "./persistence";
 import { followMove } from "./moves";
 import { pruneNavHistory } from "./navigation";
 import { openNote, saveNotesIn } from "./openNotes";
 import { asOwnWork } from "./ownWork";
+import { inFolder, tellFolderAfter } from "./windowFolders";
 import { offerUndoDelete, offerUndoDeleteFolder } from "./undoDelete";
 
 /** Notes being created, keyed `${workspaceId}\n${path}`: a second "New note"
@@ -32,7 +33,7 @@ export const createFileOpsSlice = (
   newNoteDir: "",
   setNewNoteDir: (dir) => set({ newNoteDir: dir }),
   createNote: async (seed) => {
-    const workspace = get().activeWorkspace();
+    const workspace = folderFor(get, seed?.workspaceId);
     if (!workspace) {
       return;
     }
@@ -40,7 +41,8 @@ export const createFileOpsSlice = (
     // A seed (the empty view's first "New note") writes the welcome note; the
     // plain `+` falls back to a blank untitled note — in the chosen folder
     // (`newNoteDir`, set by selecting a folder/file in the tree) or the root.
-    const dir = seed?.dir ?? newNoteFolder(workspace, get().newNoteDir);
+    // The folder of a name asked for by itself is its top.
+    const dir = seed?.dir ?? (seed?.workspaceId ? "" : newNoteFolder(workspace, get().newNoteDir));
     const relativePath = seed?.relativePath ?? nextUntitledPath(workspace, dir, creating);
     const content = seed?.content ?? `# Untitled\n\n`;
     const reserved = `${workspace.id}\n${relativePath}`;
@@ -54,7 +56,10 @@ export const createFileOpsSlice = (
         relativePath,
         sizeBytes: content.length,
       };
+      const before = get();
       set((state) => ({
+        ...inFolder(state, workspace.id),
+        focusedArea: "workspace" as const,
         workspaces: updateWorkspace(state.workspaces, workspace.id, (item) => {
           const filesWithNew = item.files.some((entry) => entry.relativePath === relativePath)
             ? item.files
@@ -64,6 +69,7 @@ export const createFileOpsSlice = (
           return openWorkspaceFile({ ...applyNote(item, relativePath, note), files: filesWithNew }, relativePath);
         }),
       }));
+      tellFolderAfter(before, get());
       persistTabs(get().workspaces, workspace.id);
       void get().rebuildWorkspaceIndex(workspace.id);
     } catch (error) {
@@ -72,8 +78,8 @@ export const createFileOpsSlice = (
       creating.delete(reserved);
     }
   },
-  createFolder: async (relativePath) => {
-    const workspace = get().activeWorkspace();
+  createFolder: async (relativePath, workspaceId) => {
+    const workspace = folderFor(get, workspaceId);
     if (!workspace) {
       return;
     }
@@ -90,13 +96,13 @@ export const createFileOpsSlice = (
         ),
       }));
       // New notes now default into the folder just created.
-      get().setNewNoteDir(relativePath);
+      if (get().activeWorkspaceId === workspace.id) get().setNewNoteDir(relativePath);
     } catch (error) {
       showErrorToast(error instanceof Error ? error.message : "Could not create folder");
     }
   },
-  deleteFolder: async (folderPath) => {
-    const workspace = get().activeWorkspace();
+  deleteFolder: async (folderPath, workspaceId) => {
+    const workspace = folderFor(get, workspaceId);
     if (!workspace) {
       return;
     }
@@ -142,8 +148,8 @@ export const createFileOpsSlice = (
       await get().deleteFile(filePath);
     }
   },
-  deleteFile: async (relativePath: string) => {
-    const workspace = get().activeWorkspace();
+  deleteFile: async (relativePath, workspaceId) => {
+    const workspace = folderFor(get, workspaceId);
     if (!workspace) {
       return;
     }
@@ -190,8 +196,8 @@ export const createFileOpsSlice = (
       await get().renameFile(from, toRelativePath);
     }
   },
-  renameFile: async (from: string, toRelativePath: string) => {
-    const workspace = get().activeWorkspace();
+  renameFile: async (from, toRelativePath, workspaceId) => {
+    const workspace = folderFor(get, workspaceId);
     if (!workspace) {
       return;
     }

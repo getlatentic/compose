@@ -57,7 +57,15 @@ export interface WorkspaceState {
   activeFileComments: () => WorkspaceCommentThread[];
   activeFileEntry: () => WorkspaceFileEntry | null;
   activeWorkspace: () => Workspace | null;
+  /** The folder of the note the user is in, one of {@link folderIds}. */
   activeWorkspaceId: string | null;
+  /** The folders this window shows, in the order they were added. */
+  folderIds: string[];
+  /** The folder the chat on screen is kept in, when the window shows several.
+   *  With null it is the active one's. */
+  chatFolderId: string | null;
+  /** The folder whose chat is on screen. */
+  chatWorkspace: () => Workspace | null;
   /**
    * Which container's active file the EDITOR is showing: the active (real)
    * workspace, or the loose pseudo-workspace of external files. The
@@ -146,17 +154,18 @@ export interface WorkspaceState {
    * flight.
    */
   regenerateLastTurn: () => Promise<void>;
-  closeFileTab: (filePath: string) => void;
+  // What acts on a path does so in the active folder, or in `workspaceId`.
+  closeFileTab: (filePath: string, workspaceId?: string) => void;
   /** Drag-to-reorder: move an open tab to sit just before another. */
-  reorderTab: (fromPath: string, toPath: string) => void;
-  createNote: (seed?: { relativePath?: string; content?: string; dir?: string }) => Promise<void>;
-  createFolder: (relativePath: string) => Promise<void>;
+  reorderTab: (fromPath: string, toPath: string, workspaceId?: string) => void;
+  createNote: (seed?: { relativePath?: string; content?: string; dir?: string; workspaceId?: string }) => Promise<void>;
+  createFolder: (relativePath: string, workspaceId?: string) => Promise<void>;
   /** Move a folder + its contents to trash and prune all state under it. */
-  deleteFolder: (folderPath: string) => Promise<void>;
+  deleteFolder: (folderPath: string, workspaceId?: string) => Promise<void>;
   /** Copy a note, or a folder with everything in it, beside itself as `<name> copy`. */
-  duplicatePath: (relativePath: string) => Promise<void>;
+  duplicatePath: (relativePath: string, workspaceId?: string) => Promise<void>;
   /** Move a folder, with everything in it, into `intoFolder` ("" is the workspace's top). */
-  moveFolder: (folderPath: string, intoFolder: string) => Promise<void>;
+  moveFolder: (folderPath: string, intoFolder: string, workspaceId?: string) => Promise<void>;
   /**
    * Directory a plain "New note" lands in — set by selecting a folder (or a
    * file → its parent) in the tree. `""` = workspace root. Both the sidebar
@@ -166,7 +175,7 @@ export interface WorkspaceState {
   newNoteDir: string;
   setNewNoteDir: (dir: string) => void;
   deleteActiveFile: () => Promise<void>;
-  deleteFile: (relativePath: string) => Promise<void>;
+  deleteFile: (relativePath: string, workspaceId?: string) => Promise<void>;
   handleFsEvent: (workspaceId: string, event: WorkspaceFsEvent) => Promise<void>;
   /** One reconciling scan (storm-guarded, min-interval on repeats) — the
    * consistency fallback behind watcher gaps and window-focus refreshes. */
@@ -176,7 +185,7 @@ export interface WorkspaceState {
   onboardingComplete: () => boolean;
   setOnboarding: (onboarding: OnboardingState) => void;
   /** `attempt` is internal to the boot-scan backoff retry; callers pass nothing. */
-  loadActiveWorkspaceFiles: (attempt?: number) => Promise<void>;
+  loadWorkspaceFiles: (workspaceId: string, attempt?: number) => Promise<void>;
   newChat: () => Promise<void>;
   /**
    * Per-workspace conversation history, newest activity first, *including*
@@ -188,24 +197,26 @@ export interface WorkspaceState {
   loadConversations: (workspaceId: string) => Promise<void>;
   /** Open a conversation in the panel: hydrate its thread + bump its
    * last-opened. No-op while the current thread is mid-run. */
-  openConversation: (conversationId: string) => Promise<void>;
+  openConversation: (conversationId: string, workspaceId?: string) => Promise<void>;
+  /** Puts a folder's chat on screen, going to the folder if it is not shown. */
+  showChatOf: (workspaceId: string) => void;
   /**
    * Open a conversation from the sidebar Chat tab: reveals the chat pane if
    * hidden (without touching the editor pane) and pulses the panel border
    * to draw the eye. Delegates the hydrate/bookkeeping to
    * {@link openConversation}. */
-  openConversationFromSidebar: (conversationId: string) => Promise<void>;
+  openConversationFromSidebar: (conversationId: string, workspaceId?: string) => Promise<void>;
   /** Set (null clears to derived) a conversation's title — optimistic. */
-  renameConversation: (conversationId: string, title: string | null) => Promise<void>;
+  renameConversation: (conversationId: string, title: string | null, workspaceId?: string) => Promise<void>;
   /** Archive / un-archive — optimistic; archiving the open one opens the next. */
-  archiveConversation: (conversationId: string, archived: boolean) => Promise<void>;
+  archiveConversation: (conversationId: string, archived: boolean, workspaceId?: string) => Promise<void>;
   /** Soft-delete with a grace window: the row leaves the list immediately and
    * the persisted delete commits after a delay unless undone. */
-  deleteConversation: (conversationId: string) => Promise<void>;
+  deleteConversation: (conversationId: string, workspaceId?: string) => Promise<void>;
   /** Cancel a pending delete within its grace window and restore the row. */
   undoDeleteConversation: (conversationId: string) => void;
   /** Duplicate a conversation and open the copy — optimistic. */
-  duplicateConversation: (conversationId: string) => Promise<void>;
+  duplicateConversation: (conversationId: string, workspaceId?: string) => Promise<void>;
   /** Transient toast backing the post-delete undo affordance, or null. */
   conversationDeleteNotice: {
     workspaceId: string;
@@ -214,8 +225,8 @@ export interface WorkspaceState {
   } | null;
   rebuildWorkspaceIndex: (workspaceId?: string) => Promise<void>;
   renameActiveFile: (toRelativePath: string) => Promise<void>;
-  /** Rename or move one file of the active workspace by its path. */
-  renameFile: (fromRelativePath: string, toRelativePath: string) => Promise<void>;
+  /** Rename or move one file by its path. */
+  renameFile: (fromRelativePath: string, toRelativePath: string, workspaceId?: string) => Promise<void>;
   /** The user saves the note on screen. One deleted under its tab comes back. */
   saveActiveFile: () => Promise<void>;
   /** The answer when another program changed the lines the user did. */
@@ -225,7 +236,8 @@ export interface WorkspaceState {
   /** Writes every unsaved note, with what is still in the editor, before
    *  something reads the files or the app goes. */
   saveAllDirtyBuffers: () => Promise<void>;
-  selectFile: (path: string) => Promise<void>;
+  /** Shows the note, and with it goes to its folder. */
+  selectFile: (path: string, workspaceId?: string) => Promise<void>;
   /** Read the active file's buffer if it isn't loaded — the invariant that keeps
    *  the editor off a stuck "Loading file…" when the active file changes without
    *  a read (closing/deleting a tab, restoring tabs). */

@@ -18,12 +18,13 @@ const files = [
   { relativePath: "Projects/Archive/Old.md", lastModifiedMs: 1, sizeBytes: 1 },
 ];
 const folders = ["Projects", "Projects/Archive"];
+const shown = [{ id: "w", name: "notes", path: "/notes", files, folders, scan: "done" as const }];
 
 function renderTree(activePath: string) {
   render(
     <ConfirmProvider>
       <TextPromptProvider>
-        <FileTree activePath={activePath} files={files} folders={folders} onDelete={vi.fn()} onRename={vi.fn()} onMoveFile={vi.fn()} onSelectFile={vi.fn()} />
+        <FileTree activePath={activePath} shown={shown} activeFolderId="w" onDelete={vi.fn()} onRename={vi.fn()} onMoveFile={vi.fn()} onSelectFile={vi.fn()} />
       </TextPromptProvider>
     </ConfirmProvider>,
   );
@@ -35,7 +36,7 @@ const folderButton = (name: string) => screen.getByTitle(name).closest("[aria-ex
 // zero tall and draw no rows. Every element gets a window-sized box here.
 const realRect = HTMLElement.prototype.getBoundingClientRect;
 beforeEach(() => {
-  useWorkspaceStore.setState({ newNoteDir: "" });
+  useWorkspaceStore.setState({ newNoteDir: "", activeWorkspaceId: "w" });
   HTMLElement.prototype.getBoundingClientRect = () => new DOMRect(0, 0, 300, 600);
   Object.defineProperty(HTMLElement.prototype, "offsetHeight", { configurable: true, get: () => 600 });
   Object.defineProperty(HTMLElement.prototype, "offsetWidth", { configurable: true, get: () => 300 });

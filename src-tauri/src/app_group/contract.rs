@@ -179,6 +179,7 @@ mod tests {
         };
         let list = WorkspaceList {
             active_workspace_id: Some("5b8f0d2e-1c4a-4f6b-9e3d-7a2c8b1f0e4d".to_owned()),
+            shown_workspace_ids: Vec::new(),
             onboarding: Default::default(),
             workspaces: vec![
                 record("5b8f0d2e-1c4a-4f6b-9e3d-7a2c8b1f0e4d", "My Notes"),

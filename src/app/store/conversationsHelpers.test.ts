@@ -40,8 +40,8 @@ describe("the chat of a folder shown again", () => {
 describe("the chat of a folder no longer shown", () => {
   beforeEach(() => leave.mockClear());
 
-  const showing = (activeWorkspaceId: string, chatThread: WorkspaceChatThread) => () =>
-    ({ activeWorkspaceId, workspaces: [{ ...createWorkspaceFromPath("/notes"), id: "notes", chatThread }] }) as unknown as WorkspaceState;
+  const showing = (folderId: string, chatThread: WorkspaceChatThread) => () =>
+    ({ folderIds: [folderId], workspaces: [{ ...createWorkspaceFromPath("/notes"), id: "notes", chatThread }] }) as unknown as WorkspaceState;
 
   it("is free for another window", () => {
     leaveChatNotShown(showing("thesis", talk), "notes");

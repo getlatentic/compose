@@ -1,18 +1,16 @@
 import { useEffect } from "react";
-import { subscribeToWorkspaceFs } from "../lib/ipc/fileWatcherClient";
 import { listenHere } from "../lib/ipc/windowsClient";
 import { isTauriRuntime } from "../lib/runtime/desktopRuntime";
 import { AppShell } from "./AppShell";
-import { lookAtNoteFiles } from "../lib/ipc/liveNotesClient";
 import { useWorkspaceStore } from "./workspaceStore";
 import { useUiStore } from "./store/uiStore";
 import { openPathFromOs, useExternalFileOpen } from "../features/workspace/useExternalFileOpen";
 import { useServiceNewNote } from "../features/workspace/useServiceNewNote";
 import { useShareInbox } from "../features/workspace/useShareInbox";
 import { useNewItemActions } from "../features/workspace/useNewItemActions";
-import { leaveChatNotShown } from "./store/conversationsHelpers";
 import { useSaveOnExit } from "./useSaveOnExit";
 import { useSharedPrefs } from "./useSharedPrefs";
+import { useShownFolders } from "./useShownFolders";
 import { useWindowNews } from "./useWindowNews";
 import { MARKDOWN_EXTENSIONS, PLAIN_TEXT_EXTENSIONS } from "../lib/documents/documentKind";
 
@@ -25,13 +23,11 @@ import { MARKDOWN_EXTENSIONS, PLAIN_TEXT_EXTENSIONS } from "../lib/documents/doc
  */
 export function MainApp() {
   const activeWorkspaceId = useWorkspaceStore((state) => state.activeWorkspaceId);
-  const handleFsEvent = useWorkspaceStore((state) => state.handleFsEvent);
-  const loadActiveWorkspaceFiles = useWorkspaceStore((state) => state.loadActiveWorkspaceFiles);
-  const refreshWorkspaceTree = useWorkspaceStore((state) => state.refreshWorkspaceTree);
   const saveActiveFile = useWorkspaceStore((state) => state.saveActiveFile);
   const hasFolder = activeWorkspaceId !== null;
   const openSearch = useUiStore((state) => state.openSearch);
 
+  useShownFolders();
   useSaveOnExit();
   useWindowNews();
   useSharedPrefs();
@@ -84,60 +80,6 @@ export function MainApp() {
   }, []);
 
   useEffect(() => {
-    if (!activeWorkspaceId) {
-      return;
-    }
-    void loadActiveWorkspaceFiles();
-    return () => leaveChatNotShown(useWorkspaceStore.getState, activeWorkspaceId);
-  }, [activeWorkspaceId, loadActiveWorkspaceFiles]);
-
-  useEffect(() => {
-    if (!activeWorkspaceId) {
-      return;
-    }
-    let cancelled = false;
-    let unsubscribe: (() => void) | null = null;
-
-    subscribeToWorkspaceFs(activeWorkspaceId, (event) => {
-      void handleFsEvent(activeWorkspaceId, event);
-    })
-      .then((unlisten) => {
-        if (cancelled) {
-          unlisten();
-        } else {
-          unsubscribe = unlisten;
-        }
-      })
-      .catch(() => {
-        // ignore — fs events are best-effort
-      });
-
-    return () => {
-      cancelled = true;
-      if (unsubscribe) {
-        unsubscribe();
-      }
-    };
-  }, [activeWorkspaceId, handleFsEvent]);
-
-  // Compensating refresh on window focus (VS Code does the same): whatever a
-  // watcher gap missed while the app was in the background gets reconciled the
-  // moment the user comes back. Storm-guarded + min-interval in the store, so
-  // cmd-tabbing around doesn't re-walk the vault.
-  useEffect(() => {
-    if (!activeWorkspaceId) {
-      return;
-    }
-    function onFocus() {
-      void refreshWorkspaceTree(activeWorkspaceId ?? undefined);
-      // A file outside every workspace may have had its watch miss something too.
-      void lookAtNoteFiles().catch(() => undefined);
-    }
-    window.addEventListener("focus", onFocus);
-    return () => window.removeEventListener("focus", onFocus);
-  }, [activeWorkspaceId, refreshWorkspaceTree]);
-
-  useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       const mod = event.metaKey || event.ctrlKey;
       if (mod && !event.shiftKey && !event.altKey && event.key === "s") {
@@ -173,8 +115,8 @@ export function MainApp() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [hasFolder, saveActiveFile, openSearch]);
 
-  // Render the shell immediately — the active workspace's file scan runs in the
-  // background (loadActiveWorkspaceFiles above) and streams into the file tree,
+  // Render the shell immediately — the shown folders' file scans run in the
+  // background (useShownFolders) and streams into the file tree,
   // which shows its own loading state. Gating the whole app on the scan made a
   // large iCloud vault wait seconds at launch (and stick if the scan stalled).
   return <AppShell />;

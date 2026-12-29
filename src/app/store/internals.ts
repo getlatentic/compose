@@ -1,5 +1,6 @@
 import type { EditGuard } from "../../lib/ipc/harnessRunClient";
 import type { Workspace } from "../workspace/types";
+import type { WorkspaceStoreGet } from "./types";
 
 /** Replace one workspace in the array via a transform, leaving the rest by
  * reference. The workhorse for every workspace-scoped state update. */
@@ -11,6 +12,12 @@ export function updateWorkspace(
   return workspaces.map((workspace) =>
     workspace.id === workspaceId ? transform(workspace) : workspace,
   );
+}
+
+/** The folder an action works in: the one named, or the active one. */
+export function folderFor(get: WorkspaceStoreGet, workspaceId: string | undefined): Workspace | null {
+  if (workspaceId === undefined) return get().activeWorkspace();
+  return get().workspaces.find((workspace) => workspace.id === workspaceId) ?? null;
 }
 
 /** Best-effort human message from an unknown thrown value. */
