@@ -8,15 +8,21 @@ import { isTauriRuntime } from "../../lib/runtime/desktopRuntime";
  * queued before the window mounted, then each one its event announces. Only the
  * queue is read, so an item is handled once however many main windows come and
  * go — the window can be closed and made again while Compose keeps running.
- * Listening before the first drain leaves no gap between the two.
+ * Listening before the first drain leaves no gap between the two. Items stay
+ * queued while `isReady` is false.
  */
-export function useNativeQueue(event: string, drainCommand: string, handle: (item: string) => Promise<void>): void {
+export function useNativeQueue(
+  event: string,
+  drainCommand: string,
+  handle: (item: string) => Promise<void>,
+  isReady = true,
+): void {
   const latest = useRef(handle);
   latest.current = handle;
 
   useEffect(
     function bindNativeQueue() {
-      if (!isTauriRuntime()) return;
+      if (!isTauriRuntime() || !isReady) return;
       let unlisten: (() => void) | null = null;
       let disposed = false;
       let draining: Promise<void> = Promise.resolve();
@@ -49,6 +55,6 @@ export function useNativeQueue(event: string, drainCommand: string, handle: (ite
         unlisten?.();
       };
     },
-    [event, drainCommand],
+    [event, drainCommand, isReady],
   );
 }

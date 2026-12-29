@@ -41,7 +41,12 @@ pub fn workspace_remove<R: Runtime>(
     if windows.is_shown_by_another(window.label(), &workspace_id) {
         return Err("This folder is open in another window. Close that window first.".to_owned());
     }
-    let list = registry.remove(workspace_id)?;
+    let list = registry.remove(workspace_id.clone())?;
+    if windows.folder_of(window.label()) == Some(workspace_id) {
+        if let Some(next) = &list.active_workspace_id {
+            show_folder(&window, next);
+        }
+    }
     tell_others(&window, News::Folders);
     Ok(list_for(&window, list))
 }

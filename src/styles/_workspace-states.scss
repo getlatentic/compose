@@ -40,13 +40,11 @@
 }
 
 /* === Editor toolbar: Comments button badge === */
-/* === No-workspace welcome (replaces the standalone dashboard) === */
+/* === A window with no folder: one panel set into the frame === */
 .no-workspace {
   display: flex;
   flex: 1 1 auto;
   min-block-size: 0;
-  align-items: center;
-  justify-content: center;
   overflow: auto;
   padding: 2rem;
   background: var(--cds-background);
@@ -58,6 +56,8 @@
   gap: 1rem;
   inline-size: 100%;
   max-inline-size: 30rem;
+  // Centres it, and leaves its top in reach when it is taller than the window.
+  margin: auto;
 }
 
 .no-workspace__title {
@@ -83,21 +83,6 @@
   margin-block-start: 0.25rem;
 }
 
-.no-workspace__recent {
-  display: grid;
-  gap: 0.5rem;
-  margin-block-start: 0.5rem;
-}
-
-.no-workspace__recent-heading {
-  margin: 0;
-  font-size: 0.875rem;
-  font-weight: 600;
-  letter-spacing: 0.01em;
-  text-transform: uppercase;
-  color: var(--cds-text-secondary);
-}
-
 .no-workspace__recent-list {
   display: grid;
   margin: 0;
@@ -107,21 +92,15 @@
 }
 
 .no-workspace__recent-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
   border-block-end: 1px solid var(--cds-border-subtle-01);
-}
-
-.no-workspace__recent-row:hover {
-  background: var(--cds-layer-hover-01);
 }
 
 .no-workspace__recent-open {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 0.75rem;
+  inline-size: 100%;
   padding: 0.625rem 0.75rem;
   border: 0;
   background: transparent;
@@ -129,14 +108,14 @@
   text-align: start;
   font: inherit;
   color: inherit;
-  min-inline-size: 0;
+
+  &:hover {
+    background: var(--cds-layer-hover-01);
+  }
 }
 
 .no-workspace__recent-icon {
-  display: grid;
-  place-items: center;
-  inline-size: 1.5rem;
-  block-size: 1.5rem;
+  margin-inline: 0.25rem;
   color: var(--cds-icon-secondary);
 }
 
@@ -154,24 +133,35 @@
 .no-workspace__recent-meta span {
   color: var(--cds-text-helper);
   font-size: 0.75rem;
+  line-height: 1.45;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.no-workspace__recent-remove {
-  padding: 0.375rem 0.625rem;
-  border: 0;
-  background: transparent;
+.no-workspace__recent-elsewhere {
   color: var(--cds-text-helper);
-  font: inherit;
-  font-size: 0.75rem;
-  cursor: pointer;
+  font-size: 0.6875rem;
 }
 
-.no-workspace__recent-remove:hover {
-  color: var(--cds-text-error);
-  text-decoration: underline;
+.no-workspace__other {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-block-size: 2.5rem;
+  padding-inline: 0.875rem;
+  border: 1px solid var(--cds-border-strong-01);
+  border-radius: 4px;
+  background: var(--cds-layer-01);
+  color: var(--cds-text-primary);
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--cds-layer-hover-01);
+  }
 }
 
 // Rename dialog: an editable base name with the extension pinned beside it as a

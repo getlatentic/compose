@@ -88,7 +88,7 @@ pub fn run() {
     // finished app rather than an empty shell that fills in. Empty when there is
     // nothing to say, which injects nothing and leaves the front end's own IPC
     // fan-out — still the source of truth — to do exactly what it did before.
-    let boot_script = boot_payload::init_script(app_identity::profile_dir(), None);
+    let boot_script = boot_payload::init_script(app_identity::profile_dir(), main_windows::Shown::LastUsed);
     boot_native_mark("boot-payload");
 
     let builder = launch::builder();
@@ -198,6 +198,7 @@ pub fn run() {
             files::workspace_scan,
             files::workspace_files_snapshot,
             main_window::window_open,
+            main_windows::window_folders_elsewhere,
             launch_window::launch_window_ready,
             launch_window::launch_document_parsed,
             login_item::login_item_status,

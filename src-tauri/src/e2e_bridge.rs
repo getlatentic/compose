@@ -21,7 +21,7 @@ use crate::db::clipboard_history::{ClipboardKind, NewClipboardItem};
 use crate::db::MetadataStore;
 use crate::launch_window::Place;
 use crate::live_notes::{LiveNotes, LIVE_NOTE_EVENT};
-use crate::main_windows::{MainWindows, FIRST_LABEL, NEWS_EVENT};
+use crate::main_windows::{MainWindows, Shown, FIRST_LABEL, NEWS_EVENT};
 use crate::workspace::WorkspaceRegistry;
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
@@ -62,6 +62,7 @@ bridge_commands![
     crate::workspace::workspace_save_tabs,
     crate::workspace::workspace_status,
     crate::workspace::commands::workspace_switch,
+    crate::main_windows::window_folders_elsewhere,
     crate::conversations::conversation_archive,
     crate::conversations::conversation_check_deletable,
     crate::conversations::conversation_read,
@@ -244,6 +245,12 @@ fn answer(app: &App<MockRuntime>, line: &str) -> Value {
         close_window(app, label);
         return json!({ "id": id, "ok": null });
     }
+    if cmd == "new_window" {
+        return match open_window(app, label, Shown::Choosing) {
+            Ok(_) => json!({ "id": id, "ok": null }),
+            Err(error) => json!({ "id": id, "err": error }),
+        };
+    }
     let args = parsed.get("args").cloned().unwrap_or_else(|| json!({}));
     let webview = match window(app, label) {
         Ok(webview) => webview,
@@ -263,7 +270,11 @@ fn window(app: &App<MockRuntime>, label: &str) -> Result<WebviewWindow<MockRunti
     if let Some(open) = app.get_webview_window(label) {
         return Ok(open);
     }
-    let shown = app.state::<WorkspaceRegistry>().list()?.active_workspace_id;
+    let active = app.state::<WorkspaceRegistry>().list()?.active_workspace_id;
+    open_window(app, label, active.map_or(Shown::LastUsed, Shown::Folder))
+}
+
+fn open_window(app: &App<MockRuntime>, label: &str, shown: Shown) -> Result<WebviewWindow<MockRuntime>, String> {
     let given = app.state::<MainWindows>().add(shown, Place::InFront);
     if given != label {
         return Err(format!("the next window is {given}, not {label}"));

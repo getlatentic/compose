@@ -2,32 +2,27 @@ import { type CSSProperties } from "react";
 import { EditorRegion } from "../features/editor/EditorRegion";
 import { PerfProfiler } from "../lib/perf/PerfProfiler";
 import { WorkspaceSidebar } from "../features/workspace/WorkspaceSidebar";
+import { ChooseFolder } from "../features/workspace/ChooseFolder";
 import { NoWorkspaceWelcome } from "../features/workspace/NoWorkspaceWelcome";
 import { WorkspaceSearchPopover } from "../features/workspace/WorkspaceSearchPopover";
 import { SettingsDialog } from "../features/settings/SettingsDialog";
 import { ChatRegion } from "../features/chat/ChatRegion";
 import { useWorkspaceStore } from "./workspaceStore";
+import { shellView } from "./shellView";
 import { useUiStore } from "./store/uiStore";
 
 /**
  * The layout shell for the editor / chat / sidebar — the "main app" chrome.
  * Deliberately subscribes to only **narrow** state: the pane-visibility UI
- * flags and a boolean "is a workspace active". Both are primitives, so the
+ * flags and which view to show. Both are primitives, so the
  * shell re-renders on pane toggles / workspace switches — never on a keystroke.
  * The document-heavy regions (EditorRegion, ChatRegion, WorkspaceSidebar) each
  * self-subscribe, so content churn stays contained to the editor region.
  */
 export function AppShell() {
-  // Boolean selector: reads `workspaces` but returns a primitive, so it only
-  // re-renders the shell when the active-workspace existence flips, not when a
-  // workspace object changes (e.g. on every edit). A focused external file
-  // also earns the shell — with zero workspaces, an OS-opened file must
-  // still get an editor, not vanish behind the welcome card.
-  const hasActiveWorkspace = useWorkspaceStore(
-    (state) =>
-      state.workspaces.some((workspace) => workspace.id === state.activeWorkspaceId) ||
-      state.focusedArea === "loose",
-  );
+  // A primitive, so an edit, which changes a workspace object, does not render
+  // the shell again.
+  const view = useWorkspaceStore(shellView);
   const editorOpen = useUiStore((state) => state.editorOpen);
   const chatOpen = useUiStore((state) => state.chatOpen);
   const sidebarCollapsed = useUiStore((state) => state.sidebarCollapsed);
@@ -52,9 +47,9 @@ export function AppShell() {
           * live in the sidebar, and the chat-toggle lives in the editor toolbar.
           * `titleBarStyle: Overlay` overlays the traffic lights onto the sidebar
           * titlebar row, so there's nothing left for a top header to host. */}
-        {!hasActiveWorkspace ? (
-          <NoWorkspaceWelcome />
-        ) : (
+        {view === "welcome" ? <NoWorkspaceWelcome /> : null}
+        {view === "chooseFolder" ? <ChooseFolder /> : null}
+        {view === "panes" ? (
           <div
             className={
               focusMode
@@ -91,7 +86,7 @@ export function AppShell() {
               </PerfProfiler>
             ) : null}
           </div>
-        )}
+        ) : null}
       </div>
       <WorkspaceSearchPopover />
       {settingsOpen ? <SettingsDialog onClose={() => closeSettings()} /> : null}

@@ -82,7 +82,7 @@ export function bootSeed(): Partial<WorkspaceState> {
     ? applyExternalFiles(createLooseWorkspace(), payload.externalFiles)
     : createLooseWorkspace();
   return {
-    activeWorkspaceId: activeWorkspaceId ?? real[0]?.id ?? null,
+    activeWorkspaceId,
     onboarding,
     workspaces: [...real, loose],
   };

@@ -122,11 +122,8 @@ export const createLifecycleSlice = (
         realWorkspaces(state.workspaces),
         workspaceList.workspaces,
       );
-      const activeWorkspaceId =
-        workspaceList.activeWorkspaceId ?? real[0]?.id ?? state.activeWorkspaceId;
-
       return {
-        activeWorkspaceId,
+        activeWorkspaceId: workspaceList.activeWorkspaceId,
         onboarding: workspaceList.onboarding,
         workspaces: [...real, loose],
       };

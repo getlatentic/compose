@@ -8,7 +8,7 @@
 use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewWindow, WebviewWindowBuilder};
 
 use crate::launch_window::{self, Place};
-use crate::main_windows::{self, MainWindows, FIRST_LABEL};
+use crate::main_windows::{self, MainWindows, Shown, FIRST_LABEL};
 use crate::workspace::WorkspaceRegistry;
 use crate::{app_identity, boot_payload};
 
@@ -18,8 +18,8 @@ const STEP: f64 = 28.0;
 /// Make the first window at launch, with the boot data read before the runtime
 /// started. The folder it shows is known once the registry is read.
 pub fn open_at_launch(app: &AppHandle, boot_script: String) {
-    let label = app.state::<MainWindows>().add(None, Place::InFront);
-    if let Err(error) = build(app, &label, None, None, Place::InFront, boot_script) {
+    let label = app.state::<MainWindows>().add(Shown::LastUsed, Place::InFront);
+    if let Err(error) = build(app, &label, None, Place::InFront, boot_script) {
         eprintln!("main window: {error}");
     }
 }
@@ -53,7 +53,7 @@ fn others_of_the_last_run(app: &AppHandle, front: &str) -> Vec<String> {
 /// From the front one back: each opens behind those already there.
 fn open_behind(app: &AppHandle, folders: Vec<String>) {
     for workspace_id in folders.into_iter().rev() {
-        open(app, Some(workspace_id), Place::Behind);
+        open(app, Shown::Folder(workspace_id), Place::Behind);
     }
 }
 
@@ -74,13 +74,13 @@ pub fn ensure(app: &AppHandle) {
     let app = app.clone();
     // Off the main thread, as the folder may be a cold iCloud one.
     std::thread::spawn(move || {
-        let shown = active_folder(&app);
-        if let Some(id) = &shown {
+        let active = active_folder(&app);
+        if let Some(id) = &active {
             app.state::<MainWindows>().shows(&label, id);
         }
         // Read before this window is counted as all there is.
-        let others = shown.as_deref().map(|id| others_of_the_last_run(&app, id)).unwrap_or_default();
-        open_as(&app, &label, None, shown, Place::InFront);
+        let others = active.as_deref().map(|id| others_of_the_last_run(&app, id)).unwrap_or_default();
+        open_as(&app, &label, None, active.map_or(Shown::LastUsed, Shown::Folder), Place::InFront);
         open_behind(&app, others);
     });
 }
@@ -107,37 +107,31 @@ pub fn emit_menu_choice(app: &AppHandle, event: &str) {
     }
 }
 
-/// File → New Window: another on the folder of the front one. With none open, it
-/// is the first, and the last run's come with it.
+/// File → New Window: one that asks which folder to show.
 pub fn open_another(app: &AppHandle) {
-    let windows = app.state::<MainWindows>();
-    let Some(front) = windows.front() else { return ensure(app) };
-    let shown = windows.folder_of(&front);
     let app = app.clone();
-    // Off the main thread, as the folder may be a cold iCloud one.
-    std::thread::spawn(move || open(&app, shown, Place::InFront));
+    // Off the main thread, as its boot data is read from the disk.
+    std::thread::spawn(move || open(&app, Shown::Choosing, Place::InFront));
 }
 
 /// Open in New Window: this folder in a window of its own.
 #[tauri::command(async)]
 pub fn window_open(workspace_id: String, app: AppHandle) -> Result<(), String> {
     app.state::<WorkspaceRegistry>().mark_opened(&workspace_id)?;
-    open(&app, Some(workspace_id), Place::InFront);
+    open(&app, Shown::Folder(workspace_id), Place::InFront);
     Ok(())
 }
 
-/// Opens a window on this folder, or on the one used last.
-fn open(app: &AppHandle, workspace_id: Option<String>, place: Place) {
+fn open(app: &AppHandle, shown: Shown, place: Place) {
     let over = front(app);
-    let shown = workspace_id.or_else(|| active_folder(app));
     let label = app.state::<MainWindows>().add(shown.clone(), place);
     open_as(app, &label, over, shown, place);
 }
 
 /// Its boot data is read now: that of the launch may be hours old.
-fn open_as(app: &AppHandle, label: &str, over: Option<WebviewWindow>, shown: Option<String>, place: Place) {
-    let boot_script = boot_payload::init_script(app_identity::profile_dir(), shown.as_deref());
-    match build(app, label, over, shown, place, boot_script) {
+fn open_as(app: &AppHandle, label: &str, over: Option<WebviewWindow>, shown: Shown, place: Place) {
+    let boot_script = boot_payload::init_script(app_identity::profile_dir(), shown);
+    match build(app, label, over, place, boot_script) {
         Ok(()) => main_windows::remember(app),
         Err(error) => eprintln!("main window: {error}"),
     }
@@ -148,14 +142,14 @@ fn build(
     app: &AppHandle,
     label: &str,
     over: Option<WebviewWindow>,
-    workspace_id: Option<String>,
     place: Place,
     boot_script: String,
 ) -> tauri::Result<()> {
     let window = make(app, label, over, place, boot_script).inspect_err(|_| app.state::<MainWindows>().closed(label))?;
-    if let Some(id) = &workspace_id {
-        // Its page may have gone on to another folder already.
-        main_windows::name_after_folder(&window, &app.state::<MainWindows>().folder_of(label).unwrap_or_else(|| id.clone()));
+    match app.state::<MainWindows>().shown_in(label) {
+        Some(Shown::Folder(id)) => main_windows::name_after_folder(&window, &id),
+        Some(Shown::Choosing) => window.set_title("Choose a Folder")?,
+        Some(Shown::LastUsed) | None => {}
     }
     crate::boot_native_mark("pre-focus");
     // Safari's Web Inspector opens with it in a build made with

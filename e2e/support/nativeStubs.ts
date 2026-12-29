@@ -23,7 +23,6 @@ const idle: Record<string, Stub> = {
   launch_document_parsed: () => null,
   ollama_installed: () => false,
   share_inbox_pending: () => [],
-  drain_pending_service_text: () => [],
   report_client_error: () => null,
   quit_waits_for_window: () => null,
   quit_saved: () => null,

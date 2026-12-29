@@ -39,6 +39,11 @@ export async function openInNewWindow(workspaceId: string): Promise<void> {
   await invoke("window_open", { workspaceId });
 }
 
+/** The ids of the folders the other windows show. */
+export async function foldersElsewhere(): Promise<string[]> {
+  return isTauriRuntime() ? invoke<string[]>("window_folders_elsewhere") : [];
+}
+
 export function isFirstWindow(): boolean {
   return !isTauriRuntime() || getCurrentWebviewWindow().label === FIRST_WINDOW;
 }

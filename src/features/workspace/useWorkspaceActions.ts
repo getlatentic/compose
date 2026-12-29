@@ -27,8 +27,7 @@ const browserPreviewWorkspacePath =
 /**
  * The open-folder / recent / remove logic that used to live in the (now
  * deleted) DashboardScreen. Extracted as a single hook so both surfaces that
- * open workspaces — the top-bar {@link WorkspaceMenu} and the no-workspace
- * welcome card — share one implementation instead of duplicating it.
+ * open workspaces — the folder menu, the welcome screen and a new window — share one implementation instead of duplicating it.
  *
  * Opening a workspace flows through the store's `switchWorkspace` so the shell
  * activates it in place (there is no separate dashboard view to leave anymore).

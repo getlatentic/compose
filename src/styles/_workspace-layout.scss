@@ -179,6 +179,12 @@ body.pane-resizing {
     box-shadow: var(--shadow-panel);
   }
 
+  .no-workspace {
+    margin: $gutter;
+    border-radius: $outer-radius;
+    box-shadow: var(--shadow-panel);
+  }
+
   .workspace > :last-child {
     border-start-end-radius: $outer-radius;
     border-end-end-radius: $outer-radius;

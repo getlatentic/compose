@@ -29,17 +29,18 @@ export function MainApp() {
   const loadActiveWorkspaceFiles = useWorkspaceStore((state) => state.loadActiveWorkspaceFiles);
   const refreshWorkspaceTree = useWorkspaceStore((state) => state.refreshWorkspaceTree);
   const saveActiveFile = useWorkspaceStore((state) => state.saveActiveFile);
+  const hasFolder = activeWorkspaceId !== null;
   const openSearch = useUiStore((state) => state.openSearch);
 
   useSaveOnExit();
   useWindowNews();
   useSharedPrefs();
-  useNewItemMenu();
+  useNewItemMenu(hasFolder);
   // OS-opened files (Finder Open-With). Mounted HERE — after boot hydration —
   // so the cold-start drain routes against the real workspace list; earlier
   // arrivals stay buffered on the Rust side until this mounts.
   useExternalFileOpen();
-  useServiceNewNote();
+  useServiceNewNote(hasFolder);
   useShareInbox();
 
   // Native menu routing: View → Focus Mode (⌘⇧D), Compose → Settings… (⌘,),
@@ -147,7 +148,7 @@ export function MainApp() {
       // ⌘⇧F (Ctrl+Shift+F) opens workspace file search — ⌘S is save, ⌘P is print.
       if (mod && event.shiftKey && !event.altKey && event.key.toLowerCase() === "f") {
         event.preventDefault();
-        openSearch();
+        if (hasFolder) openSearch();
         return;
       }
       // ⌘⇧D toggles focus mode. In the packaged app the native View
@@ -170,7 +171,7 @@ export function MainApp() {
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [saveActiveFile, openSearch]);
+  }, [hasFolder, saveActiveFile, openSearch]);
 
   // Render the shell immediately — the active workspace's file scan runs in the
   // background (loadActiveWorkspaceFiles above) and streams into the file tree,
@@ -182,15 +183,14 @@ export function MainApp() {
 /**
  * File → New Note (⌘N) and New Folder (⌘⇧N).
  *
- * Here rather than at the app root: both need a workspace to create into, and
- * MainApp only mounts once there is one. The sidebar's "+ New" menu has
+ * Both need a folder to create into, so neither is heard before there is one. The sidebar's "+ New" menu has
  * advertised these two shortcuts since it was built with nothing bound to them.
  */
-function useNewItemMenu(): void {
+function useNewItemMenu(hasFolder: boolean): void {
   const { newNote, newFolder } = useNewItemActions();
 
   useEffect(() => {
-    if (!isTauriRuntime()) {
+    if (!isTauriRuntime() || !hasFolder) {
       return;
     }
     const unlistens = [
@@ -204,5 +204,5 @@ function useNewItemMenu(): void {
         }
       });
     };
-  }, [newNote, newFolder]);
+  }, [hasFolder, newNote, newFolder]);
 }

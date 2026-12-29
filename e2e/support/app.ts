@@ -29,11 +29,15 @@ export class ComposeApp {
   workspaceId = "";
   /** What the Save dialog answers next: a path, or null for Cancel. */
   savePath: string | null = null;
+  /** What the folder dialog answers next: a path, or null for Cancel. */
+  folderPath: string | null = null;
   /** The page of each open window, by its label. */
   private readonly windows = new Map<string, Page>();
   private windowsSoFar = 1;
   /** Files the system asked Compose to open and it has not taken yet. */
   private toOpen: string[] = [];
+  /** Text sent from another app's Services menu that no window has taken yet. */
+  private toNote: string[] = [];
 
   private constructor(
     readonly page: Page,
@@ -76,10 +80,23 @@ export class ComposeApp {
     await page.goto(this.url);
   }
 
+  private nextLabel(): string {
+    this.windowsSoFar += 1;
+    return `${FIRST_WINDOW}-${this.windowsSoFar}`;
+  }
+
+  /** File → New Window. */
+  async newWindow(): Promise<Page> {
+    const label = this.nextLabel();
+    await this.bridge.call("new_window", {}, label);
+    const page = await this.context.newPage();
+    await this.show(label, page);
+    return page;
+  }
+
   /** What `window_open` does: another window, on this folder. */
   private async openWindow(workspaceId: string): Promise<void> {
-    this.windowsSoFar += 1;
-    const label = `${FIRST_WINDOW}-${this.windowsSoFar}`;
+    const label = this.nextLabel();
     await this.bridge.call("workspace_switch", { workspaceId }, label);
     await this.show(label, await this.context.newPage());
   }
@@ -104,6 +121,8 @@ export class ComposeApp {
   private async route(cmd: string, args: Record<string, unknown>, label: string): Promise<{ ok: unknown } | { err: unknown }> {
     this.calls.push({ cmd, args });
     if (cmd === "plugin:dialog|save") return { ok: this.savePath };
+    if (cmd === "plugin:dialog|open") return { ok: this.folderPath };
+    if (cmd === "drain_pending_service_text") return { ok: this.toNote.splice(0) };
     if (cmd === "drain_pending_open_urls") return { ok: this.toOpen.splice(0) };
     if (cmd === "document_export_pdf") return exportPdfNatively(join(this.root, "profile"), args);
     if (cmd === "window_open") {
@@ -173,8 +192,14 @@ export class ComposeApp {
     await this.emit("compose:open-external-file", null);
   }
 
+  /** Another app's Services → New Note in Compose, with `page` in front. */
+  async noteFromAnotherApp(text: string, page: Page): Promise<void> {
+    this.toNote.push(text);
+    await this.emit("compose:new-note-from-selection", null, page);
+  }
+
   /** An event from the app to a window. */
-  private async emit(event: string, payload: unknown, page: Page = this.page): Promise<void> {
+  async emit(event: string, payload: unknown, page: Page = this.page): Promise<void> {
     await page.evaluate(([name, sent]) => (window as unknown as E2eWindow).__e2e.emit(name as string, sent), [event, payload]);
   }
 
