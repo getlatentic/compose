@@ -385,6 +385,8 @@ impl MetadataStore {
         Ok(())
     }
 
+    /// A file with nothing recorded of it, such as one too large to index, has
+    /// nothing to rename.
     pub fn rename_document(
         &self,
         vault_id: &str,
@@ -399,19 +401,20 @@ impl MetadataStore {
         let transaction = connection
             .transaction()
             .map_err(|error| format!("could not start document rename transaction: {error}"))?;
-        let doc_id = document_id_for_path(&transaction, from_relative)
-            .map_err(|error| format!("could not find document metadata: {error}"))?
-            .ok_or_else(|| format!("{from_relative} is not registered in document metadata"))?;
-        transaction
-            .execute(
-                "update documents
-                 set current_path = ?1, updated_at = ?2, deleted_at = null
-                 where doc_id = ?3",
-                params![to_relative, now, doc_id],
-            )
-            .map_err(|error| format!("could not rename document metadata: {error}"))?;
-        upsert_document_path_history(&transaction, &doc_id, to_relative, now)
-            .map_err(|error| format!("could not record document path history: {error}"))?;
+        let recorded = document_id_for_path(&transaction, from_relative)
+            .map_err(|error| format!("could not find document metadata: {error}"))?;
+        if let Some(doc_id) = recorded {
+            transaction
+                .execute(
+                    "update documents
+                     set current_path = ?1, updated_at = ?2, deleted_at = null
+                     where doc_id = ?3",
+                    params![to_relative, now, doc_id],
+                )
+                .map_err(|error| format!("could not rename document metadata: {error}"))?;
+            upsert_document_path_history(&transaction, &doc_id, to_relative, now)
+                .map_err(|error| format!("could not record document path history: {error}"))?;
+        }
         transaction
             .commit()
             .map_err(|error| format!("could not commit document rename metadata: {error}"))?;

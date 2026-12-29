@@ -1246,6 +1246,18 @@ mod tests {
     }
 
     #[test]
+    fn a_file_too_large_to_index_is_renamed() {
+        let dir = tempdir().expect("workspace");
+        let (registry, workspace_id) = registry_with_workspace(dir.path());
+        let metadata = MetadataStore::default();
+        let data = tempdir().expect("data");
+        metadata.init_from_dir(data.path()).expect("metadata");
+        fs::write(dir.path().join("large.md"), vec![b'a'; LARGEST_WHOLE_FILE as usize + 1]).expect("write");
+        rename_note(&registry, &metadata, &workspace_id, "large.md", "other.md").expect("rename");
+        assert!(dir.path().join("other.md").exists());
+    }
+
+    #[test]
     fn rename_moves_into_subdir() {
         let dir = tempdir().expect("tempdir");
         let (registry, workspace_id) = registry_with_workspace(dir.path());
