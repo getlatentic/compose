@@ -199,7 +199,9 @@ async function applySandbox(set: WorkspaceStoreSet, get: WorkspaceStoreGet, work
   const applied: SandboxChange[] = [];
   const left: SandboxChange[] = [];
   for (const change of changes) {
-    const isIn = !change.stale && (await applyReviewChange(runId, change.workspaceId, change.relativePath).then(() => true, () => false));
+    const { workspaceId: folderId, relativePath } = change;
+    const accepted = { workspaceId: folderId, relativePath, isEdit: change.kind === "modified" };
+    const isIn = !change.stale && (await applyReviewChange(runId, accepted).then(() => true, () => false));
     (isIn ? applied : left).push(change);
   }
   addToChat(set, workspaceId, (thread) => {
@@ -268,7 +270,11 @@ export async function applyFileReviewChange(
 ): Promise<void> {
   const folderId = suggestion.workspaceId ?? workspaceId;
   try {
-    await applyReviewChange(suggestion.runId, folderId, suggestion.filePath);
+    await applyReviewChange(suggestion.runId, {
+      workspaceId: folderId,
+      relativePath: suggestion.filePath,
+      isEdit: suggestion.kind === "rewrite",
+    });
     set((state) => ({
       workspaces: updateWorkspace(state.workspaces, workspaceId, (workspace) =>
         markWorkspaceSuggestion(workspace, suggestion.id, "accepted", null, Date.now()),

@@ -24,6 +24,7 @@ mod folders;
 mod overlay;
 mod session;
 mod snapshot;
+mod strays;
 #[cfg(test)]
 mod tests;
 
@@ -35,7 +36,7 @@ pub use snapshot::snapshot_diff;
 use crate::live_notes::LiveNotes;
 use crate::db::MetadataStore;
 use crate::files::clone::clone_workspace;
-use crate::files::diff::{diff_workspace, FileChange, FileChangeKind};
+use crate::files::diff::{diff_run, FileChange};
 use crate::workspace::WorkspaceRegistry;
 use serde::{Deserialize, Serialize};
 use session::{ReviewSession, ReviewedFolder, SnapshotBaseline};
@@ -112,24 +113,25 @@ fn prepare_sandbox(
     store: &ReviewSessionStore,
 ) -> Result<RunPlace, String> {
     let sandbox = tempfile::TempDir::new().map_err(|error| format!("could not create review sandbox: {error}"))?;
+    let (cwd, starts) = (sandbox.path().join("work"), sandbox.path().join("start"));
     let mut reviewed = Vec::with_capacity(folders.len());
-    for folder in folders {
+    for (index, folder) in folders.iter().enumerate() {
         let workspace_id = folder.workspace_id.clone();
         let real_root = registry.workspace_root(&workspace_id)?;
-        // Baseline first: it is both the undo point and the reference the
-        // diff uses to flag a file the user edits during the run.
+        // The undo point of what the run changes.
         snapshot_baseline(&real_root, &workspace_id, metadata)?;
-        let copy = folder.in_sandbox(sandbox.path());
+        let (copy, start) = (folder.in_sandbox(&cwd), starts.join(index.to_string()));
         clone_workspace(&real_root, &copy).map_err(|error| error.to_string())?;
+        clone_workspace(&copy, &start).map_err(|error| error.to_string())?;
         let files: Vec<SandboxFile> = sandbox_files.iter().filter(|file| file.workspace_id == workspace_id).cloned().collect();
         apply_sandbox_overlay(&copy, &files)?;
-        reviewed.push(ReviewedFolder { workspace_id, real_root, copy });
+        reviewed.push(ReviewedFolder { workspace_id, real_root, copy, start });
     }
     let place = RunPlace {
-        cwd: sandbox.path().to_path_buf(),
+        cwd: cwd.clone(),
         views: reviewed.iter().map(|folder| folder.copy.clone()).collect(),
     };
-    store.open(run_id, ReviewSession { folders: reviewed, _sandbox: sandbox })?;
+    store.open(run_id, ReviewSession { cwd, folders: reviewed, _sandbox: sandbox })?;
     Ok(place)
 }
 
@@ -142,31 +144,28 @@ pub struct RunChange {
     pub change: FileChange,
 }
 
-/// Compare a run's copies against the live folders and return the file-level
-/// changes, with `stale` set on any file the user changed during the run.
-pub fn review_diff(store: &ReviewSessionStore, metadata: &MetadataStore, run_id: &str) -> Result<Vec<RunChange>, String> {
+/// What a run changed in its copies, with `stale` set on any file somebody else
+/// changed in the folder during the run.
+pub fn review_diff(store: &ReviewSessionStore, run_id: &str) -> Result<Vec<RunChange>, String> {
+    let (cwd, folders) = store.place(run_id)?;
+    strays::take_in(&cwd, &folders)?;
     let mut all = Vec::new();
-    for folder in store.folders(run_id)? {
-        for change in folder_diff(&folder, metadata)? {
-            all.push(RunChange { workspace_id: folder.workspace_id.clone(), change });
-        }
+    for ReviewedFolder { workspace_id, real_root, copy, start } in &folders {
+        let changes = diff_run(copy, start, real_root).map_err(|error| error.to_string())?;
+        all.extend(changes.into_iter().map(|change| RunChange { workspace_id: workspace_id.clone(), change }));
     }
     Ok(all)
 }
 
-fn folder_diff(folder: &ReviewedFolder, metadata: &MetadataStore) -> Result<Vec<FileChange>, String> {
-    let mut changes = diff_workspace(&folder.copy, &folder.real_root).map_err(|error| error.to_string())?;
-    for change in &mut changes {
-        if change.kind == FileChangeKind::Created {
-            continue;
-        }
-        let baseline = metadata.current_document_hash(&folder.workspace_id, &change.relative_path)?;
-        let current = std::fs::read(folder.real_root.join(&change.relative_path))
-            .ok()
-            .map(|bytes| crate::db::content_hash_bytes(&bytes));
-        change.stale = matches!((baseline, current), (Some(base), Some(now)) if base != now);
-    }
-    Ok(changes)
+/// A change of a run that is to go into the real folder.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AcceptedChange {
+    pub workspace_id: String,
+    pub relative_path: String,
+    /// It was shown as an edit of a file that is there. Where the file has moved
+    /// or gone since, writing it would bring back a second one at the old place.
+    pub is_edit: bool,
 }
 
 /// Apply one reviewed change to the real workspace: write the clone's version
@@ -178,8 +177,7 @@ pub fn apply_review_change(
     registry: &WorkspaceRegistry,
     metadata: &MetadataStore,
     run_id: &str,
-    workspace_id: &str,
-    relative_path: &str,
+    AcceptedChange { workspace_id, relative_path, is_edit }: &AcceptedChange,
 ) -> Result<(), String> {
     if !is_safe_relative(relative_path) {
         return Err("invalid file path".to_owned());
@@ -187,11 +185,14 @@ pub fn apply_review_change(
     let folder = store
         .folders(run_id)?
         .into_iter()
-        .find(|folder| folder.workspace_id == workspace_id)
+        .find(|folder| &folder.workspace_id == workspace_id)
         .ok_or_else(|| "the run was not over that folder".to_owned())?;
     let clone_path = folder.copy.join(relative_path);
 
     if clone_path.is_file() {
+        if *is_edit && !folder.real_root.join(relative_path).is_file() {
+            return Err(format!("{relative_path} was moved or deleted since, so this change was not made."));
+        }
         // Created or modified — copy the clone's content to the real file.
         let bytes = std::fs::read(&clone_path).map_err(|error| error.to_string())?;
         match String::from_utf8(bytes) {
@@ -235,10 +236,9 @@ fn is_safe_relative(path: &str) -> bool {
 #[tauri::command(async)]
 pub fn workspace_review_diff(
     run_id: String,
-    metadata: State<'_, MetadataStore>,
     review: State<'_, ReviewSessionStore>,
 ) -> Result<Vec<RunChange>, String> {
-    review_diff(&review, &metadata, &run_id)
+    review_diff(&review, &run_id)
 }
 
 /// What a `Snapshot`-mode run changed on disk, vs its pre-run baseline. Unlike
@@ -256,14 +256,13 @@ pub fn workspace_snapshot_diff(
 #[tauri::command(async)]
 pub fn workspace_apply_review_change(
     run_id: String,
-    workspace_id: String,
-    relative_path: String,
+    change: AcceptedChange,
     registry: State<'_, WorkspaceRegistry>,
     metadata: State<'_, MetadataStore>,
     review: State<'_, ReviewSessionStore>,
     live: State<'_, LiveNotes>,
 ) -> Result<(), String> {
-    apply_review_change(&review, &registry, &metadata, &run_id, &workspace_id, &relative_path)?;
+    apply_review_change(&review, &registry, &metadata, &run_id, &change)?;
     live.look_at_files();
     Ok(())
 }

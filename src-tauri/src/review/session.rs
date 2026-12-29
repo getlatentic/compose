@@ -16,6 +16,9 @@ pub struct ReviewSessionStore {
 }
 
 pub(super) struct ReviewSession {
+    /// Where the run works.
+    pub cwd: PathBuf,
+    /// The folder of the run's chat first.
     pub folders: Vec<ReviewedFolder>,
     /// The copies live here; the `TempDir` deletes them on drop.
     pub _sandbox: tempfile::TempDir,
@@ -26,7 +29,12 @@ pub(super) struct ReviewSession {
 pub(super) struct ReviewedFolder {
     pub workspace_id: String,
     pub real_root: PathBuf,
+    /// Where the run works on it.
     pub copy: PathBuf,
+    /// A second copy that nothing changes: the folder as the run found it. What
+    /// differs from it in `copy` is the run's doing, and in the folder itself
+    /// somebody else's.
+    pub start: PathBuf,
 }
 
 /// The pre-run state of a `Snapshot`-mode run: where it ran, and which stored
@@ -51,14 +59,18 @@ impl ReviewSessionStore {
         Ok(())
     }
 
-    /// The folders a run is over, cloned so callers do file I/O without holding
-    /// the lock.
     pub(super) fn folders(&self, run_id: &str) -> Result<Vec<ReviewedFolder>, String> {
+        self.place(run_id).map(|(_, folders)| folders)
+    }
+
+    /// Where a run works and the folders it is over, cloned so callers do file
+    /// I/O without holding the lock.
+    pub(super) fn place(&self, run_id: &str) -> Result<(PathBuf, Vec<ReviewedFolder>), String> {
         self.sessions
             .lock()
             .map_err(|_| "review session lock was poisoned".to_owned())?
             .get(run_id)
-            .map(|session| session.folders.clone())
+            .map(|session| (session.cwd.clone(), session.folders.clone()))
             .ok_or_else(|| "no review is in progress for this run".to_owned())
     }
 

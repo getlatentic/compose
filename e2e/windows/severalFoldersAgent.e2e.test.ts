@@ -81,4 +81,32 @@ describe("the assistant of a window with two folders", () => {
     await app.row("New.md").waitFor();
     await expect.poll(() => panel(app).locator(".applied__path").allInnerTexts()).toHaveLength(3);
   });
+
+  it("undoes nothing the user did while it worked", async () => {
+    const app = await start(false);
+    await app.agent.willDo({
+      isHeld: true,
+      write: { "reading/New.md": "new\n", "workspace/Doc.md": "the agent's\n", "summary.md": "of both\n" },
+      say: "Changed both.",
+    });
+    await panel(app).getByRole("textbox", { name: "Message your assistant" }).fill("Change them");
+    await panel(app).getByRole("button", { name: "Send message" }).click();
+    await expect.poll(() => app.agent.hasRead(), { timeout: 10_000 }).toBe(true);
+
+    await editor(app.page).click();
+    await app.page.keyboard.press("Meta+ArrowDown");
+    await app.page.keyboard.type("typed meanwhile");
+    await expect.poll(() => app.read("../reading/Else.md"), { timeout: 5_000 }).toContain("typed meanwhile");
+    await app.write("../reading/Mine.md", "made meanwhile\n");
+    await app.write("Doc.md", "the user's\n");
+    await app.agent.goOn();
+    await expect.poll(() => panel(app).innerText(), { timeout: 10_000 }).toContain("Changed both.");
+
+    await expect.poll(() => app.read("../reading/New.md").catch(() => "")).toBe("new\n");
+    await expect.poll(() => app.read("../reading/summary.md").catch(() => "")).toBe("of both\n");
+    expect(await app.read("../reading/Else.md")).toContain("typed meanwhile");
+    expect(await app.read("../reading/Mine.md")).toBe("made meanwhile\n");
+    expect(await app.read("Doc.md")).toBe("the user's\n");
+    await expect.poll(() => panel(app).locator(".suggestion__path").allInnerTexts()).toEqual(["workspace › Doc.md"]);
+  });
 });

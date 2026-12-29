@@ -53,12 +53,19 @@ export async function snapshotDiff(runId: string): Promise<ReviewFileChange[]> {
   return invoke<ReviewFileChange[]>("workspace_snapshot_diff", { runId });
 }
 
+export interface AcceptedChange {
+  readonly workspaceId: string;
+  readonly relativePath: string;
+  /** Shown as an edit of a file that is there: refused where it is there no more. */
+  readonly isEdit: boolean;
+}
+
 /** Apply one approved change to the real workspace (write / create / trash). */
-export async function applyReviewChange(runId: string, workspaceId: string, relativePath: string): Promise<void> {
+export async function applyReviewChange(runId: string, change: AcceptedChange): Promise<void> {
   if (!isTauriRuntime()) {
     throw new Error("Reviewing assistant edits requires the desktop runtime.");
   }
-  await invoke<void>("workspace_apply_review_change", { runId, workspaceId, relativePath });
+  await invoke<void>("workspace_apply_review_change", { runId, change });
 }
 
 /** Discard a run's clone sandbox. Safe to call more than once. */

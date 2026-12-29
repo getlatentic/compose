@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const reviewCleanup = vi.fn(async (_runId: string) => {});
-const applyReviewChange = vi.fn(async (_runId: string, _workspaceId: string, _path: string) => {});
+const applyReviewChange = vi.fn(async (_runId: string, _change: unknown) => {});
 let changed: Suggestion[] = [];
 vi.mock("../../lib/ipc/filesClient", () => ({ scanWorkspace: vi.fn(async () => []) }));
 vi.mock("../../lib/ipc/reviewClient", () => ({
-  applyReviewChange: (...args: [string, string, string]) => applyReviewChange(...args),
+  applyReviewChange: (...args: [string, unknown]) => applyReviewChange(...args),
   reviewCleanup: (runId: string) => reviewCleanup(runId),
   reviewDiff: () => Promise.resolve(changed),
   snapshotDiff: vi.fn(),
@@ -185,7 +185,10 @@ describe("a run over two folders whose changes need no review", () => {
   it("puts each in the folder it is of, and shows what it did", async () => {
     changed = [change("a.md"), change("a.md", { workspaceId: "ws" })];
     const message = await finish();
-    expect(applyReviewChange.mock.calls).toEqual([["r1", "reading", "a.md"], ["r1", "ws", "a.md"]]);
+    expect(applyReviewChange.mock.calls).toEqual([
+      ["r1", { workspaceId: "reading", relativePath: "a.md", isEdit: true }],
+      ["r1", { workspaceId: "ws", relativePath: "a.md", isEdit: true }],
+    ]);
     expect(message.appliedChanges).toMatchObject([{ workspaceId: "reading", filePath: "a.md" }, { workspaceId: "ws" }]);
     expect(reviewCleanup).toHaveBeenCalledWith("r1");
   });

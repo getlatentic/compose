@@ -1,4 +1,5 @@
 use super::*;
+use crate::files::diff::FileChangeKind;
 use std::fs;
 use tempfile::tempdir;
 
@@ -50,7 +51,12 @@ fn prepare(h: &Harness, guard: EditGuard) -> PathBuf {
 }
 
 fn apply(h: &Harness, workspace_id: &str, relative_path: &str) -> Result<(), String> {
-    apply_review_change(&h.review, &h.registry, &h.metadata, "run-1", workspace_id, relative_path)
+    accept(h, workspace_id, relative_path, false)
+}
+
+fn accept(h: &Harness, workspace_id: &str, relative_path: &str, is_edit: bool) -> Result<(), String> {
+    let change = AcceptedChange { workspace_id: workspace_id.to_owned(), relative_path: relative_path.to_owned(), is_edit };
+    apply_review_change(&h.review, &h.registry, &h.metadata, "run-1", &change)
 }
 
 #[test]
@@ -83,7 +89,7 @@ fn diff_then_accept_applies_clone_edits_to_real_files() {
     fs::remove_file(clone_root.join("keep.md")).unwrap();
 
     let changes: Vec<FileChange> =
-        review_diff(&h.review, &h.metadata, "run-1").expect("diff").into_iter().map(|found| found.change).collect();
+        review_diff(&h.review, "run-1").expect("diff").into_iter().map(|found| found.change).collect();
     let paths: Vec<_> = changes.iter().map(|c| c.relative_path.as_str()).collect();
     assert_eq!(paths, vec!["edit.md", "keep.md", "new.md"]);
     assert!(changes.iter().all(|c| !c.stale), "nothing changed under us");
@@ -119,7 +125,7 @@ fn diff_flags_a_file_the_user_changed_during_the_run() {
     fs::write(h.root.join("edit.md"), "user typed here").unwrap();
 
     let changes: Vec<FileChange> =
-        review_diff(&h.review, &h.metadata, "run-1").expect("diff").into_iter().map(|found| found.change).collect();
+        review_diff(&h.review, "run-1").expect("diff").into_iter().map(|found| found.change).collect();
     let change = changes
         .iter()
         .find(|c| c.relative_path == "edit.md")
@@ -248,7 +254,7 @@ fn a_run_over_two_folders_changes_each_file_in_its_own() {
     fs::remove_file(cwd.join("Notes/old.md")).unwrap();
     fs::write(cwd.join("Thesis/new.md"), "new").unwrap();
 
-    let changes = review_diff(&h.review, &h.metadata, "run-1").expect("diff");
+    let changes = review_diff(&h.review, "run-1").expect("diff");
     let found: Vec<_> = changes.iter().map(|found| (found.workspace_id.as_str(), found.change.relative_path.as_str())).collect();
     assert_eq!(found, [(h.workspace_id.as_str(), "new.md"), (&second_id, "old.md"), (&second_id, "same.md")]);
     for found in &changes {
@@ -259,6 +265,82 @@ fn a_run_over_two_folders_changes_each_file_in_its_own() {
     assert_eq!(fs::read_to_string(h.root.join("same.md")).unwrap(), "thesis");
     assert_eq!(fs::read_to_string(h.root.join("new.md")).unwrap(), "new");
     assert!(apply(&h, "another", "same.md").is_err());
+}
+
+/// What the run "run-1" changed, by path, and whether each is in doubt.
+fn found(h: &Harness) -> Vec<(String, FileChangeKind, bool)> {
+    let changes = review_diff(&h.review, "run-1").expect("diff");
+    changes.into_iter().map(|found| (found.change.relative_path, found.change.kind, found.change.stale)).collect()
+}
+
+#[test]
+fn what_the_user_does_during_a_run_is_not_the_runs() {
+    let h = setup(&[("typed.md", "before"), ("renamed.md", "r"), ("gone.md", "g"), ("picture.png", "old")]);
+    prepare(&h, EditGuard::Clone);
+    crate::files::write_and_record(&h.registry, &h.metadata, &h.workspace_id, "typed.md", "typed since").unwrap();
+    crate::files::write_and_record(&h.registry, &h.metadata, &h.workspace_id, "made.md", "made since").unwrap();
+    fs::rename(h.root.join("renamed.md"), h.root.join("new name.md")).unwrap();
+    fs::remove_file(h.root.join("gone.md")).unwrap();
+    fs::write(h.root.join("picture.png"), "drawn since").unwrap();
+    assert_eq!(found(&h), []);
+}
+
+#[test]
+fn a_file_both_changed_is_in_doubt_however_the_user_changed_it() {
+    let h = setup(&[("both.md", "before"), ("moved.md", "m"), ("deleted.md", "d"), ("same.md", "s")]);
+    let copy = prepare(&h, EditGuard::Clone);
+    for path in ["both.md", "moved.md", "same.md", "made.md"] {
+        fs::write(copy.join(path), "the agent's").unwrap();
+    }
+    fs::remove_file(copy.join("deleted.md")).unwrap();
+    for (path, text) in [("both.md", "typed"), ("deleted.md", "typed"), ("made.md", "typed"), ("same.md", "the agent's")] {
+        crate::files::write_and_record(&h.registry, &h.metadata, &h.workspace_id, path, text).unwrap();
+    }
+    fs::remove_file(h.root.join("moved.md")).unwrap();
+    let expected = [
+        ("both.md", FileChangeKind::Modified),
+        ("deleted.md", FileChangeKind::Deleted),
+        ("made.md", FileChangeKind::Modified),
+        ("moved.md", FileChangeKind::Created),
+    ];
+    assert_eq!(found(&h), expected.map(|(path, kind)| (path.to_owned(), kind, true)));
+    let shown = review_diff(&h.review, "run-1").unwrap();
+    assert_eq!(shown[0].change.original_text.as_deref(), Some("typed"), "what accepting would replace");
+}
+
+#[test]
+fn an_edit_does_not_bring_back_a_note_that_moved_since() {
+    let h = setup(&[("note.md", "before")]);
+    let copy = prepare(&h, EditGuard::Clone);
+    fs::write(copy.join("note.md"), "after").unwrap();
+    fs::rename(h.root.join("note.md"), h.root.join("moved.md")).unwrap();
+    assert!(accept(&h, &h.workspace_id, "note.md", true).unwrap_err().contains("moved or deleted"));
+    assert!(!h.root.join("note.md").exists());
+}
+
+#[test]
+fn a_file_written_beside_the_folders_goes_to_the_chats_own() {
+    let h = setup(&[("summary.md", "an older one")]);
+    let (cwd, _second, second_id) = prepare_two(&h, &[("a.md", "a")], &[]);
+    fs::write(cwd.join("summary.md"), "of both").unwrap();
+    fs::create_dir(cwd.join("Drafts")).unwrap();
+    fs::write(cwd.join("Drafts/one.md"), "one").unwrap();
+    fs::write(cwd.join(".lock"), "").unwrap();
+    let changes = review_diff(&h.review, "run-1").expect("diff");
+    let found: Vec<_> = changes.iter().map(|found| (found.workspace_id.as_str(), found.change.relative_path.as_str())).collect();
+    assert_eq!(found, [(h.workspace_id.as_str(), "Drafts/one.md"), (&h.workspace_id, "summary 2.md")]);
+    assert_ne!(second_id, h.workspace_id);
+    apply(&h, &h.workspace_id, "summary 2.md").expect("apply");
+    assert_eq!(fs::read_to_string(h.root.join("summary 2.md")).unwrap(), "of both");
+    assert_eq!(fs::read_to_string(h.root.join("summary.md")).unwrap(), "an older one");
+}
+
+#[test]
+fn a_folder_the_agent_renamed_is_not_a_folder_of_deleted_notes() {
+    let h = setup(&[("same.md", "thesis")]);
+    let (cwd, _second, _) = prepare_two(&h, &[("a.md", "a")], &[]);
+    fs::rename(cwd.join("Notes"), cwd.join("Notes old")).unwrap();
+    assert!(review_diff(&h.review, "run-1").unwrap_err().contains("Notes"));
 }
 
 #[test]
@@ -275,7 +357,7 @@ fn a_change_goes_to_the_window_with_its_folder_beside_its_fields() {
     let h = setup(&[("note.md", "before")]);
     let copy = prepare(&h, EditGuard::Clone);
     fs::write(copy.join("note.md"), "after").unwrap();
-    let sent = serde_json::to_value(&review_diff(&h.review, &h.metadata, "run-1").expect("diff")[0]).unwrap();
+    let sent = serde_json::to_value(&review_diff(&h.review, "run-1").expect("diff")[0]).unwrap();
     assert_eq!(sent["workspaceId"], h.workspace_id.as_str());
     assert_eq!((&sent["relativePath"], &sent["newText"]), (&"note.md".into(), &"after".into()));
 }

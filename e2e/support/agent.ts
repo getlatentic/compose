@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -7,6 +7,8 @@ export interface AgentWork {
   readonly write?: Readonly<Record<string, string>>;
   readonly remove?: readonly string[];
   readonly say?: string;
+  /** It has read the notes, and waits for {@link ScriptedAgent.goOn} to do the rest. */
+  readonly isHeld?: boolean;
 }
 
 /** What a run gave the agent: its folder, the notes in it, and the prompt. */
@@ -62,7 +64,17 @@ export class ScriptedAgent {
   }
 
   async willDo(work: AgentWork): Promise<void> {
+    await Promise.all(["go", "saw.json"].map((name) => rm(join(this.folder, name), { force: true })));
     await writeFile(join(this.folder, "do.json"), JSON.stringify(work));
+  }
+
+  /** Whether the run has read the notes. */
+  async hasRead(): Promise<boolean> {
+    return access(join(this.folder, "saw.json")).then(() => true, () => false);
+  }
+
+  async goOn(): Promise<void> {
+    await writeFile(join(this.folder, "go"), "");
   }
 
   async saw(): Promise<AgentSight> {

@@ -10,7 +10,7 @@ use std::io::{BufRead, Write};
 use super::line_diff::unified;
 use super::profile::Profile;
 use crate::files::diff::{FileChange, FileChangeKind};
-use crate::review::{apply_review_change, review_diff, snapshot_diff, ReviewSessionStore};
+use crate::review::{apply_review_change, review_diff, snapshot_diff, AcceptedChange, ReviewSessionStore};
 
 /// Review the changes a `--edit` run made on its copy of the workspace, and
 /// apply the ones `policy` picks to the real notes.
@@ -22,11 +22,18 @@ pub fn review_clone_run(
     input: &mut dyn BufRead,
     out: &mut dyn Write,
 ) -> Result<String, String> {
-    let found = review_diff(reviews, &profile.metadata, run_id)?;
+    let found = review_diff(reviews, run_id)?;
     // The command's runs are over one folder.
     let workspace_id = found.first().map(|found| found.workspace_id.clone()).unwrap_or_default();
     let changes: Vec<FileChange> = found.into_iter().map(|found| found.change).collect();
-    let apply = |path: &str| apply_review_change(reviews, &profile.registry, &profile.metadata, run_id, &workspace_id, path);
+    let apply = |change: &FileChange| {
+        let accepted = AcceptedChange {
+            workspace_id: workspace_id.clone(),
+            relative_path: change.relative_path.clone(),
+            is_edit: change.kind == FileChangeKind::Modified,
+        };
+        apply_review_change(reviews, &profile.registry, &profile.metadata, run_id, &accepted)
+    };
     review(&changes, policy, input, out, apply)
 }
 
@@ -73,7 +80,7 @@ pub fn review(
     policy: Applying,
     input: &mut dyn BufRead,
     out: &mut dyn Write,
-    mut apply: impl FnMut(&str) -> Result<(), String>,
+    mut apply: impl FnMut(&FileChange) -> Result<(), String>,
 ) -> Result<String, String> {
     if changes.is_empty() {
         return Ok("the agent changed no notes".to_owned());
@@ -101,7 +108,7 @@ pub fn review(
             },
         };
         if take {
-            apply(&change.relative_path).map_err(|error| format!("{}: {error}", change.relative_path))?;
+            apply(change).map_err(|error| format!("{}: {error}", change.relative_path))?;
             applied += 1;
         } else {
             left += 1;
@@ -180,8 +187,8 @@ mod tests {
 
     fn run(changes: &[FileChange], policy: Applying, typed: &str) -> (Result<String, String>, Vec<String>, String) {
         let (mut applied, mut out) = (Vec::new(), Vec::new());
-        let result = review(changes, policy, &mut typed.as_bytes(), &mut out, |path| {
-            applied.push(path.to_owned());
+        let result = review(changes, policy, &mut typed.as_bytes(), &mut out, |change| {
+            applied.push(change.relative_path.clone());
             Ok(())
         });
         (result, applied, String::from_utf8(out).unwrap())

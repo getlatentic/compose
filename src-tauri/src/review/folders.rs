@@ -22,7 +22,7 @@ impl RunFolder {
     }
 
     /// The folders of a run in `workspace_id`: that one, or the `several` a
-    /// request names.
+    /// request names, with it first.
     pub fn of_run(workspace_id: &str, several: &[RunFolder]) -> Result<Vec<Self>, String> {
         if several.is_empty() {
             return Ok(vec![Self::alone(workspace_id)]);
@@ -34,10 +34,11 @@ impl RunFolder {
                 return Err(format!("a run cannot name a folder {:?}", folder.name));
             }
         }
-        if !several.iter().any(|folder| folder.workspace_id == workspace_id) {
+        let (own, others): (Vec<_>, Vec<_>) = several.iter().cloned().partition(|folder| folder.workspace_id == workspace_id);
+        if own.is_empty() {
             return Err("a run covers the folder of its chat".to_owned());
         }
-        Ok(several.to_vec())
+        Ok([own, others].concat())
     }
 
     /// Where the folder's copy is in the run's sandbox.
@@ -64,6 +65,8 @@ mod tests {
         let alone = RunFolder::of_run("a", &[]).unwrap();
         assert_eq!(alone[0].in_sandbox(Path::new("/run")), Path::new("/run"));
         let both = RunFolder::of_run("a", &[folder("a", "Thesis"), folder("b", "Reading notes")]).unwrap();
+        let from_b = RunFolder::of_run("b", &both).unwrap();
+        assert_eq!(from_b[0].workspace_id, "b");
         assert_eq!(both[1].in_sandbox(Path::new("/run")), Path::new("/run/Reading notes"));
     }
 
