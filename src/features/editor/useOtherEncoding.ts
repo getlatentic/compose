@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
-import { selectFocusedWorkspace } from "../../app/store/activeWorkspace";
 import { errorMessage } from "../../app/store/internals";
 import { selectActiveRefusals } from "../../app/store/notUtf8";
+import { useActiveTextFile } from "../../app/useActiveTextFile";
 import { useWorkspaceStore } from "../../app/workspaceStore";
 import { FileConflictError, FileNotUtf8Error } from "../../lib/ipc/filesClient";
-import { convertToUtf8, readOtherEncoding, type ConvertedText, type TextFile } from "../../lib/ipc/textEncodingClient";
+import { convertToUtf8, readOtherEncoding, type ConvertedText } from "../../lib/ipc/textEncodingClient";
 import { showErrorToast } from "../toast/toastStore";
 
 export type OtherEncodingView =
@@ -18,16 +18,6 @@ export type OtherEncodingView =
 interface Choice {
   readonly encoding: string;
   readonly refusals: number;
-}
-
-function useActiveTextFile(): TextFile {
-  const workspaceId = useWorkspaceStore((state) => selectFocusedWorkspace(state)?.id ?? "");
-  const loose = useWorkspaceStore((state) => selectFocusedWorkspace(state)?.kind === "loose");
-  const path = useWorkspaceStore((state) => selectFocusedWorkspace(state)?.activeFilePath ?? "");
-  return useMemo(
-    () => (loose ? { kind: "external", path } : { kind: "workspace", workspaceId, relativePath: path }),
-    [loose, workspaceId, path],
-  );
 }
 
 /**

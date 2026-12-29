@@ -2,6 +2,7 @@ import type { PagedViewOptions } from "@latentic/live-markdown";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { selectFocusedWorkspace } from "../../app/store/activeWorkspace";
+import { useActiveTextFile } from "../../app/useActiveTextFile";
 import { useWorkspaceLinkTargets } from "../../app/useWorkspaceLinkTargets";
 import { useWorkspaceStore } from "../../app/workspaceStore";
 import { openExternalUrl } from "../../lib/links/openExternal";
@@ -15,7 +16,7 @@ const OPENING: LargeDocumentState = { status: "opening" };
 /** The open file when it is too large to read whole: shown and edited a
  *  window at a time. */
 export function LargeDocument() {
-  const workspaceId = useWorkspaceStore((state) => selectFocusedWorkspace(state)?.id ?? "");
+  const file = useActiveTextFile();
   const workspacePath = useWorkspaceStore((state) => selectFocusedWorkspace(state)?.path);
   const path = useWorkspaceStore((state) => selectFocusedWorkspace(state)?.activeFilePath ?? "");
   // The file's time on disk as the folder watch last saw it: a change may be
@@ -40,16 +41,23 @@ export function LargeDocument() {
   };
 
   useEffect(() => {
-    if (!pages.current || !workspaceId || !path) return;
-    const opened = openLargeDocument(pages.current, workspaceId, path, viewOptions.current, setState);
+    if (!pages.current || !path) return;
+    const opened = openLargeDocument(pages.current, file, viewOptions.current, setState);
     session.current = opened;
     return () => {
       session.current = null;
       opened.dispose();
     };
-  }, [workspaceId, path]);
+  }, [file, path]);
 
   useEffect(() => session.current?.diskMayHaveChanged(), [seenOnDisk]);
+
+  // No folder watch sees a file outside every folder.
+  useEffect(() => {
+    const look = (): void => session.current?.diskMayHaveChanged();
+    window.addEventListener("focus", look);
+    return () => window.removeEventListener("focus", look);
+  }, []);
 
   const keepMine = useCallback(() => session.current?.keepMine(), []);
   const reload = useCallback(() => session.current?.reload(), []);

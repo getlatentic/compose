@@ -2,6 +2,7 @@ import { createPagedMarkdownView, type PagedMarkdownView, type PagedViewOptions 
 
 import { registerLargeDocumentSave } from "../../lib/editor/largeDocumentSaves";
 import { openPagedFile, type OpenedPagedFile } from "../../lib/ipc/pagedClient";
+import type { TextFile } from "../../lib/ipc/textEncodingClient";
 import { TextOutdatedError } from "../../lib/workspace/fileErrors";
 import { autosaveDelayMs, createPagedSaver, type PagedSaver, type SaveState } from "./pagedSaver";
 
@@ -43,20 +44,19 @@ const CHANGED_ELSEWHERE_MS = 300;
 const messageOf = (error: unknown, fallback: string): string => (error instanceof Error ? error.message : fallback);
 
 /**
- * Shows the large file at `relativePath` in `parent`: opens it without
+ * Shows a large file in `parent`: opens it without
  * reading it, lets the user edit it a window at a time, and writes it some
  * time after each run of edits.
  */
 export function openLargeDocument(
   parent: HTMLElement,
-  workspaceId: string,
-  relativePath: string,
+  textFile: TextFile,
   viewOptions: PagedViewOptions,
   onState: (state: LargeDocumentState) => void,
 ): LargeDocumentSession {
   let shown: Shown | null = null;
   let disposed = false;
-  const place = `${workspaceId}\n${relativePath}`;
+  const place = JSON.stringify(textFile);
   /** Each open and each close waits for the one before: the backend is
    *  never asked to open a file it is still closing. */
   let work: Promise<void> = Promise.resolve();
@@ -85,7 +85,7 @@ export function openLargeDocument(
   async function show(): Promise<void> {
     if (disposed) return;
     onState({ status: "opening" });
-    const file = await openPagedFile(workspaceId, relativePath, readAgainSoon);
+    const file = await openPagedFile(textFile, readAgainSoon);
     if (disposed) return file.close();
     const saver = createPagedSaver({
       sent: async () => shown?.view.sent(),

@@ -18,7 +18,7 @@ let changeElsewhere = (): void => {};
 let views: { onEditFailed?: (error: unknown) => void; onEdit?: () => void; onMove?: (byte: number) => void; startAt?: number }[] = [];
 
 vi.mock("../../lib/ipc/pagedClient", () => ({
-  openPagedFile: async (_workspaceId: string, _path: string, onChangedElsewhere: () => void): Promise<OpenedPagedFile> => {
+  openPagedFile: async (_file: unknown, onChangedElsewhere: () => void): Promise<OpenedPagedFile> => {
     changeElsewhere = onChangedElsewhere;
     log.push("open");
     return {
@@ -50,7 +50,7 @@ const settled = (): Promise<void> => new Promise((resolve) => setTimeout(resolve
 
 function opened(path = "Big.md") {
   const states: LargeDocumentState[] = [];
-  const session = openLargeDocument(document.createElement("div"), "workspace", path, {}, (state) => states.push(state));
+  const session = openLargeDocument(document.createElement("div"), { kind: "workspace", workspaceId: "workspace", relativePath: path }, {}, (state) => states.push(state));
   const last = (): string => {
     const state = states[states.length - 1];
     return state.status === "open" ? state.save.status : state.status;

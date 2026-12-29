@@ -14,7 +14,9 @@ use paged_document::{EditError, Edited, PagedDocument, SaveError, Saved, Window}
 use serde::Serialize;
 use tauri::{Emitter, Manager, Runtime, State, WebviewWindow};
 
+use crate::external::{allow_images_beside, ExternalFilesRegistry};
 use crate::files::{unsaved_copy, FileError};
+use crate::text_encoding::TextFile;
 use crate::workspace::WorkspaceRegistry;
 
 /// Tells a window that a large file it shows was changed in another.
@@ -263,13 +265,16 @@ pub struct PagedProgress {
 
 #[tauri::command(async)]
 pub fn paged_open<R: Runtime>(
-    workspace_id: String,
-    relative_path: String,
+    file: TextFile,
     window: WebviewWindow<R>,
-    registry: State<'_, WorkspaceRegistry>,
+    workspaces: State<'_, WorkspaceRegistry>,
+    external: State<'_, ExternalFilesRegistry>,
     documents: State<'_, PagedDocuments>,
 ) -> Result<PagedOpened, FileError> {
-    let path = registry.resolve_workspace_path(&workspace_id, &relative_path)?;
+    let path = file.resolve(&workspaces, &external)?;
+    if matches!(file, TextFile::External { .. }) {
+        allow_images_beside(window.app_handle(), &path);
+    }
     let (id, document) = documents.hold(window.label(), &path)?;
     Ok(PagedOpened { id, now: PagedNow::of(&document) })
 }
