@@ -106,3 +106,11 @@
   color: var(--cds-text-secondary);
   font-size: 0.875rem;
 }
+
+// A form in a note (drawn by the editor) is part of the app, not of the text:
+// it has the app's own font and surfaces whatever the note is set in.
+.cm-editor-host {
+  --cm-form-font-family: var(--font-ui);
+  --cm-form-background: var(--color-surface-raised);
+  --cm-form-field: var(--color-surface-default);
+}

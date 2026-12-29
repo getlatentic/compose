@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { isTauriRuntime } from "../runtime/desktopRuntime";
+import { formsAsMarkdown } from "../markdown/formsAsMarkdown";
 import { collectMermaidSvgs } from "../export/mermaidSvgs";
 import type { DocumentRef } from "../../app/workspace/documents";
 import type { ExportTypefaces } from "../theme/exportTypefaces";
@@ -33,7 +34,7 @@ interface ExportArgs {
 async function exportInvokeArgs(args: ExportArgs) {
   return {
     document: args.document,
-    content: args.content,
+    content: formsAsMarkdown(args.content),
     destinationPath: args.destinationPath,
     mermaidSvgs: await collectMermaidSvgs(args.content),
     typefaces: args.typefaces ?? null,

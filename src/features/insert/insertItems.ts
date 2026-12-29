@@ -1,6 +1,6 @@
 import type { EditorView } from "@codemirror/view";
 import { blockCommands } from "@latentic/live-markdown";
-import { Braces, Minus, Omega, Sigma, Table, Workflow } from "lucide-react";
+import { Braces, ClipboardList, Minus, Omega, Sigma, Table, Workflow } from "lucide-react";
 
 import type { IconMenuItem } from "../shared/IconMenu";
 import { openFormulaPanel } from "./formulaPanelStore";
@@ -18,6 +18,8 @@ const command = (run: (view: EditorView) => boolean) => (view: EditorView) => {
 
 const FORMULA: InsertItem = { key: "formula", label: "Formula", hint: "/formula", words: ["math", "latex", "equation"], Icon: Sigma, run: (view) => openFormulaPanel(view, "formula") };
 const SYMBOL: InsertItem = { key: "symbol", label: "Symbol", hint: "/symbol", words: ["greek", "math", "sign"], Icon: Omega, run: (view) => openFormulaPanel(view, "symbol") };
+// A new form has the caret in its first question, so the editor does not take it.
+const FORM: InsertItem = { key: "form", label: "Form", hint: "/form", words: ["questions", "template", "input", "fields", "textarea"], Icon: ClipboardList, run: (view) => void blockCommands.insertForm(view) };
 const DIAGRAM: InsertItem = { key: "diagram", label: "Diagram", hint: "/diagram", words: ["mermaid", "flowchart", "chart"], Icon: Workflow, run: command(blockCommands.insertDiagram) };
 const TABLE: InsertItem = { key: "table", label: "Table", hint: "/table", words: ["grid", "rows"], Icon: Table, run: command(blockCommands.insertTable) };
 const CODE: InsertItem = { key: "code", label: "Code", hint: "/code", words: ["snippet"], Icon: Braces, run: command(blockCommands.toggleCodeBlock) };
@@ -26,7 +28,7 @@ const DIVIDER: InsertItem = { key: "divider", label: "Divider", hint: "/divider"
 /** What can be put in a note, in the groups the menus show. */
 export const INSERT_GROUPS: readonly (readonly InsertItem[])[] = [
   [FORMULA, SYMBOL],
-  [DIAGRAM, TABLE, CODE, DIVIDER],
+  [FORM, DIAGRAM, TABLE, CODE, DIVIDER],
 ];
 
 /** The items whose name, or another word for them, starts with `query`. Those
