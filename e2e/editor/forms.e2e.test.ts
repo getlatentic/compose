@@ -80,6 +80,6 @@ describe("the menu of the +", () => {
     await app.page.getByRole("menuitem", { name: /^Divider/ }).hover();
     await expect.poll(lit).toEqual(["Divider"]);
     await app.page.keyboard.press("ArrowUp");
-    await expect.poll(lit).toEqual(["Code"]);
+    await expect.poll(lit).toEqual(["HTML"]);
   });
 });
