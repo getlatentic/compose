@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { isTauriRuntime } from "../runtime/desktopRuntime";
-import { FileConflictError, FileNotFoundError, FileNotUtf8Error, FileTooLargeError } from "../workspace/fileErrors";
+import { FileConflictError, FileNotFoundError, FileNotUtf8Error, FileTooLargeError, TextOutdatedError } from "../workspace/fileErrors";
 import {
   _resetVirtualWorkspaceForTests,
   vwCreate,
@@ -30,7 +30,7 @@ export interface WorkspaceWriteResult {
 }
 
 interface RawFileError {
-  kind: "conflict" | "tooLarge" | "notUtf8" | "notFound" | "alreadyExists" | "message";
+  kind: "conflict" | "tooLarge" | "notUtf8" | "outdated" | "notFound" | "alreadyExists" | "message";
   message?: string;
   latestLastModifiedMs?: number;
   sizeBytes?: number;
@@ -47,6 +47,9 @@ function normalizeFileError(raw: unknown): Error {
     }
     if (error.kind === "notUtf8") {
       return new FileNotUtf8Error();
+    }
+    if (error.kind === "outdated") {
+      return new TextOutdatedError();
     }
     if (error.kind === "notFound") {
       return new FileNotFoundError(error.message ?? error.kind);

@@ -1,5 +1,4 @@
 import type { WorkspaceState, WorkspaceStoreGet, WorkspaceStoreSet } from "./types";
-import { showErrorToast } from "../../features/toast/toastStore";
 import { acceptWorkspaceSuggestion, rejectWorkspaceSuggestion } from "../workspace/suggestions";
 import { addFileContextItem, removeContextItem } from "../workspace/chatContext";
 import { appendUserChatMessage, finalizeRun } from "../workspace/chatRun";
@@ -12,9 +11,7 @@ import { cancelHarnessRun as cancelHarnessRunIpc } from "../../lib/ipc/harnessRu
 import {
   updateWorkspace,
 } from "./internals";
-import {
-  persistComments,
-} from "./persistence";
+import { persistComments } from "./commentSaves";
 import {
   runAskAboutSelection,
 } from "./chatAskSelection";
@@ -64,7 +61,7 @@ export const createChatSlice = (
     if (edit) {
       accepted.fileContents[edit.filePath]?.note?.replace(edit);
     }
-    persistComments(get().workspaces, workspace.id, showErrorToast);
+    persistComments(get, workspace.id);
   },
   rejectSuggestedEdit: (suggestionId: string) => {
     const workspace = get().activeWorkspace();

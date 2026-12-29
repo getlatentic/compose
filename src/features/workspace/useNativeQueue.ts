@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 
+import { listenHere } from "../../lib/ipc/windowsClient";
 import { isTauriRuntime } from "../../lib/runtime/desktopRuntime";
 
 /**
@@ -34,9 +35,7 @@ export function useNativeQueue(event: string, drainCommand: string, handle: (ite
       };
 
       void (async () => {
-        const { listen } = await import("@tauri-apps/api/event");
-        if (disposed) return;
-        const stop = await listen(event, drain);
+        const stop = await listenHere(event, drain);
         if (disposed) {
           stop();
           return;

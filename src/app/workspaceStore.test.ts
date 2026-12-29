@@ -154,6 +154,18 @@ describe("workspace store", () => {
     expect(ws?.comments).toBe(existing);
   });
 
+  it("keeps the chat a window has going when it comes back to a folder", async () => {
+    vi.mocked(scanWorkspace).mockResolvedValue([]);
+    const id = useWorkspaceStore.getState().addWorkspace("/tmp/vault");
+    // The one a new window would open.
+    await newConversation(id, "claude");
+    useWorkspaceStore.setState((state) => ({
+      workspaces: state.workspaces.map((ws) => (ws.id === id ? { ...ws, chatThread: { ...ws.chatThread, conversationId: "mine", runState: "streaming" } } : ws)),
+    }));
+    await useWorkspaceStore.getState().loadActiveWorkspaceFiles();
+    expect(useWorkspaceStore.getState().activeWorkspace()?.chatThread).toMatchObject({ conversationId: "mine", runState: "streaming" });
+  });
+
   it("collapses a burst of rescan signals into one walk plus one trailing walk", async () => {
     // Deferred scans, so the burst arrives while the first walk is in flight.
     const resolvers: Array<(value: never[]) => void> = [];
@@ -503,7 +515,7 @@ describe("workspace store", () => {
       const ws = useWorkspaceStore.getState().addWorkspace("/tmp/vault");
       const [c1, c2] = await seed(ws, ["keep", "remove"]);
 
-      useWorkspaceStore.getState().deleteConversation(c2);
+      await useWorkspaceStore.getState().deleteConversation(c2);
       expect(
         (useWorkspaceStore.getState().conversations[ws] ?? []).some(
           (c) => c.conversationId === c2,
@@ -528,7 +540,7 @@ describe("workspace store", () => {
       const ids = await seed(ws, ["keep", "remove"]);
       const removed = ids[1];
 
-      useWorkspaceStore.getState().deleteConversation(removed);
+      await useWorkspaceStore.getState().deleteConversation(removed);
       await vi.advanceTimersByTimeAsync(6000);
       await useWorkspaceStore.getState().loadConversations(ws);
 
@@ -873,14 +885,6 @@ describe("index rebuild coalescing", () => {
     await useWorkspaceStore.getState().rebuildWorkspaceIndex(WS);
     expect(rebuildWorkspaceIndexIpc).toHaveBeenCalledTimes(1);
     expect(useIndexStore.getState().byWorkspace[WS]?.state).toBe("ready");
-  });
-
-  it("the backend's already-in-progress decline keeps the indexing state, not failed", async () => {
-    vi.mocked(rebuildWorkspaceIndexIpc).mockRejectedValueOnce(
-      new Error("workspace index build already in progress"),
-    );
-    await useWorkspaceStore.getState().rebuildWorkspaceIndex(WS);
-    expect(useIndexStore.getState().byWorkspace[WS]?.state).toBe("indexing");
   });
 
   it("a real failure still surfaces as failed", async () => {

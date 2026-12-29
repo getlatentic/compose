@@ -7,6 +7,9 @@
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Runtime};
 
+/// Opens a window, so it is not for a page to do.
+pub const NEW_WINDOW: &str = "new-window";
+
 /// Items this menu adds, as `(id, label, accelerator)`.
 ///
 /// One table rather than scattered literals so a test can check every
@@ -19,6 +22,7 @@ const ITEMS: &[(&str, &str, &str)] = &[
     // menu they work wherever focus is, including inside the editor.
     ("new-note", "New Note", "CmdOrCtrl+N"),
     ("new-folder", "New Folder", "CmdOrCtrl+Shift+N"),
+    (NEW_WINDOW, "New Window", "CmdOrCtrl+Alt+N"),
     ("print", "Print…", "CmdOrCtrl+P"),
     ("open-file", "Open File…", "CmdOrCtrl+O"),
     ("focus-mode", "Focus Mode", "CmdOrCtrl+Shift+D"),
@@ -32,7 +36,7 @@ const ITEMS: &[(&str, &str, &str)] = &[
     ("zoom-reset", "Actual Size", "CmdOrCtrl+0"),
 ];
 
-/// Ids whose menu event the front end listens for.
+/// Ids whose menu event the page of the front window listens for.
 pub const MENU_EVENT_IDS: &[&str] = &[
     "new-note",
     "new-folder",
@@ -63,6 +67,7 @@ pub fn build<R: Runtime>(handle: &AppHandle<R>) -> tauri::Result<Menu<R>> {
 
     let new_note = item(handle, "new-note")?;
     let new_folder = item(handle, "new-folder")?;
+    let new_window = item(handle, NEW_WINDOW)?;
     let print = item(handle, "print")?;
     let open_file = item(handle, "open-file")?;
     let focus = item(handle, "focus-mode")?;
@@ -89,6 +94,7 @@ pub fn build<R: Runtime>(handle: &AppHandle<R>) -> tauri::Result<Menu<R>> {
                 submenu.prepend(&PredefinedMenuItem::separator(handle)?)?;
                 submenu.prepend(&open_file)?;
                 submenu.prepend(&PredefinedMenuItem::separator(handle)?)?;
+                submenu.prepend(&new_window)?;
                 submenu.prepend(&new_folder)?;
                 submenu.prepend(&new_note)?;
                 submenu.append(&print)?;
@@ -116,6 +122,7 @@ pub fn build<R: Runtime>(handle: &AppHandle<R>) -> tauri::Result<Menu<R>> {
                 &[
                     &new_note,
                     &new_folder,
+                    &new_window,
                     &PredefinedMenuItem::separator(handle)?,
                     &open_file,
                     &print,
@@ -174,7 +181,7 @@ mod tests {
     fn every_built_item_is_routed() {
         for (id, _, _) in ITEMS {
             assert!(
-                MENU_EVENT_IDS.contains(id),
+                *id == NEW_WINDOW || MENU_EVENT_IDS.contains(id),
                 "{id} is in the menu but its event is never routed",
             );
         }

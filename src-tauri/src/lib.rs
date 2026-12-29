@@ -16,6 +16,8 @@ mod launch_window;
 pub mod live_notes;
 mod login_item;
 mod main_window;
+pub mod main_windows;
+mod conversations;
 mod stale_state;
 mod user_tool_dirs;
 mod data_reset;
@@ -86,7 +88,7 @@ pub fn run() {
     // finished app rather than an empty shell that fills in. Empty when there is
     // nothing to say, which injects nothing and leaves the front end's own IPC
     // fan-out — still the source of truth — to do exactly what it did before.
-    let boot_script = boot_payload::init_script(app_identity::profile_dir());
+    let boot_script = boot_payload::init_script(app_identity::profile_dir(), None);
     boot_native_mark("boot-payload");
 
     let builder = launch::builder();
@@ -133,27 +135,28 @@ pub fn run() {
             data_reset::app_reset_all_data,
             workspace::setup_complete_onboarding,
             workspace::setup_get_onboarding,
-            workspace::workspace_add,
-            workspace::workspace_list,
-            workspace::workspace_mark_opened,
-            workspace::workspace_remove,
+            workspace::commands::workspace_add,
+            workspace::commands::workspace_list,
+            workspace::commands::workspace_remove,
             workspace::workspace_save_tabs,
             workspace::workspace_status,
-            workspace::workspace_switch,
-            db::conversations::conversation_archive,
-            db::conversations::conversation_delete,
-            db::conversations::conversation_duplicate,
-            db::conversations::conversation_list,
-            db::conversations::conversation_load,
-            db::conversations::conversation_load_active,
-            db::conversations::conversation_new,
-            db::conversations::conversation_rename,
-            db::conversations::conversation_save,
+            workspace::commands::workspace_switch,
+            conversations::conversation_archive,
+            conversations::conversation_check_deletable,
+            conversations::conversation_delete,
+            conversations::conversation_duplicate,
+            conversations::conversation_leave,
+            conversations::conversation_list,
+            conversations::conversation_load,
+            conversations::conversation_load_active,
+            conversations::conversation_new,
+            conversations::conversation_rename,
+            conversations::conversation_save,
             db::metadata_append_llm_message,
-            db::metadata_load_comments,
+            db::comments::metadata_load_comments,
             db::metadata_load_llm_thread,
             db::metadata_record_llm_thread,
-            db::metadata_save_comments,
+            db::comments::metadata_change_comments,
             files::workspace_create_file,
             files::workspace_create_folder,
             files::workspace_delete_file,
@@ -184,6 +187,7 @@ pub fn run() {
             paged::paged_window_before,
             paged::paged_progress,
             paged::paged_edit,
+            paged::paged_reload,
             paged::paged_save,
             paged::paged_changed_on_disk,
             paged::paged_close,
@@ -191,6 +195,7 @@ pub fn run() {
             files::workspace_restore_version,
             files::workspace_scan,
             files::workspace_files_snapshot,
+            main_window::window_open,
             launch_window::launch_window_ready,
             launch_window::launch_document_parsed,
             login_item::login_item_status,

@@ -1,3 +1,4 @@
+import { listenHere } from "../../lib/ipc/windowsClient";
 import { useEffect } from "react";
 
 import { isTauriRuntime } from "../../lib/runtime/desktopRuntime";
@@ -115,11 +116,9 @@ export function useShareInbox(): void {
     }
 
     void (async () => {
-      const eventApi = await import("@tauri-apps/api/event");
-      if (disposed) return;
       // Listen before the first drain, so a clip that lands mid-drain is not
       // left waiting for the next launch.
-      unlisten = await eventApi.listen(SHARE_INBOX_EVENT, () => {
+      unlisten = await listenHere(SHARE_INBOX_EVENT, () => {
         void drain();
       });
       if (disposed) {

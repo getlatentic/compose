@@ -3,10 +3,8 @@ import { showErrorToast } from "../../features/toast/toastStore";
 import { applyScanResult } from "../workspace/files";
 import { applyFsEvent } from "../workspace/fsEvents";
 import type { WorkspaceFsEvent } from "../workspace/types";
-import {
-  persistComments,
-  persistTabs,
-} from "./persistence";
+import { persistComments } from "./commentSaves";
+import { persistTabs } from "./persistence";
 import {
   scanFolders,
   scanWorkspace,
@@ -55,7 +53,7 @@ async function runGuardedRescan(
           ),
         }));
         persistTabs(get().workspaces, workspaceId);
-        persistComments(get().workspaces, workspaceId, showErrorToast);
+        persistComments(get, workspaceId);
         void get().rebuildWorkspaceIndex(workspaceId);
       } catch {
         set((state) => ({

@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { listen } from "@tauri-apps/api/event";
+import { listenHere } from "../../lib/ipc/windowsClient";
 
 import { useUiStore } from "../../app/store/uiStore";
 import { isTauriRuntime } from "../../lib/runtime/desktopRuntime";
@@ -27,15 +27,15 @@ export function useAppZoom(): void {
       return;
     }
     const unlistens = [
-      listen("menu://zoom-in", () => {
+      listenHere("menu://zoom-in", () => {
         const { zoom: current, setZoom } = useUiStore.getState();
         setZoom(zoomIn(current));
       }),
-      listen("menu://zoom-out", () => {
+      listenHere("menu://zoom-out", () => {
         const { zoom: current, setZoom } = useUiStore.getState();
         setZoom(zoomOut(current));
       }),
-      listen("menu://zoom-reset", () => {
+      listenHere("menu://zoom-reset", () => {
         useUiStore.getState().setZoom(DEFAULT_ZOOM);
       }),
     ];

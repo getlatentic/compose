@@ -1,5 +1,4 @@
 import type { WorkspaceState, WorkspaceStoreGet, WorkspaceStoreSet } from "./types";
-import { useUiStore } from "./uiStore";
 import { LOOSE_WORKSPACE_ID, createLooseWorkspace, createWorkspaceFromPath, hydrateWorkspaceRecords, realWorkspaces } from "../workspace/workspaces";
 import { applyFileSnapshot, applyScanResult } from "../workspace/files";
 import { hydrateChatThread } from "../workspace/chatPersistence";
@@ -11,11 +10,10 @@ import {
   loadActiveConversation,
 } from "../../lib/ipc/conversationsClient";
 import {
-  loadWorkspaceComments,
-} from "../../lib/ipc/commentsClient";
-import {
   switchWorkspace as switchWorkspaceIpc,
 } from "../../lib/ipc/workspaceClient";
+import { readComments } from "./commentSaves";
+import { isChatEmpty } from "./conversationsHelpers";
 import {
   persistTabs,
 } from "./persistence";
@@ -51,7 +49,7 @@ function whenIdle(task: () => void): void {
 export const createLifecycleSlice = (
   set: WorkspaceStoreSet,
   get: WorkspaceStoreGet,
-): Pick<WorkspaceState, "activeWorkspace" | "activeWorkspaceId" | "workspaces" | "addWorkspace" | "removeWorkspace" | "switchWorkspace" | "hydrateWorkspaces" | "loadActiveWorkspaceFiles" | "rebuildWorkspaceIndex"> => ({
+): Pick<WorkspaceState, "activeWorkspace" | "activeWorkspaceId" | "workspaces" | "addWorkspace" | "switchWorkspace" | "hydrateWorkspaces" | "loadActiveWorkspaceFiles" | "rebuildWorkspaceIndex"> => ({
   activeWorkspace: () => {
     const { activeWorkspaceId, workspaces } = get();
     return workspaces.find((workspace) => workspace.id === activeWorkspaceId) ?? null;
@@ -81,26 +79,6 @@ export const createLifecycleSlice = (
     });
 
     return workspace.id;
-  },
-  removeWorkspace: (workspaceId: string) => {
-    if (workspaceId === LOOSE_WORKSPACE_ID) {
-      return;
-    }
-    set((state) => {
-      const workspaces = state.workspaces.filter((workspace) => workspace.id !== workspaceId);
-      const activeWorkspaceId =
-        state.activeWorkspaceId === workspaceId
-          ? realWorkspaces(workspaces)[0]?.id ?? null
-          : state.activeWorkspaceId;
-
-      return {
-        activeWorkspaceId,
-        workspaces,
-      };
-    });
-    if (!get().activeWorkspaceId) {
-      useUiStore.getState().closeChat();
-    }
   },
   switchWorkspace: (workspaceId: string) => {
     const workspace = get().workspaces.find((item) => item.id === workspaceId);
@@ -186,28 +164,27 @@ export const createLifecycleSlice = (
     // open its note CONCURRENTLY with the scan/comments/conversation so the
     // editor paints in one round-trip, not a second sequential read. A fresh
     // folder has no active file yet; its note is opened after the scan.
+    const isChatOpen = !isChatEmpty(get().activeWorkspace()?.chatThread);
     const knownActiveFile = get().activeWorkspace()?.activeFilePath || "";
     try {
       // Independent IPC calls, run concurrently rather than awaited in series —
       // the load is a single round-trip instead of four.
-      const [entries, folders, comments, conversation] = await Promise.all([
+      const [entries, folders, conversation] = await Promise.all([
         scanWorkspace(workspaceId),
         scanFolders(workspaceId).catch(() => [] as string[]),
-        // Guarded so only the SCAN owns the catch below — a comments hiccup must
-        // not read as "couldn't read your vault" or enter the scan retry. On
-        // failure fall back to the comments already in state (null marker), NOT
-        // an empty list: persistComments writes workspace.comments wholesale, so
-        // hydrating [] would wipe real comments on the next persist.
-        loadWorkspaceComments(workspaceId).catch(() => null),
         // Active conversation (most-recently-OPENED, non-archived) so the chat
         // survives reload. Best-effort — a failure mustn't block the scan.
-        loadActiveConversation(workspaceId).catch(() => null),
+        // A chat this window has going already stays.
+        isChatOpen ? null : loadActiveConversation(workspaceId).catch(() => null),
         loadBufferIfMissing(set, get, workspaceId, knownActiveFile),
+        // Guarded so only the SCAN owns the catch below — a comments hiccup must
+        // not read as "couldn't read your vault" or enter the scan retry.
+        readComments(set, get, workspaceId).catch(() => undefined),
       ]);
       set((state) => ({
         workspaces: updateWorkspace(state.workspaces, workspaceId, (item) => {
           const scanned = applyScanResult(
-            { ...item, comments: comments ?? item.comments, folders },
+            { ...item, folders },
             entries,
           );
           // Open the seeded Welcome note (or the first note) as PART of the scan
@@ -226,7 +203,7 @@ export const createLifecycleSlice = (
                   ).relativePath,
                 )
               : scanned;
-          return conversation
+          return conversation && isChatEmpty(withActiveFile.chatThread)
             ? {
                 ...withActiveFile,
                 chatThread: hydrateChatThread(withActiveFile.chatThread, conversation),
@@ -295,12 +272,7 @@ export const createLifecycleSlice = (
           const snapshot = await rebuildWorkspaceIndexIpc(targetWorkspaceId);
           useIndexStore.getState().setSnapshot(targetWorkspaceId, snapshot);
         } catch (error) {
-          const message = error instanceof Error ? error.message : "Workspace index failed";
-          // The backend's own single-flight guard declined us — another invoke
-          // is already crawling and will publish its snapshot; stay "indexing".
-          if (!message.includes("already in progress")) {
-            useIndexStore.getState().setFailed(targetWorkspaceId, message);
-          }
+          useIndexStore.getState().setFailed(targetWorkspaceId, error instanceof Error ? error.message : "Workspace index failed");
         }
       } while (flight.trailing);
       indexRebuildFlights.delete(targetWorkspaceId);

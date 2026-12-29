@@ -13,7 +13,10 @@ import {
 } from "../../lib/workspace/folderImport";
 import { stuckBuffers } from "../../lib/workspace/unsavedBuffers";
 import { useConfirm } from "../dialogs/ConfirmProvider";
+import { errorMessage } from "../../app/store/internals";
 import { useWorkspaceStore } from "../../app/workspaceStore";
+import { openInNewWindow } from "../../lib/ipc/windowsClient";
+import { showErrorToast } from "../toast/toastStore";
 import { showAddedWorkspace } from "./showAddedWorkspace";
 
 // Browser-preview only: the virtual "sample workspace" id (the path is just an
@@ -47,14 +50,15 @@ export interface WorkspaceActions {
   openSample: () => Promise<void>;
   /** Activate an already-known workspace by id. */
   openWorkspace: (workspaceId: string) => void;
-  /** Drop a workspace from the recent list (persisted, with a store fallback). */
+  /** Open a workspace in a window of its own. */
+  openInWindow: (workspaceId: string) => Promise<void>;
+  /** Drop a workspace from the recent list. One that another window shows stays. */
   removeRecent: (workspaceId: string) => Promise<void>;
 }
 
 export function useWorkspaceActions(): WorkspaceActions {
   const hydrateWorkspaces = useWorkspaceStore((state) => state.hydrateWorkspaces);
   const switchWorkspace = useWorkspaceStore((state) => state.switchWorkspace);
-  const removeStoreWorkspace = useWorkspaceStore((state) => state.removeWorkspace);
   const confirm = useConfirm();
 
   const [busy, setBusy] = useState(false);
@@ -135,6 +139,14 @@ export function useWorkspaceActions(): WorkspaceActions {
     switchWorkspace(workspaceId);
   }
 
+  async function openInWindow(workspaceId: string) {
+    try {
+      await openInNewWindow(workspaceId);
+    } catch (caught) {
+      showErrorToast(errorMessage(caught, "Could not open a new window"));
+    }
+  }
+
   async function removeRecent(workspaceId: string) {
     // Removing drops the workspace's in-memory buffers with it, so warn before
     // discarding unsaved edits (the folder's saved files on disk are untouched).
@@ -155,13 +167,13 @@ export function useWorkspaceActions(): WorkspaceActions {
       if (!confirmed) {
         return;
       }
-      for (const { note } of stuck) note?.discard();
     }
     try {
       const list = await removeWorkspace(workspaceId);
+      for (const { note } of stuck) note?.discard();
       hydrateWorkspaces(list);
-    } catch {
-      removeStoreWorkspace(workspaceId);
+    } catch (caught) {
+      showErrorToast(errorMessage(caught, "Could not remove the folder"));
     }
   }
 
@@ -173,6 +185,7 @@ export function useWorkspaceActions(): WorkspaceActions {
     openFolder,
     openSample,
     openWorkspace,
+    openInWindow,
     removeRecent,
   };
 }

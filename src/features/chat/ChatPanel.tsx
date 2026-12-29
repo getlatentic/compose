@@ -324,7 +324,7 @@ function ChatPanelInner() {
                   void exportConversation(openConversationId, openTitle ?? "conversation"),
                 onArchive: () =>
                   void archiveConversation(openConversationId, !openSummary.archived),
-                onDelete: () => deleteConversation(openConversationId),
+                onDelete: () => void deleteConversation(openConversationId),
               }}
             />
           ) : null}

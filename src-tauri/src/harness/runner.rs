@@ -37,7 +37,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{Emitter, State, WebviewWindow};
 
 pub const HARNESS_RUN_EVENT: &str = "harness_run";
 
@@ -45,10 +45,10 @@ pub const HARNESS_RUN_EVENT: &str = "harness_run";
 /// the command line.
 pub type EventSink = Arc<dyn Fn(&ChatEvent) + Send + Sync>;
 
-/// A sink that puts each event on the app's event bus for the chat panel.
-pub fn app_sink(app: AppHandle) -> EventSink {
+/// A sink that sends each event to the chat of the window that began the run.
+pub fn window_sink(window: WebviewWindow) -> EventSink {
     Arc::new(move |event| {
-        let _ = app.emit(HARNESS_RUN_EVENT, event);
+        let _ = window.emit_to(window.label(), HARNESS_RUN_EVENT, event);
     })
 }
 
@@ -141,6 +141,8 @@ pub struct RunnerState {
 #[derive(Default)]
 struct RunnerInner {
     runs: HashMap<String, ActiveRun>,
+    /// The window each run was begun in, by run id. One from the command line has none.
+    windows: HashMap<String, String>,
     /// App data dir, set once at boot. The live runs' pids are mirrored to a
     /// file here so a child orphaned by a hard crash can be killed on the next
     /// launch (see [`orphan_runs`]). `None` until set — pid bookkeeping is then
@@ -199,6 +201,15 @@ impl ActiveRun {
             pid: AtomicU32::new(0),
         }
     }
+
+    fn stop(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+        if let Ok(guard) = self.handle.lock() {
+            if let Some(handle) = guard.as_ref() {
+                let _ = handle.cancel();
+            }
+        }
+    }
 }
 
 impl RunnerState {
@@ -232,12 +243,26 @@ impl RunnerState {
             return;
         };
         for run in inner.runs.values() {
-            run.cancelled.store(true, Ordering::SeqCst);
-            if let Ok(guard) = run.handle.lock() {
-                if let Some(handle) = guard.as_ref() {
-                    let _ = handle.cancel();
-                }
+            run.stop();
+        }
+    }
+
+    /// Cancel the runs begun in a window that closed: nothing is left to show
+    /// what they do, or to stop them.
+    pub fn cancel_of_window(&self, label: &str) {
+        let Ok(inner) = self.inner.lock() else {
+            return;
+        };
+        for (run_id, run) in &inner.runs {
+            if inner.windows.get(run_id).is_some_and(|window| window == label) {
+                run.stop();
             }
+        }
+    }
+
+    fn begun_in(&self, run_id: &str, label: &str) {
+        if let Ok(mut inner) = self.inner.lock() {
+            inner.windows.insert(run_id.to_owned(), label.to_owned());
         }
     }
 
@@ -314,6 +339,7 @@ impl RunnerState {
     fn unregister(&self, run_id: &str) {
         if let Ok(mut inner) = self.inner.lock() {
             inner.runs.remove(run_id);
+            inner.windows.remove(run_id);
             inner.persist_pids();
         }
     }
@@ -326,9 +352,10 @@ pub fn run_harness_stream(
     runner: State<'_, RunnerState>,
     metadata: State<'_, MetadataStore>,
     review: State<'_, ReviewSessionStore>,
-    app: AppHandle,
+    window: WebviewWindow,
 ) -> Result<(), String> {
-    start_run(request, &registry, &runner, &metadata, &review, app_sink(app))
+    runner.begun_in(&request.run_id, window.label());
+    start_run(request, &registry, &runner, &metadata, &review, window_sink(window))
 }
 
 /// Begin a run and return once it is under way; its events arrive on `sink`

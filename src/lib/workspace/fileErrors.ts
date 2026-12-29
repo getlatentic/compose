@@ -28,6 +28,14 @@ export class FileNotUtf8Error extends Error {
   }
 }
 
+/** An edit was made to a text another window has changed since. */
+export class TextOutdatedError extends Error {
+  constructor() {
+    super("The text changed in another window, so what was typed last was left out");
+    this.name = "TextOutdatedError";
+  }
+}
+
 /** The file is over the size that is read whole. It is shown a window at a
  *  time instead (`pagedClient`). */
 export class FileTooLargeError extends Error {

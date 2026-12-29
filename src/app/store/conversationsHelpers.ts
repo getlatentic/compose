@@ -1,5 +1,7 @@
-import type { ConversationSummary } from "../../lib/ipc/conversationsClient";
+import { loadActiveConversation, type ConversationSummary } from "../../lib/ipc/conversationsClient";
+import { hydrateChatThread } from "../workspace/chatPersistence";
 import { resetChatThread } from "../workspace/chatRun";
+import type { WorkspaceChatThread } from "../workspace/types";
 import { updateWorkspace } from "./internals";
 import type { WorkspaceStoreGet, WorkspaceStoreSet } from "./types";
 
@@ -25,28 +27,40 @@ export function patchConversationList(
   return { ...conversations, [workspaceId]: transform(conversations[workspaceId] ?? []) };
 }
 
+/** Whether a reply is under way. Its run is bound to the live thread. */
+export function isChatRunning(thread: WorkspaceChatThread): boolean {
+  return Boolean(thread.activeRunId) || thread.runState === "starting" || thread.runState === "streaming";
+}
+
+/** Whether the thread is a new chat nothing was said in. */
+export function isChatEmpty(thread: WorkspaceChatThread | undefined): boolean {
+  return !thread || (!thread.conversationId && thread.messages.length === 0 && !isChatRunning(thread));
+}
+
 /**
- * After the open conversation leaves the active set (archived or deleted),
- * open the next most-recent non-archived one — or reset to a fresh empty
- * chat when none remain. Reads the (already optimistically-updated) list.
+ * The open conversation left the list (archived or deleted): open the one used
+ * last that no other window has, or a fresh empty chat when there is none.
  */
-export function openNextConversationOrReset(
+export async function openNextConversationOrReset(
   get: WorkspaceStoreGet,
   set: WorkspaceStoreSet,
   workspaceId: string,
-  excludeId: string,
+  leftId: string,
 ): Promise<void> {
-  const next = (get().conversations[workspaceId] ?? []).find(
-    (item) => item.conversationId !== excludeId && !item.archived,
-  );
-  if (next) {
-    return get().openConversation(next.conversationId);
-  }
+  const threadNow = () => get().workspaces.find((item) => item.id === workspaceId)?.chatThread;
+  const isStillThere = () => {
+    const thread = threadNow();
+    return thread?.conversationId === leftId && !isChatRunning(thread);
+  };
+  if (!isStillThere()) return;
+  const next = await loadActiveConversation(workspaceId, leftId).catch(() => null);
+  if (!isStillThere()) return;
   set((state) => ({
     workspaces: updateWorkspace(state.workspaces, workspaceId, (item) => ({
       ...item,
-      chatThread: { ...resetChatThread(item.chatThread), conversationId: null },
+      chatThread: next
+        ? hydrateChatThread(item.chatThread, next)
+        : { ...resetChatThread(item.chatThread), conversationId: null },
     })),
   }));
-  return Promise.resolve();
 }

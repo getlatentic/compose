@@ -1,11 +1,12 @@
 //! Moving a folder, with everything in it, to another place in its workspace.
 
-use tauri::State;
+use tauri::{Runtime, State, WebviewWindow};
 
 use super::rename_exclusive::rename_exclusive;
 use super::{already_exists_as, ensure_vault_metadata, FileError};
 use crate::db::MetadataStore;
 use crate::live_notes::LiveNotes;
+use crate::main_windows::moving;
 use crate::workspace::WorkspaceRegistry;
 
 /// Move the folder at `from_relative` to `to_relative`, a free name in a
@@ -38,17 +39,18 @@ pub(crate) fn move_folder(
 }
 
 #[tauri::command(async)]
-pub fn workspace_move_folder(
+pub fn workspace_move_folder<R: Runtime>(
     workspace_id: String,
     from_relative: String,
     to_relative: String,
+    window: WebviewWindow<R>,
     registry: State<'_, WorkspaceRegistry>,
     metadata: State<'_, MetadataStore>,
     live: State<'_, LiveNotes>,
 ) -> Result<(), FileError> {
     let from = registry.resolve_workspace_path(&workspace_id, &from_relative)?;
     let to = registry.resolve_workspace_path(&workspace_id, &to_relative)?;
-    live.moving(&from, &to, || move_folder_and_documents(&registry, &metadata, &workspace_id, &from_relative, &to_relative))
+    moving(&window, &from, &to, || live.moving(&from, &to, || move_folder_and_documents(&registry, &metadata, &workspace_id, &from_relative, &to_relative)))
 }
 
 /// [`move_folder`], then the metadata of every note inside follows it. Shared

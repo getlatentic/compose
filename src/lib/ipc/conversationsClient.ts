@@ -77,18 +77,27 @@ export async function listConversations(
   return invoke<ConversationSummary[]>("conversation_list", { workspaceId, includeArchived });
 }
 
-/** The most-recently-opened non-archived non-deleted conversation, restored
- * on workspace load. */
+/** The most-recently-opened non-archived non-deleted conversation that no other
+ * window has open, restored on workspace load. Not the one with id `but`. */
 export async function loadActiveConversation(
   workspaceId: string,
+  but?: string,
 ): Promise<ConversationSnapshot | null> {
   if (!isTauriRuntime()) {
-    return fallbackLoadActive(workspaceId);
+    return fallbackLoadActive(workspaceId, but);
   }
-  return invoke<ConversationSnapshot | null>("conversation_load_active", { workspaceId });
+  return invoke<ConversationSnapshot | null>("conversation_load_active", { workspaceId, but: but ?? null });
 }
 
-/** Open a specific conversation by id, bumping its `last_opened_at`. */
+/** The window starts a new chat: another window may open the one it had. */
+export async function leaveConversation(workspaceId: string): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke<void>("conversation_leave", { workspaceId });
+  }
+}
+
+/** Open a specific conversation by id, bumping its `last_opened_at`. One that
+ * another window has is shown there instead, and this resolves to null. */
 export async function loadConversation(
   workspaceId: string,
   conversationId: string,
@@ -154,6 +163,11 @@ export async function archiveConversation(
     return;
   }
   await invoke<void>("conversation_archive", { workspaceId, conversationId, archived });
+}
+
+/** Rejects, saying why, when the conversation cannot be deleted from here. */
+export async function checkDeletable(workspaceId: string, conversationId: string): Promise<void> {
+  if (isTauriRuntime()) await invoke<void>("conversation_check_deletable", { workspaceId, conversationId });
 }
 
 /** Soft-delete a conversation into the recoverable trash. */

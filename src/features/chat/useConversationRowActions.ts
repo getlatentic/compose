@@ -79,7 +79,7 @@ export function useConversationRowActions(): (
       },
       onArchive: () =>
         void archiveConversation(conversation.conversationId, !conversation.archived),
-      onDelete: () => deleteConversation(conversation.conversationId),
+      onDelete: () => void deleteConversation(conversation.conversationId),
     }),
     [
       activeWorkspaceId,

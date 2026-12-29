@@ -60,12 +60,13 @@ struct ActiveFile {
 /// document is parsed, the only point early enough for the front end to *seed*
 /// state with it rather than fetch it. Read for each main window, so one made
 /// again later starts from the notes as they are then. An empty string when
-/// there is nothing useful to say, which injects nothing.
-pub fn init_script(profile_dir: Option<PathBuf>) -> String {
+/// there is nothing useful to say, which injects nothing. The window shows
+/// `workspace_id`, or the folder used last.
+pub fn init_script(profile_dir: Option<PathBuf>, workspace_id: Option<&str>) -> String {
     let Some(profile_dir) = profile_dir else {
         return String::new();
     };
-    let payload = read_within_deadline(profile_dir);
+    let payload = read_within_deadline(profile_dir, workspace_id.map(str::to_owned));
     if payload.workspaces.is_none() {
         return String::new();
     }
@@ -94,22 +95,25 @@ fn js_string(value: &str) -> String {
 /// Run the reads on their own thread and take whatever is done in time. The
 /// thread is left to finish into a dropped channel rather than being waited on,
 /// so a stalled vault delays nothing.
-fn read_within_deadline(profile_dir: PathBuf) -> BootPayload {
+fn read_within_deadline(profile_dir: PathBuf, workspace_id: Option<String>) -> BootPayload {
     let (sender, receiver) = mpsc::channel();
     std::thread::spawn(move || {
-        let _ = sender.send(read(&profile_dir));
+        let _ = sender.send(read(&profile_dir, workspace_id));
     });
     receiver.recv_timeout(READ_DEADLINE).unwrap_or_default()
 }
 
-pub(crate) fn read(profile_dir: &Path) -> BootPayload {
+pub(crate) fn read(profile_dir: &Path, workspace_id: Option<String>) -> BootPayload {
     let registry = WorkspaceRegistry::default();
     if registry.init_from_dir(profile_dir).is_err() {
         return BootPayload::default();
     }
-    let Ok(list) = registry.list() else {
+    let Ok(mut list) = registry.list() else {
         return BootPayload::default();
     };
+    if let Some(shown) = workspace_id.filter(|id| list.workspaces.iter().any(|workspace| workspace.id == *id)) {
+        list.active_workspace_id = Some(shown);
+    }
 
     let external_registry = ExternalFilesRegistry::default();
     let external_files = external_registry
@@ -259,7 +263,7 @@ mod tests {
     fn the_payload_carries_the_whole_first_screen() {
         let profile = launched_once("# Note\n\nBody");
 
-        let payload = read(&profile.dir);
+        let payload = read(&profile.dir, None);
 
         let workspaces = payload.workspaces.expect("the workspace list");
         assert_eq!(workspaces.workspaces.len(), 1, "the registered workspace");
@@ -289,7 +293,7 @@ mod tests {
             .expect("clear tabs");
 
         assert!(
-            read(&profile.dir).active_file.is_none(),
+            read(&profile.dir, None).active_file.is_none(),
             "no open tab means there is no document to inline"
         );
     }
@@ -298,7 +302,7 @@ mod tests {
     fn an_oversized_document_is_left_to_the_normal_read() {
         let profile = launched_once(&"x".repeat(MAX_INLINE_DOCUMENT_BYTES as usize + 1));
 
-        let payload = read(&profile.dir);
+        let payload = read(&profile.dir, None);
 
         assert!(payload.active_file.is_none(), "past the cap, the round-trip is cheaper");
         assert_eq!(payload.files.len(), 1, "the tree is still worth carrying");
@@ -312,7 +316,7 @@ mod tests {
         let hostile = "quote \" backslash \\ newline \n </script> sep \u{2028}\u{2029} done";
         let profile = launched_once(hostile);
 
-        let script = init_script(Some(profile.dir.clone()));
+        let script = init_script(Some(profile.dir.clone()), None);
 
         let literal = script
             .strip_prefix("window.__COMPOSE_BOOT__ = JSON.parse(")
@@ -337,7 +341,7 @@ mod tests {
     fn a_profile_with_no_workspaces_still_answers() {
         let profile = tempdir().expect("profile dir");
 
-        let script = init_script(Some(profile.path().to_owned()));
+        let script = init_script(Some(profile.path().to_owned()), None);
 
         assert!(script.starts_with("window.__COMPOSE_BOOT__ ="), "got: {script}");
         assert!(script.contains("workspaces"), "an empty list is still a list");
@@ -345,6 +349,6 @@ mod tests {
 
     #[test]
     fn no_profile_directory_injects_nothing() {
-        assert_eq!(init_script(None), "");
+        assert_eq!(init_script(None, None), "");
     }
 }

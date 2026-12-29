@@ -7,11 +7,12 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use tauri::{AppHandle, Manager, Runtime, State};
+use tauri::{AppHandle, Manager, Runtime, State, WebviewWindow};
 
 use crate::db::now_ms;
 use crate::document_kind::DocumentKind;
 use crate::files::{read_at, FileError, WorkspaceFileContent};
+use crate::main_windows::{tell_others, News};
 use crate::workspace::WorkspaceRegistry;
 
 const PERSIST_VERSION: u32 = 1;
@@ -320,19 +321,25 @@ pub fn external_list(
 }
 
 #[tauri::command(async)]
-pub fn external_add(
+pub fn external_add<R: Runtime>(
     path: String,
+    window: WebviewWindow<R>,
     registry: State<'_, ExternalFilesRegistry>,
 ) -> Result<ExternalAddResult, String> {
-    registry.add(&path)
+    let added = registry.add(&path)?;
+    tell_others(&window, News::OutsideFiles);
+    Ok(added)
 }
 
 #[tauri::command(async)]
-pub fn external_remove(
+pub fn external_remove<R: Runtime>(
     path: String,
+    window: WebviewWindow<R>,
     registry: State<'_, ExternalFilesRegistry>,
 ) -> Result<ExternalFilesList, String> {
-    registry.remove(&path)
+    let left = registry.remove(&path)?;
+    tell_others(&window, News::OutsideFiles);
+    Ok(left)
 }
 
 #[tauri::command(async)]

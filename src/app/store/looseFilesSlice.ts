@@ -70,6 +70,7 @@ export const createLooseFilesSlice = (
   | "reorderLooseTab"
   | "removeLooseFile"
   | "hydrateExternalFiles"
+  | "outsideFilesChanged"
 > => ({
   focusedArea: "workspace",
   focusedWorkspace: () => {
@@ -82,6 +83,18 @@ export const createLooseFilesSlice = (
         applyExternalFiles(item, list),
       ),
     }));
+  },
+  outsideFilesChanged: (list) => {
+    const listed = new Set(list.files.map((file) => file.path));
+    const goneTabs = (looseWorkspaceOf(get)?.openFilePaths ?? []).filter((path) => !listed.has(path));
+    set((state) => ({
+      workspaces: updateWorkspace(state.workspaces, LOOSE_WORKSPACE_ID, (item) => ({
+        ...goneTabs.reduce(closeWorkspaceFileTab, item),
+        files: looseEntries(list.files),
+      })),
+      ...pruneNavHistory(state, (entry) => entry.workspaceId !== LOOSE_WORKSPACE_ID || entry.kind !== "file" || listed.has(entry.id)),
+    }));
+    settleLooseFocus(set, get);
   },
   openLooseFile: async (absolutePath: string) => {
     let added;

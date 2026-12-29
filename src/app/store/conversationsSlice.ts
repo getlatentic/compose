@@ -3,13 +3,16 @@ import { useUiStore } from "./uiStore";
 import {
   CONVERSATION_DELETE_GRACE_MS,
   conversationDeleteTimers,
+  isChatRunning,
   openNextConversationOrReset,
   patchConversationList,
 } from "./conversationsHelpers";
 import {
   archiveConversation as archiveConversationIpc,
+  checkDeletable,
   deleteConversation as deleteConversationIpc,
   duplicateConversation as duplicateConversationIpc,
+  leaveConversation,
   listConversations,
   loadConversation,
   renameConversation as renameConversationIpc,
@@ -20,9 +23,8 @@ import { setCurrentTabContext } from "../workspace/chatContext";
 import {
   pushNavEntry,
 } from "./navigation";
-import {
-  updateWorkspace,
-} from "./internals";
+import { errorMessage, updateWorkspace } from "./internals";
+import { showErrorToast } from "../../features/toast/toastStore";
 
 /** Per-workspace request counter so a stale `loadConversations` response can't
  *  overwrite a newer one — they race on workspace open vs. the post-send
@@ -62,7 +64,7 @@ export const createConversationsSlice = (
     const thread = workspace.chatThread;
     // Don't switch out from under a running turn (the run subscription is
     // bound to the live thread).
-    if (thread.activeRunId || thread.runState === "starting" || thread.runState === "streaming") {
+    if (isChatRunning(thread)) {
       return;
     }
     const workspaceId = workspace.id;
@@ -108,7 +110,7 @@ export const createConversationsSlice = (
     }
     const thread = workspace.chatThread;
     // Don't start a new chat over a running turn.
-    if (thread.activeRunId || thread.runState === "starting" || thread.runState === "streaming") {
+    if (isChatRunning(thread)) {
       return;
     }
     const workspaceId = workspace.id;
@@ -117,6 +119,8 @@ export const createConversationsSlice = (
     // on the first send (see `sendChatPrompt`), so clicking "New chat"
     // repeatedly never litters history with empty conversations, and the
     // prior conversation is left exactly as it was (not archived).
+    // Another window may open the one left.
+    void leaveConversation(workspaceId).catch(() => undefined);
     set((state) => ({
       workspaces: updateWorkspace(state.workspaces, workspaceId, (item) => ({
         ...item,
@@ -178,13 +182,14 @@ export const createConversationsSlice = (
     try {
       await archiveConversationIpc(workspaceId, conversationId, archived);
       await get().loadConversations(workspaceId);
-    } catch {
+    } catch (error) {
+      showErrorToast(errorMessage(error, "Could not archive the conversation"));
       set((state) => ({
         conversations: { ...state.conversations, [workspaceId]: previous },
       }));
     }
   },
-  deleteConversation: (conversationId: string) => {
+  deleteConversation: async (conversationId: string) => {
     const workspaceId = get().activeWorkspaceId;
     if (!workspaceId) {
       return;
@@ -193,6 +198,12 @@ export const createConversationsSlice = (
       (item) => item.conversationId === conversationId,
     );
     if (!target) {
+      return;
+    }
+    try {
+      await checkDeletable(workspaceId, conversationId);
+    } catch (error) {
+      showErrorToast(errorMessage(error, "Could not delete the conversation"));
       return;
     }
     const wasOpen =
@@ -224,7 +235,7 @@ export const createConversationsSlice = (
         set({ conversationDeleteNotice: null });
       }
       void deleteConversationIpc(workspaceId, conversationId)
-        .catch(() => {})
+        .catch((error: unknown) => showErrorToast(errorMessage(error, "Could not delete the conversation")))
         .finally(() => {
           void get().loadConversations(workspaceId);
         });

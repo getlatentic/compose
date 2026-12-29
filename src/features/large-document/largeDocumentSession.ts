@@ -2,6 +2,7 @@ import { createPagedMarkdownView, type PagedMarkdownView, type PagedViewOptions 
 
 import { registerLargeDocumentSave } from "../../lib/editor/largeDocumentSaves";
 import { openPagedFile, type OpenedPagedFile } from "../../lib/ipc/pagedClient";
+import { TextOutdatedError } from "../../lib/workspace/fileErrors";
 import { autosaveDelayMs, createPagedSaver, type PagedSaver, type SaveState } from "./pagedSaver";
 
 /** A large file on screen. */
@@ -35,6 +36,10 @@ interface Shown {
  *  the app runs. */
 const lastPlace = new Map<string, number>();
 
+/** How long the text must be left alone in another window before it is read
+ *  again here. */
+const CHANGED_ELSEWHERE_MS = 300;
+
 const messageOf = (error: unknown, fallback: string): string => (error instanceof Error ? error.message : fallback);
 
 /**
@@ -55,15 +60,16 @@ export function openLargeDocument(
   /** Each open and each close waits for the one before: the backend is
    *  never asked to open a file it is still closing. */
   let work: Promise<void> = Promise.resolve();
+  let changedElsewhere: ReturnType<typeof setTimeout> | undefined;
 
   const report = (save: SaveState): void => {
     if (!disposed) onState({ status: "open", save });
   };
 
-  async function show(): Promise<void> {
+  async function show(save: SaveState = { status: "saved" }): Promise<void> {
     if (disposed) return;
     onState({ status: "opening" });
-    const file = await openPagedFile(workspaceId, relativePath);
+    const file = await openPagedFile(workspaceId, relativePath, readAgainSoon);
     if (disposed) return file.close();
     const saver = createPagedSaver({ sent: () => view.sent(), save: file.save, delayMs: autosaveDelayMs(file.source.size), onState: report });
     const view = createPagedMarkdownView(parent, file.source, {
@@ -71,10 +77,14 @@ export function openLargeDocument(
       startAt: lastPlace.get(place),
       onMove: (byte) => void lastPlace.set(place, byte),
       onEdit: saver.edited,
-      onEditFailed: (error) => report({ status: "failed", message: messageOf(error, "An edit could not be made") }),
+      onEditFailed: (error) => {
+        const failed: SaveState = { status: "failed", message: messageOf(error, "An edit could not be made") };
+        if (error instanceof TextOutdatedError) readAgain(failed);
+        else report(failed);
+      },
     });
     shown = { file, view, saver, unregister: registerLargeDocumentSave(saver.saveNow) };
-    report({ status: "saved" });
+    report(save);
   }
 
   /** Takes the file off the screen. Its edits are saved first, unless they
@@ -104,20 +114,42 @@ export function openLargeDocument(
     });
   };
 
+  /** Shows the text as the other windows left it, at the same place. */
+  function readAgain(save?: SaveState): void {
+    clearTimeout(changedElsewhere);
+    then(async () => {
+      await hide(false);
+      await show(save);
+    });
+  }
+
+  function readAgainSoon(): void {
+    clearTimeout(changedElsewhere);
+    changedElsewhere = setTimeout(readAgain, CHANGED_ELSEWHERE_MS);
+  }
+
   then(show);
 
   return {
     keepMine: () => void shown?.saver.keepMine(),
-    reload: () => then(() => hide(true).then(show)),
+    reload: () =>
+      then(async () => {
+        await shown?.file.reload(true);
+        await hide(true);
+        await show();
+      }),
     diskMayHaveChanged: () =>
       then(async () => {
         if (!shown || !(await shown.file.changedOnDisk())) return;
         if (!shown.saver.isClean()) return shown.saver.conflicted();
+        // Another window may have edits that are not saved, and is asked.
+        if (!(await shown.file.reload())) return;
         await hide(true);
         await show();
       }),
     dispose: () => {
       disposed = true;
+      clearTimeout(changedElsewhere);
       then(() => hide(false));
     },
   };

@@ -29,20 +29,20 @@ export class Bridge {
   private failure: Error | null = null;
 
   /** Told of each event the app sends its windows. */
-  onEvent: (event: string, payload: unknown) => void = () => {};
+  onEvent: (event: string, payload: unknown, window: string) => void = () => {};
 
   constructor(profileDir: string) {
     this.child = spawn(bridgeBinaryPath(), [profileDir], { stdio: ["pipe", "pipe", "pipe"] });
     const lines = createInterface({ input: this.child.stdout });
     this.ready = new Promise<void>((resolve) => {
       lines.on("line", (line) => {
-        const message = JSON.parse(line) as { id?: number; ready?: boolean; ok?: unknown; err?: unknown; event?: string; payload?: unknown };
+        const message = JSON.parse(line) as { id?: number; ready?: boolean; ok?: unknown; err?: unknown; event?: string; payload?: unknown; window?: string };
         if (message.ready) {
           resolve();
           return;
         }
         if (message.event !== undefined) {
-          this.onEvent(message.event, message.payload);
+          this.onEvent(message.event, message.payload, message.window ?? "main");
           return;
         }
         const entry = message.id === undefined ? undefined : this.pending.get(message.id);
@@ -62,13 +62,13 @@ export class Bridge {
     });
   }
 
-  async call(cmd: string, args: unknown = {}): Promise<Reply> {
+  async call(cmd: string, args: unknown = {}, window = "main"): Promise<Reply> {
     await this.ready;
     if (this.failure) throw this.failure;
     const id = this.nextId++;
     return new Promise<Reply>((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
-      this.child.stdin.write(`${JSON.stringify({ id, cmd, args })}\n`);
+      this.child.stdin.write(`${JSON.stringify({ id, cmd, args, window })}\n`);
     });
   }
 

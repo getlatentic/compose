@@ -86,6 +86,9 @@ export interface WorkspaceState {
     openPaths: string[];
     activePath: string;
   }) => void;
+  /** Another window added or removed a file: the list is this now. A tab of a
+   *  file that left it closes. */
+  outsideFilesChanged: WorkspaceState["hydrateExternalFiles"];
   addWorkspace: (path: string) => string;
   addCommentToActiveFile: (input: {
     body: string;
@@ -198,7 +201,7 @@ export interface WorkspaceState {
   archiveConversation: (conversationId: string, archived: boolean) => Promise<void>;
   /** Soft-delete with a grace window: the row leaves the list immediately and
    * the persisted delete commits after a delay unless undone. */
-  deleteConversation: (conversationId: string) => void;
+  deleteConversation: (conversationId: string) => Promise<void>;
   /** Cancel a pending delete within its grace window and restore the row. */
   undoDeleteConversation: (conversationId: string) => void;
   /** Duplicate a conversation and open the copy — optimistic. */
@@ -210,7 +213,6 @@ export interface WorkspaceState {
     title: string;
   } | null;
   rebuildWorkspaceIndex: (workspaceId?: string) => Promise<void>;
-  removeWorkspace: (workspaceId: string) => void;
   renameActiveFile: (toRelativePath: string) => Promise<void>;
   /** Rename or move one file of the active workspace by its path. */
   renameFile: (fromRelativePath: string, toRelativePath: string) => Promise<void>;

@@ -1,10 +1,12 @@
 use crate::db::{self, DocumentInventoryEntry, MetadataStore};
 use crate::live_notes::LiveNotes;
+use crate::main_windows::moving;
+use crate::paged::PagedDocuments;
 use crate::workspace::WorkspaceRegistry;
 use serde::Serialize;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Manager, Runtime, State};
+use tauri::{AppHandle, Manager, Runtime, State, WebviewWindow};
 use walkdir::WalkDir;
 
 pub mod clone;
@@ -60,6 +62,8 @@ pub enum FileError {
     TooLarge { size_bytes: u64 },
     /// The bytes are not UTF-8 text: another encoding, or no text at all.
     NotUtf8,
+    /// An edit was made to a text another window has changed since.
+    Outdated,
     NotFound { message: String },
     AlreadyExists { message: String },
     Message { message: String },
@@ -75,6 +79,7 @@ impl std::fmt::Display for FileError {
                 write!(formatter, "the file is too large to read whole ({size_bytes} bytes)")
             }
             FileError::NotUtf8 => write!(formatter, "the file is not UTF-8 text"),
+            FileError::Outdated => write!(formatter, "the text changed in another window"),
             FileError::NotFound { message }
             | FileError::AlreadyExists { message }
             | FileError::Message { message } => write!(formatter, "{message}"),
@@ -274,17 +279,18 @@ pub fn workspace_write_binary_file(
 }
 
 #[tauri::command(async)]
-pub fn workspace_rename_file(
+pub fn workspace_rename_file<R: Runtime>(
     workspace_id: String,
     from_relative: String,
     to_relative: String,
+    window: WebviewWindow<R>,
     registry: State<'_, WorkspaceRegistry>,
     metadata: State<'_, MetadataStore>,
     live: State<'_, LiveNotes>,
 ) -> Result<(), FileError> {
     let from = registry.resolve_workspace_path(&workspace_id, &from_relative)?;
     let to = registry.resolve_workspace_path(&workspace_id, &to_relative)?;
-    live.moving(&from, &to, || rename_note(&registry, &metadata, &workspace_id, &from_relative, &to_relative))
+    moving(&window, &from, &to, || live.moving(&from, &to, || rename_note(&registry, &metadata, &workspace_id, &from_relative, &to_relative)))
 }
 
 /// Rename or move a note, keeping its version history under the new name.
@@ -320,12 +326,13 @@ pub(crate) fn rename_note(
 pub fn workspace_delete_file(
     workspace_id: String,
     relative_path: String,
+    large: State<'_, PagedDocuments>,
     registry: State<'_, WorkspaceRegistry>,
     metadata: State<'_, MetadataStore>,
     live: State<'_, LiveNotes>,
 ) -> Result<(), FileError> {
     let note = registry.resolve_workspace_path(&workspace_id, &relative_path)?;
-    live.removing(&note, || trash_note(&registry, &metadata, &workspace_id, &relative_path))
+    live.removing(&note, || large.removing(&note, || trash_note(&registry, &metadata, &workspace_id, &relative_path)))
 }
 
 /// Move a note to Compose's recoverable trash. Shared by the app's command and
@@ -388,12 +395,13 @@ fn tree_size(path: &Path) -> i64 {
 pub fn workspace_delete_folder(
     workspace_id: String,
     relative_path: String,
+    large: State<'_, PagedDocuments>,
     registry: State<'_, WorkspaceRegistry>,
     metadata: State<'_, MetadataStore>,
     live: State<'_, LiveNotes>,
 ) -> Result<String, FileError> {
     let folder = registry.resolve_workspace_path(&workspace_id, &relative_path)?;
-    live.removing(&folder, || trash_folder(&registry, &metadata, &workspace_id, &relative_path))
+    live.removing(&folder, || large.removing(&folder, || trash_folder(&registry, &metadata, &workspace_id, &relative_path)))
 }
 
 /// [`delete_folder`] into the metadata store's trash. Shared by the app's

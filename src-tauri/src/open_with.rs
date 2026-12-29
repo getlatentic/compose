@@ -1,6 +1,8 @@
 use std::sync::Mutex;
 
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
+
+use crate::main_windows;
 
 const OPEN_EVENT: &str = "compose:open-external-file";
 
@@ -9,7 +11,7 @@ const OPEN_EVENT: &str = "compose:open-external-file";
 /// window it brings up mounts.
 pub fn open_in_app(app: &AppHandle, path: String) {
     app.state::<PendingOpenUrls>().push(path);
-    let _ = app.emit(OPEN_EVENT, ());
+    main_windows::emit_to_front(app, OPEN_EVENT);
     crate::main_window::ensure(app);
 }
 

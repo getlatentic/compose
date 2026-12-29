@@ -1,6 +1,6 @@
-import { memo } from "react";
+import { memo, useCallback } from "react";
 import { createPortal } from "react-dom";
-import { Add, Checkmark, ChevronDown, Close, Folder } from "@carbon/react/icons";
+import { Add, Checkmark, ChevronDown, Close, Folder, Launch } from "@carbon/react/icons";
 
 import { tildePath } from "../../lib/workspace/displayPath";
 import { useWorkspaceStore } from "../../app/workspaceStore";
@@ -11,8 +11,8 @@ import { useAnchoredPopover } from "../shared/useAnchoredPopover";
  * The sidebar workspace switcher, pinned to the top of {@link WorkspaceSidebar}.
  * The trigger shows the active folder; the dropdown lists recent workspaces one
  * row each (folder + name + home-relative path), marks the active one with a
- * checkmark + accent bar, reveals a remove (✕) affordance on hover, and offers
- * "Open a folder…". All open logic lives in {@link useWorkspaceActions}, shared
+ * checkmark + accent bar, reveals the others' "new window" and remove (✕)
+ * buttons on hover, and offers "Open a folder…" and "Open in New Window". All open logic lives in {@link useWorkspaceActions}, shared
  * with the no-workspace welcome card.
  *
  * A hand-rolled popover (not Carbon's `OverflowMenu`) so each row can compose an
@@ -36,6 +36,8 @@ export interface WorkspaceMenuViewProps {
   /** Browser preview only: offer the bundled sample workspace. */
   showSample: boolean;
   onOpenWorkspace: (id: string) => void;
+  /** Absent where the app has no windows, as in the browser preview. */
+  onOpenInNewWindow?: (id: string) => void;
   onRemove: (id: string) => void;
   onOpenFolder: () => void;
   onOpenSample: () => void;
@@ -49,6 +51,7 @@ export function WorkspaceMenuView({
   items,
   showSample,
   onOpenWorkspace,
+  onOpenInNewWindow,
   onRemove,
   onOpenFolder,
   onOpenSample,
@@ -74,6 +77,18 @@ export function WorkspaceMenuView({
     const delta = event.key === "ArrowDown" ? 1 : -1;
     rows[(current + delta + rows.length) % rows.length]?.focus();
   }
+
+  function openHere(id: string) {
+    onOpenWorkspace(id);
+    setOpen(false);
+  }
+
+  function openInNewWindow(id: string) {
+    setOpen(false);
+    onOpenInNewWindow?.(id);
+  }
+
+  const active = items.find((item) => item.isActive);
 
   return (
     <div className="workspace-switcher">
@@ -106,44 +121,13 @@ export function WorkspaceMenuView({
               {items.length > 0 ? (
                 <ul className="workspace-switcher__list">
                   {items.map((item) => (
-                    <li
+                    <WorkspaceRow
                       key={item.id}
-                      className={`ws-item${item.isActive ? " ws-item--active" : ""}`}
-                    >
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="ws-item__open"
-                        data-active={item.isActive ? "true" : undefined}
-                        title={item.path}
-                        onClick={() => {
-                          onOpenWorkspace(item.id);
-                          setOpen(false);
-                        }}
-                      >
-                        <Folder size={16} className="ws-item__icon" aria-hidden />
-                        <span className="ws-item__name truncate">{item.name}</span>
-                        <span className="ws-item__path truncate">{tildePath(item.path)}</span>
-                        {item.isActive ? (
-                          <Checkmark
-                            size={16}
-                            className="ws-item__check"
-                            aria-label="Current workspace"
-                          />
-                        ) : null}
-                      </button>
-                      {item.isActive ? null : (
-                        <button
-                          type="button"
-                          className="ws-item__remove"
-                          aria-label={`Remove ${item.name} from list`}
-                          title="Remove from list. Your files are not deleted."
-                          onClick={() => onRemove(item.id)}
-                        >
-                          <Close size={16} aria-hidden />
-                        </button>
-                      )}
-                    </li>
+                      item={item}
+                      onOpen={openHere}
+                      onOpenInNewWindow={onOpenInNewWindow && openInNewWindow}
+                      onRemove={onRemove}
+                    />
                   ))}
                 </ul>
               ) : null}
@@ -161,6 +145,7 @@ export function WorkspaceMenuView({
                   <Add size={16} className="ws-item__icon" aria-hidden />
                   <span className="ws-item__name">Open a folder…</span>
                 </button>
+                {active && onOpenInNewWindow ? <NewWindowItem id={active.id} onOpen={openInNewWindow} /> : null}
                 {showSample ? (
                   <button
                     type="button"
@@ -184,8 +169,61 @@ export function WorkspaceMenuView({
   );
 }
 
+interface WorkspaceRowProps {
+  item: WorkspaceMenuItem;
+  onOpen: (id: string) => void;
+  onOpenInNewWindow?: (id: string) => void;
+  onRemove: (id: string) => void;
+}
+
+function WorkspaceRow({ item, onOpen, onOpenInNewWindow, onRemove }: WorkspaceRowProps) {
+  const { id, name, path, isActive } = item;
+  const open = useCallback(() => onOpen(id), [id, onOpen]);
+  const openInNewWindow = useCallback(() => onOpenInNewWindow?.(id), [id, onOpenInNewWindow]);
+  const remove = useCallback(() => onRemove(id), [id, onRemove]);
+  return (
+    <li className={`ws-item${isActive ? " ws-item--active" : ""}`}>
+      <button type="button" role="menuitem" className="ws-item__open" data-active={isActive ? "true" : undefined} title={path} onClick={open}>
+        <Folder size={16} className="ws-item__icon" aria-hidden />
+        <span className="ws-item__name truncate">{name}</span>
+        <span className="ws-item__path truncate">{tildePath(path)}</span>
+        {isActive ? <Checkmark size={16} className="ws-item__check" aria-label="Current workspace" /> : null}
+      </button>
+      {isActive ? null : (
+        <div className="ws-item__buttons">
+          {onOpenInNewWindow ? (
+            <button type="button" className="ws-item__button" aria-label={`Open ${name} in new window`} title="Open in new window" onClick={openInNewWindow}>
+              <Launch size={16} aria-hidden />
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="ws-item__button ws-item__remove"
+            aria-label={`Remove ${name} from list`}
+            title="Remove from list. Your files are not deleted."
+            onClick={remove}
+          >
+            <Close size={16} aria-hidden />
+          </button>
+        </div>
+      )}
+    </li>
+  );
+}
+
+/** The folder shown here, in a window of its own. */
+function NewWindowItem({ id, onOpen }: { id: string; onOpen: (id: string) => void }) {
+  const open = useCallback(() => onOpen(id), [id, onOpen]);
+  return (
+    <button type="button" role="menuitem" className="ws-item__open ws-item__action" onClick={open}>
+      <Launch size={16} className="ws-item__icon" aria-hidden />
+      <span className="ws-item__name">Open in New Window</span>
+    </button>
+  );
+}
+
 function WorkspaceMenuInner() {
-  const { recent, openFolder, openSample, openWorkspace, removeRecent, canOpenNativeFolder } =
+  const { recent, openFolder, openSample, openWorkspace, openInWindow, removeRecent, canOpenNativeFolder } =
     useWorkspaceActions();
   // Narrow selector: just the active id (a workspace switch, not a note edit,
   // re-renders the switcher). Name/path come from `recent`, already subscribed.
@@ -205,7 +243,8 @@ function WorkspaceMenuInner() {
       items={items}
       showSample={!canOpenNativeFolder}
       onOpenWorkspace={openWorkspace}
-      onRemove={(id) => void removeRecent(id)}
+      onOpenInNewWindow={canOpenNativeFolder ? openInWindow : undefined}
+      onRemove={removeRecent}
       onOpenFolder={() => void openFolder()}
       onOpenSample={() => void openSample()}
     />

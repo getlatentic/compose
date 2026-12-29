@@ -8,15 +8,20 @@
 //! call to one fails with "Command … not found" instead of faking an answer.
 //!
 //! Wire format, one JSON object per line:
-//!   in  (stdin):  {"id": 1, "cmd": "workspace_list", "args": {}}
+//!   in  (stdin):  {"id": 1, "cmd": "workspace_list", "args": {}, "window": "main"}
 //!   out (stdout): {"id": 1, "ok": <value>}  or  {"id": 1, "err": <value>}
-//!   out (stdout): {"event": "live-note", "payload": <value>}  at any time
+//!   out (stdout): {"event": "live-note", "payload": <value>, "window": "main"}  at any time
+//! A window that is not open yet opens with its first request. `close_window`
+//! closes one.
 //! The input's end is the app quitting. The first line out is `{"ready": true}`.
 
 use crate::capture::CapturedNote;
+use crate::conversations::OpenConversations;
 use crate::db::clipboard_history::{ClipboardKind, NewClipboardItem};
 use crate::db::MetadataStore;
+use crate::launch_window::Place;
 use crate::live_notes::{LiveNotes, LIVE_NOTE_EVENT};
+use crate::main_windows::{MainWindows, FIRST_LABEL, NEWS_EVENT};
 use crate::workspace::WorkspaceRegistry;
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
@@ -51,27 +56,28 @@ macro_rules! bridge_commands {
 bridge_commands![
     crate::workspace::setup_complete_onboarding,
     crate::workspace::setup_get_onboarding,
-    crate::workspace::workspace_add,
-    crate::workspace::workspace_list,
-    crate::workspace::workspace_mark_opened,
-    crate::workspace::workspace_remove,
+    crate::workspace::commands::workspace_add,
+    crate::workspace::commands::workspace_list,
+    crate::workspace::commands::workspace_remove,
     crate::workspace::workspace_save_tabs,
     crate::workspace::workspace_status,
-    crate::workspace::workspace_switch,
-    crate::db::conversations::conversation_archive,
-    crate::db::conversations::conversation_delete,
-    crate::db::conversations::conversation_duplicate,
-    crate::db::conversations::conversation_list,
-    crate::db::conversations::conversation_load,
-    crate::db::conversations::conversation_load_active,
-    crate::db::conversations::conversation_new,
-    crate::db::conversations::conversation_rename,
-    crate::db::conversations::conversation_save,
+    crate::workspace::commands::workspace_switch,
+    crate::conversations::conversation_archive,
+    crate::conversations::conversation_check_deletable,
+    crate::conversations::conversation_delete,
+    crate::conversations::conversation_duplicate,
+    crate::conversations::conversation_leave,
+    crate::conversations::conversation_list,
+    crate::conversations::conversation_load,
+    crate::conversations::conversation_load_active,
+    crate::conversations::conversation_new,
+    crate::conversations::conversation_rename,
+    crate::conversations::conversation_save,
     crate::db::metadata_append_llm_message,
-    crate::db::metadata_load_comments,
+    crate::db::comments::metadata_load_comments,
     crate::db::metadata_load_llm_thread,
     crate::db::metadata_record_llm_thread,
-    crate::db::metadata_save_comments,
+    crate::db::comments::metadata_change_comments,
     crate::external::external_list,
     crate::external::external_add,
     crate::external::external_remove,
@@ -105,6 +111,7 @@ bridge_commands![
     crate::paged::paged_window_before,
     crate::paged::paged_progress,
     crate::paged::paged_edit,
+    crate::paged::paged_reload,
     crate::paged::paged_save,
     crate::paged::paged_changed_on_disk,
     crate::paged::paged_close,
@@ -198,6 +205,8 @@ fn build_app(profile: &Path) -> Result<App<MockRuntime>, String> {
         .manage(crate::files::watcher::WatcherManager::default())
         .manage(crate::review::ReviewSessionStore::default())
         .manage(crate::index::WorkspaceIndexStore::default())
+        .manage(MainWindows::default())
+        .manage(OpenConversations::default())
         .build(context)
         .map_err(|error| format!("build mock app: {error}"))?;
     app.manage(LiveNotes::with(app.handle(), Default::default(), profile.join("data").join("unsaved")));
@@ -221,21 +230,63 @@ fn request(cmd: &str, args: Value) -> InvokeRequest {
     }
 }
 
-fn answer(webview: &WebviewWindow<MockRuntime>, line: &str) -> Value {
+fn answer(app: &App<MockRuntime>, line: &str) -> Value {
     let parsed: Value = match serde_json::from_str(line) {
         Ok(value) => value,
         Err(error) => return json!({ "id": null, "err": format!("bad request: {error}") }),
     };
     let id = parsed["id"].clone();
     let cmd = parsed["cmd"].as_str().unwrap_or_default();
+    let label = parsed["window"].as_str().unwrap_or(FIRST_LABEL);
+    if cmd == "close_window" {
+        close_window(app, label);
+        return json!({ "id": id, "ok": null });
+    }
     let args = parsed.get("args").cloned().unwrap_or_else(|| json!({}));
-    match get_ipc_response(webview, request(cmd, args)) {
+    let webview = match window(app, label) {
+        Ok(webview) => webview,
+        Err(error) => return json!({ "id": id, "err": error }),
+    };
+    match get_ipc_response(&webview, request(cmd, args)) {
         Ok(body) => match body.deserialize::<Value>() {
             Ok(value) => json!({ "id": id, "ok": value }),
             Err(error) => json!({ "id": id, "err": format!("undecodable response: {error}") }),
         },
         Err(error) => json!({ "id": id, "err": error }),
     }
+}
+
+/// The window with this label, opened on the folder used last if it is not open.
+fn window(app: &App<MockRuntime>, label: &str) -> Result<WebviewWindow<MockRuntime>, String> {
+    if let Some(open) = app.get_webview_window(label) {
+        return Ok(open);
+    }
+    let shown = app.state::<WorkspaceRegistry>().list()?.active_workspace_id;
+    let given = app.state::<MainWindows>().add(shown, Place::InFront);
+    if given != label {
+        return Err(format!("the next window is {given}, not {label}"));
+    }
+    let webview = WebviewWindowBuilder::new(app, label, Default::default())
+        .build()
+        .map_err(|error| format!("build webview: {error}"))?;
+    for event in [LIVE_NOTE_EVENT, NEWS_EVENT, crate::paged::PAGED_CHANGED_EVENT] {
+        let label = label.to_owned();
+        webview.listen(event, move |sent| {
+            let payload: Value = serde_json::from_str(sent.payload()).unwrap_or_default();
+            if let Err(error) = write_line(&json!({ "event": event, "payload": payload, "window": label })) {
+                eprintln!("could not pass on an event: {error}");
+            }
+        });
+    }
+    Ok(webview)
+}
+
+/// What `launch::handle_run_event` does when a window is gone.
+fn close_window(app: &App<MockRuntime>, label: &str) {
+    app.state::<LiveNotes>().window_left(label);
+    app.state::<crate::paged::PagedDocuments>().window_left(label);
+    app.state::<OpenConversations>().window_left(label);
+    app.state::<MainWindows>().closed(label);
 }
 
 /// One line at a time, whichever thread has something to say.
@@ -249,16 +300,7 @@ fn write_line(line: &Value) -> Result<(), String> {
 /// the workspace folders the test registers.
 pub fn serve(profile: &Path) -> Result<(), String> {
     let app = build_app(profile)?;
-    let webview = WebviewWindowBuilder::new(&app, "main", Default::default())
-        .build()
-        .map_err(|error| format!("build webview: {error}"))?;
-
-    app.listen_any(LIVE_NOTE_EVENT, |event| {
-        let payload: Value = serde_json::from_str(event.payload()).unwrap_or_default();
-        if let Err(error) = write_line(&json!({ "event": LIVE_NOTE_EVENT, "payload": payload })) {
-            eprintln!("could not pass on an event: {error}");
-        }
-    });
+    window(&app, FIRST_LABEL)?;
     write_line(&json!({ "ready": true }))?;
 
     for line in std::io::stdin().lock().lines() {
@@ -266,7 +308,7 @@ pub fn serve(profile: &Path) -> Result<(), String> {
         if line.trim().is_empty() {
             continue;
         }
-        write_line(&answer(&webview, &line))?;
+        write_line(&answer(&app, &line))?;
     }
     // The end of the input is the app quitting.
     app.state::<LiveNotes>().save_for_quit();

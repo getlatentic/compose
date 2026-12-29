@@ -51,7 +51,7 @@ mod mac {
     use objc2::{define_class, msg_send, DeclaredClass, MainThreadOnly};
     use objc2_app_kit::{NSApplication, NSPasteboard, NSPasteboardTypeString};
     use objc2_foundation::{MainThreadMarker, NSObject, NSString};
-    use tauri::{AppHandle, Emitter, Manager};
+    use tauri::{AppHandle, Manager};
 
     use super::PendingServiceText;
 
@@ -65,7 +65,7 @@ mod mac {
             return;
         }
         app.state::<PendingServiceText>().push(text);
-        let _ = app.emit(NEW_NOTE_EVENT, ());
+        crate::main_windows::emit_to_front(app, NEW_NOTE_EVENT);
         crate::main_window::ensure(app);
     }
 

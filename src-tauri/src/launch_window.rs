@@ -1,4 +1,4 @@
-//! Show the window when the app inside it is finished drawing.
+//! Show a main window when the app inside it is finished drawing.
 //!
 //! A web view cannot paint its first frame until its bundle has loaded and
 //! rendered, so a window that is visible from the start has to show *something*
@@ -12,69 +12,111 @@
 //! deadline the window is shown regardless, which is exactly the old behaviour:
 //! the skeleton, and the app filling into it.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex, MutexGuard};
 use std::time::Duration;
 
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, WebviewWindow};
 
 /// How long the window stays hidden waiting to be told the app is drawn. Long
 /// enough to cover a warm launch with room to spare, short enough that a launch
 /// which is going badly still puts something on screen promptly.
 const READY_DEADLINE: Duration = Duration::from_millis(900);
 
-static LAUNCHES: Launches = Launches::new();
+const DEADLINES: u32 = 10;
 
-/// Each main window is one launch: it is shown once, by whichever of its own
-/// drawing or its deadline comes first. A later window — the user closed the
-/// first and came back — is a new launch that an old deadline cannot show.
-struct Launches {
-    current: AtomicU64,
-    shown: AtomicU64,
+/// Where a window goes among the others when it is shown.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Place {
+    InFront,
+    Behind,
+}
+
+static LAUNCHES: LazyLock<Launches> = LazyLock::new(Launches::default);
+
+/// The windows not shown yet. Each is shown once, by whichever of its own drawing
+/// or its deadline comes first. A later window of the same label is a new launch
+/// that an old deadline cannot show.
+#[derive(Default)]
+struct Launches(Mutex<Waiting>);
+
+#[derive(Default)]
+struct Waiting {
+    so_far: u64,
+    windows: HashMap<String, (u64, Place)>,
 }
 
 impl Launches {
-    const fn new() -> Self {
-        Self { current: AtomicU64::new(0), shown: AtomicU64::new(0) }
+    fn waiting(&self) -> MutexGuard<'_, Waiting> {
+        self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    fn begin(&self) -> u64 {
-        self.current.fetch_add(1, Ordering::SeqCst) + 1
+    fn begin(&self, label: &str, place: Place) -> u64 {
+        let mut waiting = self.waiting();
+        waiting.so_far += 1;
+        let launch = waiting.so_far;
+        waiting.windows.insert(label.to_owned(), (launch, place));
+        launch
     }
 
-    fn current(&self) -> u64 {
-        self.current.load(Ordering::SeqCst)
+    /// Where to show the window now, unless it is shown already.
+    fn drawn(&self, label: &str) -> Option<Place> {
+        self.waiting().windows.remove(label).map(|(_, place)| place)
     }
 
-    /// Whether `launch` should show its window now: it is the latest, and not shown yet.
-    fn claim(&self, launch: u64) -> bool {
-        launch != 0 && launch == self.current() && self.shown.swap(launch, Ordering::SeqCst) != launch
+    /// The same, when its deadline passed: only for the launch it was set for.
+    fn overdue(&self, label: &str, launch: u64) -> Option<Place> {
+        let mut waiting = self.waiting();
+        if waiting.windows.get(label).is_none_or(|(current, _)| *current != launch) {
+            return None;
+        }
+        waiting.windows.remove(label).map(|(_, place)| place)
     }
 
-    fn is_shown(&self) -> bool {
-        let current = self.current();
-        current != 0 && self.shown.load(Ordering::SeqCst) == current
+    fn is_shown(&self, label: &str) -> bool {
+        !self.waiting().windows.contains_key(label)
     }
 }
 
-/// Show the main window once per launch, whoever asks first. `set_focus` is what
-/// makes the web view start running in the first place when the window was
-/// created behind another app, so it stays paired with the show.
-fn show_once(app: &AppHandle, launch: u64, reason: &str) {
-    if !LAUNCHES.claim(launch) {
+fn show(window: &WebviewWindow, place: Place, reason: &str) {
+    crate::boot_native_mark(reason);
+    if place == Place::Behind && show_behind_the_front(window) {
         return;
     }
-    let Some(window) = app.get_webview_window(crate::main_window::LABEL) else {
-        return;
-    };
-    crate::boot_native_mark(reason);
     let _ = window.show();
+    // What makes the web view start running in the first place when the window
+    // was created behind another app, so it stays paired with the show.
     let _ = window.set_focus();
+}
+
+/// Whether it could be: not when there is no other window, or on another system.
+#[cfg(target_os = "macos")]
+fn show_behind_the_front(window: &WebviewWindow) -> bool {
+    use objc2_app_kit::{NSWindow, NSWindowOrderingMode};
+    let Some(front) = crate::main_window::front(window.app_handle()).filter(|front| front.label() != window.label()) else {
+        return false;
+    };
+    let behind = window.clone();
+    let ordered = window.run_on_main_thread(move || {
+        let (Ok(front), Ok(behind)) = (front.ns_window(), behind.ns_window()) else { return };
+        // SAFETY: both windows are open, and this is the main thread.
+        let (front, behind) = unsafe { (&*front.cast::<NSWindow>(), &*behind.cast::<NSWindow>()) };
+        behind.orderWindow_relativeTo(NSWindowOrderingMode::Below, front.windowNumber());
+    });
+    ordered.is_ok()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn show_behind_the_front(_: &WebviewWindow) -> bool {
+    false
 }
 
 /// The app has drawn a complete first screen.
 #[tauri::command]
-pub fn launch_window_ready(app: AppHandle) {
-    show_once(&app, LAUNCHES.current(), "window-shown-by-live-app");
+pub fn launch_window_ready(window: WebviewWindow) {
+    if let Some(place) = LAUNCHES.drawn(window.label()) {
+        show(&window, place, "window-shown-by-live-app");
+    }
 }
 
 /// The web view has begun parsing the document. Nothing waits on this; it marks
@@ -85,19 +127,27 @@ pub fn launch_document_parsed() {
     crate::boot_native_mark("document-parsing");
 }
 
-/// A main window was just made: start the deadline its front end is racing.
-pub fn arm_deadline(app: AppHandle) {
-    let launch = LAUNCHES.begin();
+/// A main window is about to be made: start the deadline its front end is racing.
+pub fn begin(app: &AppHandle, label: &str, place: Place) {
+    let launch = LAUNCHES.begin(label, place);
+    let (app, label) = (app.clone(), label.to_owned());
     std::thread::spawn(move || {
-        std::thread::sleep(READY_DEADLINE);
-        show_once(&app, launch, "window-shown-by-deadline");
+        // A window slow to be made is looked for again.
+        for _ in 0..DEADLINES {
+            std::thread::sleep(READY_DEADLINE);
+            let Some(window) = app.get_webview_window(&label) else { continue };
+            if let Some(place) = LAUNCHES.overdue(&label, launch) {
+                show(&window, place, "window-shown-by-deadline");
+            }
+            return;
+        }
     });
 }
 
-/// Whether the main window has been shown since it was made; until then its
-/// launch shows it.
-pub fn shown() -> bool {
-    LAUNCHES.is_shown()
+/// Whether the window has been shown since it was made; until then its launch
+/// shows it.
+pub fn is_shown(label: &str) -> bool {
+    LAUNCHES.is_shown(label)
 }
 
 #[cfg(test)]
@@ -105,29 +155,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_launch_is_shown_once_by_whichever_asks_first() {
-        let launches = Launches::new();
-        assert!(!launches.is_shown());
-        let first = launches.begin();
-        assert!(launches.claim(first));
-        assert!(!launches.claim(first), "the deadline after the drawing does nothing");
-        assert!(launches.is_shown());
+    fn a_window_is_shown_once_by_whichever_asks_first() {
+        let launches = Launches::default();
+        let launch = launches.begin("main", Place::InFront);
+        assert!(!launches.is_shown("main"));
+        assert_eq!(launches.drawn("main"), Some(Place::InFront));
+        assert!(launches.is_shown("main"));
+        assert_eq!(launches.overdue("main", launch), None, "the deadline after the drawing does nothing");
     }
 
     #[test]
     fn a_new_window_is_a_new_launch_an_old_deadline_cannot_show() {
-        let launches = Launches::new();
-        let first = launches.begin();
-        assert!(launches.claim(first));
-        let second = launches.begin();
-        assert!(!launches.is_shown(), "the new window waits for its own drawing");
-        assert!(!launches.claim(first));
-        assert!(launches.claim(second));
+        let launches = Launches::default();
+        let first = launches.begin("main", Place::InFront);
+        assert_eq!(launches.drawn("main"), Some(Place::InFront));
+        let second = launches.begin("main", Place::InFront);
+        assert_eq!(launches.overdue("main", first), None);
+        assert!(!launches.is_shown("main"), "the new window waits for its own drawing");
+        assert_eq!(launches.overdue("main", second), Some(Place::InFront));
     }
 
     #[test]
-    fn nothing_is_shown_before_any_launch() {
-        let launches = Launches::new();
-        assert!(!launches.claim(launches.current()));
+    fn each_window_waits_for_its_own_drawing() {
+        let launches = Launches::default();
+        launches.begin("main", Place::InFront);
+        launches.begin("main-2", Place::Behind);
+        assert_eq!(launches.drawn("main-2"), Some(Place::Behind));
+        assert!(!launches.is_shown("main"));
     }
 }

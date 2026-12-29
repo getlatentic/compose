@@ -87,6 +87,27 @@ describe("WorkspaceMenuView", () => {
     expect(props.onOpenWorkspace).toHaveBeenCalledWith("b");
   });
 
+  it("opens another folder, and this one, in a new window", () => {
+    const onOpenInNewWindow = vi.fn();
+    render({ onOpenInNewWindow });
+    clickEl(container.querySelector(".workspace-switcher__trigger"));
+    expect(document.querySelector(".ws-item--active .ws-item__button")).toBeNull();
+    clickEl(document.querySelector('[aria-label="Open MSC Thesis in new window"]'));
+    expect(onOpenInNewWindow).toHaveBeenLastCalledWith("b");
+    expect(popover()).toBeNull();
+
+    clickEl(container.querySelector(".workspace-switcher__trigger"));
+    clickEl(Array.from(document.querySelectorAll(".ws-item__action")).find((item) => item.textContent === "Open in New Window"));
+    expect(onOpenInNewWindow).toHaveBeenLastCalledWith("a");
+  });
+
+  it("offers no new window where the app has none", () => {
+    render();
+    clickEl(container.querySelector(".workspace-switcher__trigger"));
+    expect(popover()?.textContent).not.toContain("New Window");
+    expect(document.querySelector('[aria-label="Open MSC Thesis in new window"]')).toBeNull();
+  });
+
   it("always offers Open a folder…", () => {
     render();
     clickEl(container.querySelector(".workspace-switcher__trigger"));

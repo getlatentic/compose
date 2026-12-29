@@ -9,12 +9,13 @@ import {
 } from "../../lib/ipc/filesClient";
 import { applyNote, removeDeletedFile, removeWorkspaceFolder } from "../workspace/files";
 import { openWorkspaceFile } from "../workspace/tabs";
-import { moveWorkspacePaths } from "../workspace/movePaths";
 import type { WorkspaceFileEntry } from "../workspace/types";
 import { saveLargeDocuments } from "../../lib/editor/largeDocumentSaves";
 import { newNoteFolder, nextUntitledPath, updateWorkspace } from "./internals";
-import { persistComments, persistTabs } from "./persistence";
-import { pruneNavHistory, renameNavHistory } from "./navigation";
+import { persistComments } from "./commentSaves";
+import { persistTabs } from "./persistence";
+import { followMove } from "./moves";
+import { pruneNavHistory } from "./navigation";
 import { openNote, saveNotesIn } from "./openNotes";
 import { asOwnWork } from "./ownWork";
 import { offerUndoDelete, offerUndoDeleteFolder } from "./undoDelete";
@@ -120,7 +121,7 @@ export const createFileOpsSlice = (
         ),
       }));
       persistTabs(get().workspaces, workspace.id);
-      persistComments(get().workspaces, workspace.id, showErrorToast);
+      persistComments(get, workspace.id);
       void get().rebuildWorkspaceIndex(workspace.id);
       if (trashedName) {
         offerUndoDeleteFolder(get, workspace.id, folderPath, trashedName);
@@ -170,7 +171,7 @@ export const createFileOpsSlice = (
         ),
       }));
       persistTabs(get().workspaces, workspace.id);
-      persistComments(get().workspaces, workspace.id, showErrorToast);
+      persistComments(get, workspace.id);
       void get().rebuildWorkspaceIndex(workspace.id);
       offerUndoDelete(get, workspace.id, relativePath);
     } catch (error) {
@@ -204,15 +205,8 @@ export const createFileOpsSlice = (
     await saveLargeDocuments();
     try {
       await asOwnWork(workspace.id, [from, trimmed], () => renameFileIpc(workspace.id, from, trimmed));
-      set((state) => ({
-        workspaces: updateWorkspace(state.workspaces, workspace.id, (item) =>
-          moveWorkspacePaths(item, from, trimmed, Date.now()),
-        ),
-        ...renameNavHistory(state, workspace.id, from, trimmed),
-      }));
-      persistTabs(get().workspaces, workspace.id);
-      persistComments(get().workspaces, workspace.id, showErrorToast);
-      void get().rebuildWorkspaceIndex(workspace.id);
+      followMove(set, get, workspace.id, from, trimmed, Date.now());
+      persistComments(get, workspace.id);
     } catch (error) {
       showErrorToast(error instanceof Error ? error.message : "Could not rename file");
     }

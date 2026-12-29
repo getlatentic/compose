@@ -11,7 +11,7 @@ use std::fs::File;
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime};
 
@@ -53,6 +53,37 @@ pub struct Progress {
 pub struct Saved {
     pub size: u64,
     pub modified: SystemTime,
+}
+
+/// The text as one edit left it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Edited {
+    pub size: u64,
+    /// What the next edit is made to.
+    pub version: u64,
+}
+
+#[derive(Debug)]
+pub enum EditError {
+    /// The text changed since the version the edit was made to, so its places
+    /// are not where they were.
+    Outdated,
+    Io(io::Error),
+}
+
+impl From<io::Error> for EditError {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+
+impl std::fmt::Display for EditError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            EditError::Outdated => write!(formatter, "the text changed in another window"),
+            EditError::Io(error) => write!(formatter, "{error}"),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -106,7 +137,9 @@ struct State {
 }
 
 pub struct PagedDocument {
-    path: PathBuf,
+    /// Held while the file is written or moved: one write at a time, and none
+    /// to a name the file no longer has.
+    path: Mutex<PathBuf>,
     state: Arc<RwLock<State>>,
     stop: Arc<AtomicBool>,
     indexing: Mutex<Option<JoinHandle<()>>>,
@@ -122,27 +155,23 @@ impl PagedDocument {
     pub fn open(path: &Path) -> io::Result<Self> {
         let file = File::open(path)?;
         let size = file.metadata()?.len();
-        let state = Arc::new(RwLock::new(State {
-            file: Arc::new(file),
-            pieces: Pieces::of_file(size),
-            builder: IndexBuilder::default(),
-            candidates: VecDeque::new(),
-            edited_at: Vec::new(),
-            version: 0,
-            saved_version: 0,
-            on_disk: modified(path),
-        }));
+        let state = Arc::new(RwLock::new(State::of_file(file, size, modified(path), 0)));
         let stop = Arc::new(AtomicBool::new(false));
         let indexing = std::thread::Builder::new().name("paged-document-index".to_owned()).spawn({
             let (state, stop) = (Arc::clone(&state), Arc::clone(&stop));
             move || keep_indexed(&state, &stop)
         })?;
-        Ok(Self { path: path.to_owned(), state, stop, indexing: Mutex::new(Some(indexing)) })
+        Ok(Self { path: Mutex::new(path.to_owned()), state, stop, indexing: Mutex::new(Some(indexing)) })
     }
 
     /// Bytes in the document as it stands, edits included.
     pub fn size(&self) -> u64 {
         self.read().pieces.len()
+    }
+
+    /// Counts the changes to the text.
+    pub fn version(&self) -> u64 {
+        self.read().version
     }
 
     /// The document has edits that are not on disk.
@@ -153,12 +182,36 @@ impl PagedDocument {
 
     /// The file on disk is not the one this document last read or wrote.
     pub fn changed_on_disk(&self) -> bool {
-        modified(&self.path) != self.read().on_disk
+        let path = self.path();
+        modified(&path) != self.read().on_disk
     }
 
     /// When the file on disk was last changed, by anyone.
     pub fn modified_on_disk(&self) -> Option<SystemTime> {
-        modified(&self.path)
+        modified(&self.path())
+    }
+
+    /// Runs `work`, which moves the file to `to`. A write under way ends first,
+    /// and the next goes to the new name.
+    pub fn moving<T, E>(&self, to: &Path, work: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
+        let mut path = self.path();
+        let done = work()?;
+        *path = to.to_owned();
+        Ok(done)
+    }
+
+    /// Takes the text on disk in the place of this one, edits and all.
+    pub fn reload(&self) -> io::Result<()> {
+        let path = self.path();
+        let file = File::open(&*path)?;
+        let metadata = file.metadata()?;
+        {
+            let mut state = self.write();
+            let version = state.version + 1;
+            *state = State::of_file(file, metadata.len(), modified(&path), version);
+        }
+        self.wake_indexing();
+        Ok(())
     }
 
     pub fn progress(&self) -> Progress {
@@ -217,28 +270,30 @@ impl PagedDocument {
         state.read_window(start.offset, state.window_end(wanted)?, Some(start.line), start.exact)
     }
 
-    /// Replaces the bytes `[from, to)` of the document by `text`. Returns
-    /// the document's new size. The places must not be inside a character.
-    pub fn edit(&self, from: u64, to: u64, text: &str) -> io::Result<u64> {
-        let size = loop {
-            // The places are checked against the file before the document
-            // is held for the edit, and checked again if it changed between.
-            let checked = {
-                let state = self.read();
-                state.check_edit(from, to)?;
-                state.version
-            };
+    /// Replaces the bytes `[from, to)` of the document, as it was at `version`,
+    /// by `text`. The places must not be inside a character.
+    pub fn edit(&self, version: u64, from: u64, to: u64, text: &str) -> Result<Edited, EditError> {
+        // The places are checked against the file before the document is held
+        // for the edit.
+        {
+            let state = self.read();
+            if state.version != version {
+                return Err(EditError::Outdated);
+            }
+            state.check_edit(from, to)?;
+        }
+        let edited = {
             let mut state = self.write();
-            if state.version != checked {
-                continue;
+            if state.version != version {
+                return Err(EditError::Outdated);
             }
             state.edited(from, to, text.len() as u64);
             state.pieces.edit(from, to, text.as_bytes());
             state.version += 1;
-            break state.pieces.len();
+            Edited { size: state.pieces.len(), version: state.version }
         };
         self.wake_indexing();
-        Ok(size)
+        Ok(edited)
     }
 
     /// Writes the document to its file. The text is written beside the file
@@ -256,24 +311,25 @@ impl PagedDocument {
     }
 
     fn write_file(&self, over_changes: bool) -> Result<Saved, SaveError> {
+        let path = self.path();
         let (pieces, file, version, on_disk) = {
             let state = self.read();
             (state.pieces.clone(), Arc::clone(&state.file), state.version, state.on_disk)
         };
-        if !over_changes && modified(&self.path) != on_disk {
+        if !over_changes && modified(&path) != on_disk {
             return Err(SaveError::ChangedOnDisk);
         }
         if file.metadata().and_then(|metadata| metadata.modified()).ok() != on_disk {
             return Err(SaveError::TextLost);
         }
-        let beside = beside(&self.path);
-        let written = write_beside(&pieces, &file, &self.path, &beside);
+        let beside = beside(&path);
+        let written = write_beside(&pieces, &file, &path, &beside);
         if written.is_err() {
             // Best effort: the file itself was not touched.
             let _ = std::fs::remove_file(&beside);
         }
         written?;
-        let saved_file = File::open(&self.path)?;
+        let saved_file = File::open(&*path)?;
         let metadata = saved_file.metadata()?;
         let saved = Saved { size: metadata.len(), modified: metadata.modified()? };
         let mut state = self.write();
@@ -300,6 +356,10 @@ impl PagedDocument {
 
     fn write(&self) -> RwLockWriteGuard<'_, State> {
         self.state.write().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn path(&self) -> MutexGuard<'_, PathBuf> {
+        self.path.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     fn wake_indexing(&self) {
@@ -340,6 +400,19 @@ fn write_beside(pieces: &Pieces, file: &File, path: &Path, beside: &Path) -> io:
 }
 
 impl State {
+    fn of_file(file: File, size: u64, on_disk: Option<SystemTime>, version: u64) -> Self {
+        Self {
+            file: Arc::new(file),
+            pieces: Pieces::of_file(size),
+            builder: IndexBuilder::default(),
+            candidates: VecDeque::new(),
+            edited_at: Vec::new(),
+            version,
+            saved_version: version,
+            on_disk,
+        }
+    }
+
     fn read_bytes(&self, from: u64, to: u64) -> io::Result<Vec<u8>> {
         self.pieces.read(from, to, &self.file)
     }

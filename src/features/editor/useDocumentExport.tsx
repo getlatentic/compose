@@ -1,4 +1,4 @@
-import { listen } from "@tauri-apps/api/event";
+import { listenHere } from "../../lib/ipc/windowsClient";
 import { useCallback, useEffect, type ReactNode } from "react";
 
 import { useUiStore } from "../../app/store/uiStore";
@@ -87,7 +87,7 @@ export function useDocumentExport(): { exportNote: (format: DocumentExportFormat
 
   useEffect(() => {
     if (!isTauriRuntime()) return;
-    const unlisten = listen("menu://print", () => void printShownNote());
+    const unlisten = listenHere("menu://print", () => void printShownNote());
     return () => {
       void unlisten.then((off) => off());
     };

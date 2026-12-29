@@ -1,11 +1,8 @@
 import type { WorkspaceState, WorkspaceStoreGet, WorkspaceStoreSet } from "./types";
-import { showErrorToast } from "../../features/toast/toastStore";
 import { useUiStore } from "./uiStore";
 import { addWorkspaceComment, setWorkspaceCommentStatus } from "../workspace/comments";
 import { setCommentsChatContext } from "../workspace/chatContext";
-import {
-  persistComments,
-} from "./persistence";
+import { persistComments } from "./commentSaves";
 import {
   updateWorkspace,
 } from "./internals";
@@ -40,7 +37,7 @@ export const createCommentsSlice = (
         }),
       ),
     }));
-    persistComments(get().workspaces, workspace.id, showErrorToast);
+    persistComments(get, workspace.id);
   },
   setCommentResolved: (commentId, resolved) => {
     const workspace = get().activeWorkspace();
@@ -52,7 +49,7 @@ export const createCommentsSlice = (
         setWorkspaceCommentStatus(item, commentId, resolved ? "resolved" : "open", Date.now()),
       ),
     }));
-    persistComments(get().workspaces, workspace.id, showErrorToast);
+    persistComments(get, workspace.id);
   },
   sendCommentToChat: async (commentId: string) => {
     await get().sendCommentsToChat([commentId]);

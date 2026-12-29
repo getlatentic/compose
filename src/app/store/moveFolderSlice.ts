@@ -2,9 +2,8 @@ import type { WorkspaceState, WorkspaceStoreGet, WorkspaceStoreSet } from "./typ
 import { showErrorToast } from "../../features/toast/toastStore";
 import { saveLargeDocuments } from "../../lib/editor/largeDocumentSaves";
 import { moveFolder as moveFolderIpc } from "../../lib/ipc/filesClient";
-import { movedPath, moveWorkspacePaths } from "../workspace/movePaths";
-import { updateWorkspace } from "./internals";
-import { persistComments, persistTabs } from "./persistence";
+import { persistComments } from "./commentSaves";
+import { followMove } from "./moves";
 import { asOwnWork } from "./ownWork";
 
 function folderName(path: string): string {
@@ -42,18 +41,7 @@ export const createMoveFolderSlice = (
       showErrorToast(error instanceof Error ? error.message : "Could not move the folder");
       return;
     }
-    const move = (path: string) => movedPath(path, folderPath, target);
-    set((state) => ({
-      workspaces: updateWorkspace(state.workspaces, workspace.id, (item) =>
-        moveWorkspacePaths(item, folderPath, target, Date.now()),
-      ),
-      newNoteDir: move(state.newNoteDir),
-      navHistory: state.navHistory.map((entry) =>
-        entry.kind === "file" && entry.workspaceId === workspace.id ? { ...entry, id: move(entry.id) } : entry,
-      ),
-    }));
-    persistTabs(get().workspaces, workspace.id);
-    persistComments(get().workspaces, workspace.id, showErrorToast);
-    void get().rebuildWorkspaceIndex(workspace.id);
+    followMove(set, get, workspace.id, folderPath, target, Date.now());
+    persistComments(get, workspace.id);
   },
 });

@@ -1,4 +1,4 @@
-use rusqlite::{params, types::Type, Connection, OptionalExtension, Transaction, TransactionBehavior};
+use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -34,6 +34,7 @@ pub use workspace_index::SourceRange;
 mod app_settings;
 pub mod clipboard_history;
 pub mod quick_notes;
+pub mod comments;
 pub mod conversations;
 pub use conversations::{ConversationMessageRecord, ConversationSnapshot, ConversationSummary};
 
@@ -439,128 +440,6 @@ impl MetadataStore {
             )
             .map_err(|error| format!("could not mark document deleted: {error}"))?;
         self.notify_documents(vault_id, &DocumentChange::Deleted(relative_path.to_owned()));
-        Ok(())
-    }
-
-    pub fn load_comments(&self, workspace_id: &str) -> Result<Vec<WorkspaceCommentThread>, String> {
-        validate_storage_id(workspace_id, "workspace id")?;
-        let connection = self.vault_connection(workspace_id)?;
-        let mut statement = connection
-            .prepare(
-                "select
-                   ct.thread_id,
-                   d.current_path,
-                   coalesce(cm.body, ''),
-                   ct.status,
-                   ct.anchor_json,
-                   ct.created_at,
-                   ct.updated_at
-                 from comment_threads ct
-                 join documents d on d.doc_id = ct.doc_id
-                 left join comment_messages cm
-                   on cm.thread_id = ct.thread_id and cm.author_kind = 'local_user'
-                 where d.deleted_at is null
-                 order by ct.created_at asc, ct.thread_id asc",
-            )
-            .map_err(|error| format!("could not prepare comments query: {error}"))?;
-        let rows = statement
-            .query_map([], |row| {
-                let anchor_json: String = row.get(4)?;
-                let anchor =
-                    serde_json::from_str::<CommentAnchor>(&anchor_json).map_err(|error| {
-                        rusqlite::Error::FromSqlConversionFailure(4, Type::Text, Box::new(error))
-                    })?;
-                Ok(WorkspaceCommentThread {
-                    id: row.get(0)?,
-                    file_path: row.get(1)?,
-                    body: row.get(2)?,
-                    status: row.get(3)?,
-                    anchor,
-                    created_at: row.get(5)?,
-                    updated_at: row.get(6)?,
-                })
-            })
-            .map_err(|error| format!("could not load comments: {error}"))?;
-
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(|error| format!("could not decode comments: {error}"))
-    }
-
-    pub fn save_comments(
-        &self,
-        workspace_id: &str,
-        comments: Vec<WorkspaceCommentThread>,
-    ) -> Result<(), String> {
-        validate_storage_id(workspace_id, "workspace id")?;
-        let mut connection = self.vault_connection(workspace_id)?;
-        let transaction = connection
-            .transaction()
-            .map_err(|error| format!("could not start metadata transaction: {error}"))?;
-
-        transaction
-            .execute(
-                "delete from comment_messages
-                 where thread_id in (
-                   select thread_id from comment_threads
-                   where doc_id in (select doc_id from documents)
-                 )",
-                [],
-            )
-            .map_err(|error| format!("could not replace comment messages: {error}"))?;
-        transaction
-            .execute(
-                "delete from comment_threads
-                 where doc_id in (select doc_id from documents)",
-                [],
-            )
-            .map_err(|error| format!("could not replace comment threads: {error}"))?;
-
-        for comment in comments {
-            validate_comment(&comment)?;
-            let doc_id = document_id_for_path(&transaction, &comment.file_path)
-                .map_err(|error| format!("could not resolve comment document: {error}"))?
-                .ok_or_else(|| {
-                    format!(
-                        "{} is not registered in document metadata; scan the workspace before saving comments",
-                        comment.file_path
-                    )
-                })?;
-            let anchor_json = serde_json::to_string(&comment.anchor)
-                .map_err(|error| format!("could not encode comment anchor: {error}"))?;
-            transaction
-                .execute(
-                    "insert into comment_threads
-                     (thread_id, doc_id, status, anchor_json, selected_text, created_at, updated_at, resolved_at)
-                     values (?1, ?2, ?3, ?4, ?5, ?6, ?7, null)",
-                    params![
-                        comment.id,
-                        doc_id,
-                        comment.status,
-                        anchor_json,
-                        comment.anchor.selected_text,
-                        comment.created_at,
-                        comment.updated_at,
-                    ],
-                )
-                .map_err(|error| format!("could not save comment thread: {error}"))?;
-            transaction
-                .execute(
-                    "insert into comment_messages
-                     (message_id, thread_id, author_kind, body, created_at)
-                     values (?1, ?2, 'local_user', ?3, ?4)",
-                    params![
-                        format!("{}:local-user", comment.id),
-                        comment.id,
-                        comment.body,
-                        comment.created_at,
-                    ],
-                )
-                .map_err(|error| format!("could not save comment message: {error}"))?;
-        }
-
-        transaction
-            .commit()
-            .map_err(|error| format!("could not commit comments: {error}"))?;
         Ok(())
     }
 
@@ -1015,23 +894,6 @@ impl MetadataStore {
             .clone()
             .ok_or_else(|| "metadata store is not initialized".to_owned())
     }
-}
-
-#[tauri::command(async)]
-pub fn metadata_load_comments(
-    workspace_id: String,
-    store: State<'_, MetadataStore>,
-) -> Result<Vec<WorkspaceCommentThread>, String> {
-    store.load_comments(&workspace_id)
-}
-
-#[tauri::command(async)]
-pub fn metadata_save_comments(
-    workspace_id: String,
-    comments: Vec<WorkspaceCommentThread>,
-    store: State<'_, MetadataStore>,
-) -> Result<(), String> {
-    store.save_comments(&workspace_id, comments)
 }
 
 #[tauri::command(async)]
@@ -1864,18 +1726,6 @@ fn validate_llm_message_role(role: &str) -> Result<(), String> {
         "assistant" | "system" | "tool" | "user" => Ok(()),
         _ => Err("LLM message role is invalid".to_owned()),
     }
-}
-
-fn validate_comment(comment: &WorkspaceCommentThread) -> Result<(), String> {
-    if comment.id.trim().is_empty() {
-        return Err("comment id cannot be blank".to_owned());
-    }
-    validate_relative_metadata_path(&comment.file_path)?;
-    if comment.status != "open" && comment.status != "resolved" {
-        return Err("comment status is invalid".to_owned());
-    }
-    validate_source_range(&comment.anchor.range, "comment anchor")?;
-    Ok(())
 }
 
 fn validate_search_index_records(records: &SearchIndexRecords) -> Result<(), String> {

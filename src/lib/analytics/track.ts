@@ -15,12 +15,14 @@
  * or workspace names.
  */
 import { invoke } from "@tauri-apps/api/core";
+import { isFirstWindow } from "../ipc/windowsClient";
 
 let launchTracked = false;
 
-/** Fire the once-per-launch active-user signal. Idempotent within a session. */
+/** Fire the once-per-launch active-user signal. Idempotent within a session;
+ *  later windows are not launches. */
 export function trackAppLaunch(enabled: boolean): void {
-  if (launchTracked || !enabled) {
+  if (launchTracked || !enabled || !isFirstWindow()) {
     return;
   }
   launchTracked = true;

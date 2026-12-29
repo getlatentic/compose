@@ -1,6 +1,6 @@
 import { useEffect } from "react";
-import { listen } from "@tauri-apps/api/event";
 import { subscribeToWorkspaceFs } from "../lib/ipc/fileWatcherClient";
+import { listenHere } from "../lib/ipc/windowsClient";
 import { isTauriRuntime } from "../lib/runtime/desktopRuntime";
 import { AppShell } from "./AppShell";
 import { lookAtNoteFiles } from "../lib/ipc/liveNotesClient";
@@ -11,6 +11,8 @@ import { useServiceNewNote } from "../features/workspace/useServiceNewNote";
 import { useShareInbox } from "../features/workspace/useShareInbox";
 import { useNewItemActions } from "../features/workspace/useNewItemActions";
 import { useSaveOnExit } from "./useSaveOnExit";
+import { useSharedPrefs } from "./useSharedPrefs";
+import { useWindowNews } from "./useWindowNews";
 import { MARKDOWN_EXTENSIONS, PLAIN_TEXT_EXTENSIONS } from "../lib/documents/documentKind";
 
 /**
@@ -29,6 +31,8 @@ export function MainApp() {
   const openSearch = useUiStore((state) => state.openSearch);
 
   useSaveOnExit();
+  useWindowNews();
+  useSharedPrefs();
   useNewItemMenu();
   // OS-opened files (Finder Open-With). Mounted HERE — after boot hydration —
   // so the cold-start drain routes against the real workspace list; earlier
@@ -45,13 +49,13 @@ export function MainApp() {
       return;
     }
     const unlistens = [
-      listen("menu://focus-mode", () => {
+      listenHere("menu://focus-mode", () => {
         useUiStore.getState().toggleFocusMode();
       }),
-      listen("menu://settings", () => {
+      listenHere("menu://settings", () => {
         useUiStore.getState().openSettings();
       }),
-      listen("menu://open-file", () => {
+      listenHere("menu://open-file", () => {
         void (async () => {
           const { open } = await import("@tauri-apps/plugin-dialog");
           const picked = await open({
@@ -123,7 +127,7 @@ export function MainApp() {
     }
     function onFocus() {
       void refreshWorkspaceTree(activeWorkspaceId ?? undefined);
-      // Files outside a workspace are not watched.
+      // A file outside every workspace may have had its watch miss something too.
       void lookAtNoteFiles().catch(() => undefined);
     }
     window.addEventListener("focus", onFocus);
@@ -188,8 +192,8 @@ function useNewItemMenu(): void {
       return;
     }
     const unlistens = [
-      listen("menu://new-note", () => newNote()),
-      listen("menu://new-folder", () => newFolder()),
+      listenHere("menu://new-note", () => newNote()),
+      listenHere("menu://new-folder", () => newFolder()),
     ];
     return () => {
       void Promise.all(unlistens).then((fns) => {

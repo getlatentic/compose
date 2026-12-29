@@ -13,7 +13,7 @@ import { normalizeNoteBackground, type NoteBackground } from "../theme/noteBackg
 import { normalizeEditorScheme, normalizeTheme } from "../theme/theme";
 import { clampZoom } from "../zoom/zoom";
 
-const UI_PREFS_KEY = "compose.uiPrefs.v1";
+export const UI_PREFS_KEY = "compose.uiPrefs.v1";
 
 export interface UiPrefs extends Appearance {
   /** Play a subtle chime when an assistant run finishes. */

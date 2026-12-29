@@ -135,7 +135,7 @@ fn edit_at_random(document: &PagedDocument, text: &mut String, random: &mut Rand
     let to = char_start(text, (from + removed).min(text.len())).max(from);
     let count = [0, 1, 1, 1, 2, 2, 6, 6, 40, 3000][random.below(10)];
     let added = some_text(random, fragments, count);
-    let size = document.edit(from as u64, to as u64, &added).expect("edit");
+    let size = document.edit(document.version(), from as u64, to as u64, &added).expect("edit").size;
     text.replace_range(from..to, &added);
     assert_eq!(size, text.len() as u64);
 }
