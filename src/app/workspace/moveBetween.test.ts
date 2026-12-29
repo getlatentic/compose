@@ -24,7 +24,7 @@ const move = { from: { workspaceId: "a", path: "F" }, to: { workspaceId: "b", pa
 
 describe("a folder moved to another of the user's folders", () => {
   it("leaves nothing of itself, and the user in the next tab", () => {
-    const [left] = moveBetween(before(), move, true);
+    const [left] = moveBetween(before(), move, { shows: true, follows: true });
     expect(left.files.map((file) => file.relativePath)).toEqual(["FF.md"]);
     expect(left.folders).toEqual([]);
     expect(left).toMatchObject({ activeFilePath: "FF.md", openFilePaths: ["FF.md"], comments: [{ id: "c2" }] });
@@ -32,7 +32,7 @@ describe("a folder moved to another of the user's folders", () => {
   });
 
   it("comes with its notes, tabs, comments and what is typed", () => {
-    const [, came] = moveBetween(before(), move, true);
+    const [, came] = moveBetween(before(), move, { shows: true, follows: true });
     expect(came.files.map((file) => file.relativePath)).toEqual(["Kept/F/deep/two.md", "Kept/F/one.md", "z.md"]);
     expect(came.folders).toEqual(["Kept", "Kept/F", "Kept/F/deep"]);
     expect(came).toMatchObject({
@@ -43,8 +43,13 @@ describe("a folder moved to another of the user's folders", () => {
     expect(came.fileContents["Kept/F/one.md"].content).toBe("typed");
   });
 
+  it("leaves the user in the note they are in there", () => {
+    const [, came] = moveBetween(before(), move, { shows: true, follows: false });
+    expect(came).toMatchObject({ activeFilePath: "z.md", openFilePaths: ["z.md", "Kept/F/one.md"] });
+  });
+
   it("opens no tab in a folder the window does not show", () => {
-    const [, came] = moveBetween(before(), move, false);
+    const [, came] = moveBetween(before(), move, { shows: false, follows: false });
     expect(came).toMatchObject({ activeFilePath: "z.md", openFilePaths: ["z.md"], fileContents: {} });
     expect(came.files).toHaveLength(3);
   });

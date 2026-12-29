@@ -38,10 +38,11 @@ export function followMoveBetween(set: WorkspaceStoreSet, get: WorkspaceStoreGet
     const note = state.workspaces.find((item) => item.id === from.workspaceId)?.activeFilePath ?? "";
     const isInIt = state.activeWorkspaceId === from.workspaceId && isAt(note, from.path);
     const isNewNoteDirGone = state.activeWorkspaceId === from.workspaceId && isAt(state.newNoteDir, from.path);
+    const follows = shows && isInIt;
     return {
       newNoteDir: isNewNoteDirGone ? "" : state.newNoteDir,
-      ...(shows && isInIt ? inFolder(state, to.workspaceId) : {}),
-      workspaces: moveInChats(moveBetween(state.workspaces, move, shows), movedPlace),
+      ...(follows ? inFolder(state, to.workspaceId) : {}),
+      workspaces: moveInChats(moveBetween(state.workspaces, move, { shows, follows }), movedPlace),
       navHistory: state.navHistory.map((entry) => {
         if (entry.kind !== "file") return entry;
         const place = movedPlace({ workspaceId: entry.workspaceId, path: entry.id });

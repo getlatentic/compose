@@ -59,7 +59,19 @@ describe("dragging from one folder of the window to the other", () => {
     expect([await app.read("Doc.md"), await app.read("../reading/Doc.md")]).toEqual(["base\n", "theirs\n"]);
   });
 
-  it("closes its tab in a window that does not show the other folder, and moves it in one that does", async () => {
+  it("leaves the user in the note they are editing", async () => {
+    const app = await twoFolders(launch, READING);
+    await app.row("Doc.md").click();
+    await expect.poll(() => shownText(app)).toContain("base");
+    await app.row("Else.md").click();
+    await expect.poll(() => shownText(app)).toContain("other folder");
+    await app.row("Doc.md").dragTo(app.row("Sub"));
+    await expect.poll(() => existsSync(inReading(app, "Sub/Doc.md"))).toBe(true);
+    await expect.poll(() => app.row("Doc.md").count()).toBe(0);
+    expect(await shownText(app)).toContain("other folder");
+  });
+
+  it("closes its tab in a window that does not show the other folder", async () => {
     const app = await twoFolders(launch, READING);
     const other = await app.newWindow();
     await other.getByRole("button", { name: /workspace/ }).first().click();

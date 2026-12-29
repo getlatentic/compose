@@ -2,7 +2,7 @@
 
 use serde::Deserialize;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use tauri::{Runtime, State, WebviewWindow};
 
 use super::rename_exclusive::rename_exclusive;
@@ -68,15 +68,30 @@ fn relocate(from: &Path, to: &Path) -> io::Result<()> {
     }
 }
 
-/// Copies `from` to `to`, whole before it has that name, then removes it.
+/// Copies `from` to `to`, whole before it has that name, then removes it. Until
+/// the one at `from` is out of the way, a failure leaves it as it was and nothing
+/// at `to`.
 fn copy_over(from: &Path, to: &Path) -> io::Result<()> {
-    let coming = to.with_file_name(format!(".compose-moving-{}", uuid::Uuid::new_v4()));
-    let placed = copy_whole(from, &coming).and_then(|()| rename_exclusive(&coming, to));
-    if let Err(error) = placed {
+    if is_locked(from)? {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "It is locked. Unlock it in Finder first."));
+    }
+    let coming = hidden_beside(to);
+    if let Err(error) = copy_whole(from, &coming).and_then(|()| rename_exclusive(&coming, to)) {
         let _ = remove(&coming);
         return Err(error);
     }
-    remove(from)
+    let going = hidden_beside(from);
+    if let Err(error) = rename_exclusive(from, &going) {
+        let _ = remove(to);
+        return Err(error);
+    }
+    // The move is done: what cannot be removed stays hidden beside where it was.
+    let _ = remove(&going);
+    Ok(())
+}
+
+fn hidden_beside(path: &Path) -> PathBuf {
+    path.with_file_name(format!(".compose-moving-{}", uuid::Uuid::new_v4()))
 }
 
 /// Everything there is, hidden files and links too: this is a move, not the copy
@@ -107,12 +122,51 @@ fn copy_link(from: &Path, _to: &Path) -> io::Result<()> {
     Err(io::Error::new(io::ErrorKind::Unsupported, format!("{} is a link, which cannot be moved to another disk", from.display())))
 }
 
+/// Removes one side of a copy, with the locked files in it: the other side has
+/// them, locked too.
 fn remove(path: &Path) -> io::Result<()> {
-    if std::fs::symlink_metadata(path)?.is_dir() {
-        std::fs::remove_dir_all(path)
-    } else {
-        std::fs::remove_file(path)
+    let kind = std::fs::symlink_metadata(path)?;
+    // Setting a link's flags would set those of the file it leads to.
+    if !kind.is_symlink() && is_locked(path)? {
+        unlock(path)?;
     }
+    if !kind.is_dir() {
+        return std::fs::remove_file(path);
+    }
+    for entry in std::fs::read_dir(path)? {
+        remove(&entry?.path())?;
+    }
+    std::fs::remove_dir(path)
+}
+
+/// Whether Finder's "Locked" is on, which keeps a file from being moved.
+#[cfg(target_os = "macos")]
+fn is_locked(path: &Path) -> io::Result<bool> {
+    use std::os::macos::fs::MetadataExt;
+    Ok(std::fs::symlink_metadata(path)?.st_flags() & libc::UF_IMMUTABLE != 0)
+}
+
+#[cfg(target_os = "macos")]
+fn unlock(path: &Path) -> io::Result<()> {
+    use std::os::macos::fs::MetadataExt;
+    use std::os::unix::ffi::OsStrExt;
+    let flags = std::fs::symlink_metadata(path)?.st_flags() & !libc::UF_IMMUTABLE;
+    let path = std::ffi::CString::new(path.as_os_str().as_bytes())?;
+    // SAFETY: `path` is a string that ends in a zero byte and outlives the call.
+    match unsafe { libc::chflags(path.as_ptr(), flags) } {
+        0 => Ok(()),
+        _ => Err(io::Error::last_os_error()),
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn is_locked(_path: &Path) -> io::Result<bool> {
+    Ok(false)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn unlock(_path: &Path) -> io::Result<()> {
+    Ok(())
 }
 
 #[cfg(test)]
@@ -197,6 +251,29 @@ mod tests {
         assert_eq!(fs::read_to_string(to.join("deep/.hidden")).unwrap(), "kept");
         assert_eq!(fs::read_link(to.join("link.md")).unwrap(), Path::new("in.md"));
         assert!(!from.exists());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_locked_note_stays_and_one_in_a_folder_goes_with_it() {
+        let lock = |path: &Path| {
+            assert!(std::process::Command::new("/usr/bin/chflags").arg("uchg").arg(path).status().unwrap().success());
+        };
+        let folders = folders();
+        let [one, two] = &folders.roots;
+        lock(&one.join("note.md"));
+        assert!(copy_over(&one.join("note.md"), &two.join("note.md")).unwrap_err().to_string().contains("locked"));
+        assert!(one.join("note.md").exists());
+        assert_eq!(fs::read_dir(two).unwrap().count(), 1, "nothing is left behind");
+
+        lock(&one.join("F/in.md"));
+        copy_over(&one.join("F"), &two.join("F")).expect("move");
+        assert_eq!(fs::read_to_string(two.join("F/in.md")).unwrap(), "# In");
+        assert!(is_locked(&two.join("F/in.md")).unwrap(), "as it was");
+        assert_eq!(fs::read_dir(one).unwrap().count(), 1, "only the note is left");
+        for locked in [one.join("note.md"), two.join("F/in.md")] {
+            unlock(&locked).unwrap();
+        }
     }
 
     #[test]

@@ -30,8 +30,8 @@ function without(workspace: Workspace, { from: { path: gone } }: MoveBetween): W
 }
 
 /** The folder it comes to, with its open tabs and what is typed in them where
- *  the window `shows` that folder. */
-function withMoved(workspace: Workspace, left: Workspace, move: MoveBetween, shows: boolean): Workspace {
+ *  the window shows that folder. */
+function withMoved(workspace: Workspace, left: Workspace, move: MoveBetween, { shows, follows }: Shown): Workspace {
   const isMoving = (path: string) => isAt(path, move.from.path);
   const now = (path: string) => movedPath(path, move.from.path, move.to.path);
   const files = left.files.filter((entry) => isMoving(entry.relativePath)).map((entry) => ({ ...entry, relativePath: now(entry.relativePath) }));
@@ -49,7 +49,7 @@ function withMoved(workspace: Workspace, left: Workspace, move: MoveBetween, sho
   const buffers = Object.entries(left.fileContents).filter(([path]) => isMoving(path));
   return {
     ...next,
-    activeFilePath: isMoving(left.activeFilePath) ? now(left.activeFilePath) : next.activeFilePath,
+    activeFilePath: isMoving(left.activeFilePath) && (follows || !next.activeFilePath) ? now(left.activeFilePath) : next.activeFilePath,
     fileContents: { ...next.fileContents, ...Object.fromEntries(buffers.map(([path, buffer]) => [now(path), buffer])) },
     openFilePaths: [...next.openFilePaths.filter((path) => !open.includes(path)), ...open],
   };
@@ -62,11 +62,19 @@ export function commentsThatMove(comments: readonly WorkspaceCommentThread[], { 
     .map((comment) => ({ ...comment, filePath: movedPath(comment.filePath, from.path, to.path), updatedAt: timestamp }));
 }
 
-/** Both folders once the move is done, in a window that `shows` the second or not. */
-export function moveBetween(workspaces: Workspace[], move: MoveBetween, shows: boolean): Workspace[] {
+/** What a window has to do with a move. */
+export interface Shown {
+  /** It shows the folder the note or folder comes to. */
+  readonly shows: boolean;
+  /** Its user is in the note that moves, and goes along. */
+  readonly follows: boolean;
+}
+
+/** Both folders once the move is done. */
+export function moveBetween(workspaces: Workspace[], move: MoveBetween, shown: Shown): Workspace[] {
   const left = workspaces.find((item) => item.id === move.from.workspaceId);
   return workspaces.map((item) => {
     if (item.id === move.from.workspaceId) return without(item, move);
-    return left && item.id === move.to.workspaceId ? withMoved(item, left, move, shows) : item;
+    return left && item.id === move.to.workspaceId ? withMoved(item, left, move, shown) : item;
   });
 }
