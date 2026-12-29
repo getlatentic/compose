@@ -35,7 +35,7 @@ describe("files from outside every folder, in the sidebar", () => {
     const app = await openedFromOutside(12);
     await expect.poll(() => row(app, "Outside 12.md").count()).toBe(1);
     const { shown, rowHeight } = await list(app).evaluate((box) => {
-      const [first, second] = [...box.children].map((child) => child.getBoundingClientRect().top);
+      const [first, second] = Array.from(box.children).map((child) => child.getBoundingClientRect().top);
       return { shown: box.clientHeight, rowHeight: second - first };
     });
     expect(shown / rowHeight).toBeCloseTo(4.5, 1);
