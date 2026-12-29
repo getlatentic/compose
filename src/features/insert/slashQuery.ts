@@ -14,7 +14,7 @@ export interface SlashQuery {
 const WORD = /^\/([a-z]*)$/i;
 const CODE = /^(?:FencedCode|CodeBlock|CodeText)$/;
 
-export const moveInSlash = StateEffect.define<1 | -1>();
+export const moveInSlash = StateEffect.define<number>();
 export const closeSlash = StateEffect.define<null>();
 
 function isInCode(state: EditorState, pos: number): boolean {

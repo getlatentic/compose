@@ -18,6 +18,12 @@ export function takeSlashItem(view: EditorView, item: InsertItem): void {
   item.run(view);
 }
 
+/** The item under the pointer is the one Enter takes. */
+export function chooseSlashItem(view: EditorView, item: InsertItem): void {
+  const query = view.state.field(slashQuery, false);
+  if (query) view.dispatch({ effects: moveInSlash.of(query.items.indexOf(item) - query.index) });
+}
+
 function onKey(event: KeyboardEvent, view: EditorView): boolean {
   const query = view.state.field(slashQuery, false);
   if (!query || event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return false;

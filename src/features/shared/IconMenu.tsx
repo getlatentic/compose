@@ -1,5 +1,5 @@
 import type { LucideIcon } from "lucide-react";
-import { useCallback, type KeyboardEvent, type Ref } from "react";
+import { useCallback, type KeyboardEvent, type PointerEvent, type Ref } from "react";
 import { createPortal } from "react-dom";
 
 import type { AnchoredCoords } from "./useAnchoredPopover";
@@ -48,7 +48,7 @@ export function IconMenu<Item extends IconMenuItem>({ label, menuRef, coords, gr
 function IconMenuRow<Item extends IconMenuItem>({ item, onPick }: { item: Item; onPick: (item: Item) => void }) {
   const click = useCallback(() => onPick(item), [onPick, item]);
   return (
-    <button type="button" role="menuitem" className="new-menu__item" onClick={click}>
+    <button type="button" role="menuitem" className="new-menu__item" onClick={click} onPointerMove={focusRow}>
       <IconMenuRowContent item={item} />
     </button>
   );
@@ -66,6 +66,11 @@ export function IconMenuRowContent({ item: { Icon, label, hint } }: { item: Icon
 
 /** The first row, which has the focus when a menu opens. */
 export const firstMenuRow = (menu: HTMLElement): HTMLElement | null => menu.querySelector<HTMLElement>(".new-menu__item");
+
+/** The row under the pointer has the focus, so that only one is lit. */
+function focusRow({ currentTarget }: PointerEvent<HTMLButtonElement>): void {
+  if (document.activeElement !== currentTarget) currentTarget.focus({ preventScroll: true });
+}
 
 /** Up and Down move between the rows, wrapping at the ends. */
 function moveFocus(event: KeyboardEvent<HTMLDivElement>): void {

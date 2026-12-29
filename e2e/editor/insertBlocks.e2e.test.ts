@@ -122,6 +122,7 @@ describe("a / on an empty line", () => {
     await app.page.keyboard.type("/");
     await slash(app).waitFor();
     await app.page.keyboard.press("Escape");
+    await expect.poll(() => slash(app).isVisible()).toBe(false);
     await app.page.keyboard.press("Enter");
     expect(await slash(app).isVisible()).toBe(false);
     expect((await diskAfterSave(app, "Doc.md")).startsWith("a\n\n/\n")).toBe(true);
