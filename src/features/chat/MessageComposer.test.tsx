@@ -34,8 +34,8 @@ const baseProps = {
   assistantReady: { ready: true, message: null },
   canSend: false,
   contextItems: [],
-  missingContextPaths: new Set<string>(),
-  activeFilePath: "",
+  fileProblems: {},
+  openFile: null,
   harnessName: "Bob",
   onAddFileContext: () => {},
   onOpenSettings: () => {},
@@ -122,7 +122,7 @@ describe("MessageComposer context chips", () => {
         <MessageComposer
           {...baseProps}
           contextItems={[fileItem]}
-          missingContextPaths={new Set([fileItem.path])}
+          fileProblems={{ [fileItem.id]: "missing" }}
           onHeightChange={() => {}}
         />,
       );
@@ -142,7 +142,7 @@ describe("MessageComposer context chips", () => {
         <MessageComposer
           {...baseProps}
           contextItems={[fileItem]}
-          missingContextPaths={new Set<string>()}
+          fileProblems={{}}
           onHeightChange={() => {}}
         />,
       );

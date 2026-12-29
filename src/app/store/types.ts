@@ -253,7 +253,8 @@ export interface WorkspaceState {
    * large-paste handler (spills the text to a scratch file and adds its path)
    * and by the composer's "Add this file" — with `origin: "external"` for a
    * An external file (absolute path, resolved from the loose buffer). */
-  addChatFileContext: (input: { label: string; path: string; origin?: "external" }) => void;
+  /** A note of another folder names it; else it is in the chat's own. */
+  addChatFileContext: (input: { label: string; path: string; origin?: "external"; workspaceId?: string }) => void;
   /** Remove a chat context item by id (the chip's ✕). */
   removeChatContextItem: (id: string) => void;
   switchWorkspace: (workspaceId: string) => void;

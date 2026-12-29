@@ -15,7 +15,7 @@ function fakeStore(activeId = "ws") {
   const store = {
     refreshWorkspaceTree: vi.fn(async () => void calls.push("refresh")),
     selectFile: vi.fn(async () => void calls.push("select")),
-    activeWorkspace: () => ({ id: activeId }),
+    folderIds: [activeId],
   };
   return { store, calls };
 }

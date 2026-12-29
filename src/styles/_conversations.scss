@@ -181,6 +181,15 @@
   font-weight: 600;
 }
 
+.conv-row__folder {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.6875rem;
+  color: var(--cds-text-secondary);
+}
+
 // The ⋮ actions menu — wraps the Carbon OverflowMenu — sits absolutely on
 // the trailing edge so it overlaps the (now-hidden) time without reflow.
 // Hidden at rest, shown on hover / focus / when the menu itself is open.

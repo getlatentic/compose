@@ -2,9 +2,7 @@ import type { ConversationSummary } from "../../lib/ipc/conversationsClient";
 
 /**
  * Pure presentation helpers for the conversation history surfaces — relative
- * time, date bucketing, search / filter, and section grouping. Kept free of
- * React and the store so they are cheap to unit-test and reusable across the
- * history dropdown and the all-conversations view.
+ * time and the date sections of the Chat tab's list.
  */
 
 export type ConversationDateGroup = "Today" | "Yesterday" | "Last 7 days" | "Older";
@@ -60,63 +58,49 @@ export function relativeTime(ms: number, now: number): string {
   return new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
-export interface ConversationFilter {
-  /** Free-text query matched against title / preview / file chips. */
-  query: string;
-  /** Show archived conversations instead of active ones. */
-  archived: boolean;
-  /** When set, keep only conversations whose context files include this label. */
-  mentionsFile: string | null;
+/** A conversation as the list shows it. */
+export interface ListedChat {
+  readonly conversation: ConversationSummary;
+  readonly workspaceId: string;
+  /** The folder it is kept in, named only where the window shows several. */
+  readonly folderName?: string;
 }
 
-/** Apply the all-conversations view's search box + filter pills. */
-export function filterConversations(
-  conversations: ConversationSummary[],
-  filter: ConversationFilter,
-): ConversationSummary[] {
-  const query = filter.query.trim().toLowerCase();
-  return conversations.filter((conversation) => {
-    if (filter.archived ? !conversation.archived : conversation.archived) {
-      return false;
-    }
-    if (filter.mentionsFile && !conversation.contextFiles.includes(filter.mentionsFile)) {
-      return false;
-    }
-    if (query) {
-      const haystack = `${conversation.title} ${conversation.preview} ${conversation.contextFiles.join(
-        " ",
-      )}`.toLowerCase();
-      if (!haystack.includes(query)) {
-        return false;
-      }
-    }
-    return true;
-  });
+/** A folder of the window, whose conversations the list holds. */
+export interface ChatFolder {
+  readonly id: string;
+  readonly name: string;
 }
 
-export interface ConversationSection {
-  group: ConversationDateGroup;
-  conversations: ConversationSummary[];
+export interface ChatList {
+  readonly sections: readonly { group: ConversationDateGroup; chats: ListedChat[] }[];
+  readonly archived: readonly ListedChat[];
 }
 
-/** Bucket conversations (assumed already sorted newest-first) into date
- * sections, preserving order within each and dropping empty sections. */
-export function groupConversationsByDate(
-  conversations: ConversationSummary[],
+/**
+ * The conversations of every folder in one list, newest first, by date. One with
+ * no message is the panel before anything was sent, not a conversation had.
+ */
+export function chatList(
+  folders: readonly ChatFolder[],
+  conversations: Readonly<Record<string, readonly ConversationSummary[]>>,
   now: number,
-): ConversationSection[] {
-  const buckets = new Map<ConversationDateGroup, ConversationSummary[]>();
-  for (const conversation of conversations) {
-    const group = conversationDateGroup(conversation.updatedAt, now);
-    const list = buckets.get(group);
-    if (list) {
-      list.push(conversation);
-    } else {
-      buckets.set(group, [conversation]);
-    }
-  }
-  return GROUP_ORDER.filter((group) => buckets.has(group)).map((group) => ({
+): ChatList {
+  const chats = folders
+    .flatMap(({ id, name }) =>
+      (conversations[id] ?? []).map(
+        (conversation): ListedChat => ({ conversation, workspaceId: id, folderName: folders.length > 1 ? name : undefined }),
+      ),
+    )
+    .filter(({ conversation }) => conversation.messageCount > 0)
+    .sort((one, other) => other.conversation.updatedAt - one.conversation.updatedAt);
+  const current = chats.filter(({ conversation }) => !conversation.archived);
+  const sections = GROUP_ORDER.map((group) => ({
     group,
-    conversations: buckets.get(group) ?? [],
+    chats: current.filter(({ conversation }) => conversationDateGroup(conversation.updatedAt, now) === group),
   }));
+  return {
+    sections: sections.filter((section) => section.chats.length > 0),
+    archived: chats.filter(({ conversation }) => conversation.archived),
+  };
 }

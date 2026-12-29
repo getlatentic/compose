@@ -2,6 +2,7 @@ import type { WorkspaceState, WorkspaceStoreGet, WorkspaceStoreSet } from "./typ
 import { useUiStore } from "./uiStore";
 import { addWorkspaceComment, setWorkspaceCommentStatus } from "../workspace/comments";
 import { setCommentsChatContext } from "../workspace/chatContext";
+import { openWorkspaceFile } from "../workspace/tabs";
 import { persistComments } from "./commentSaves";
 import {
   updateWorkspace,
@@ -56,7 +57,8 @@ export const createCommentsSlice = (
   },
   sendCommentsToChat: async (commentIds: string[]) => {
     const workspace = get().activeWorkspace();
-    if (!workspace) {
+    const chatFolderId = get().chatWorkspace()?.id;
+    if (!workspace || !chatFolderId) {
       return;
     }
     const comments = commentIds.flatMap((id) => {
@@ -81,17 +83,11 @@ export const createCommentsSlice = (
 
     useUiStore.getState().openChat();
     set((state) => ({
-      workspaces: updateWorkspace(state.workspaces, workspace.id, (item) => ({
-        ...item,
-        activeFilePath: filePath,
-        chatThread: {
-          ...setCommentsChatContext(item.chatThread, item.id, comments),
-          prompt,
-        },
-        openFilePaths: item.openFilePaths.includes(filePath)
-          ? item.openFilePaths
-          : [...item.openFilePaths, filePath],
-      })),
+      workspaces: updateWorkspace(
+        updateWorkspace(state.workspaces, workspace.id, (item) => openWorkspaceFile(item, filePath)),
+        chatFolderId,
+        (item) => ({ ...item, chatThread: { ...setCommentsChatContext(item.chatThread, workspace.id, comments), prompt } }),
+      ),
     }));
 
     await get().sendChatPrompt();

@@ -52,8 +52,9 @@ export async function runAskAboutSelection(
   if (!trimmedQuestion) {
     return;
   }
-  const workspace = get().activeWorkspace();
-  if (!workspace) {
+  const noteFolder = get().activeWorkspace();
+  const workspace = get().chatWorkspace();
+  if (!noteFolder || !workspace) {
     return;
   }
   const thread = workspace.chatThread;
@@ -100,7 +101,7 @@ export async function runAskAboutSelection(
   // also what the harness sees inline (no side-channel context packet), unless
   // the selection is large enough to spill (see `sentUserMessage` below). The
   // excerpt card parses this same text back for display (excerptPreamble.ts).
-  const filePath = workspace.activeFilePath || "the current note";
+  const filePath = noteFolder.activeFilePath || "the current note";
   const userMessage = formatExcerptPreamble({
     filePath,
     text: selection.text,
@@ -109,13 +110,13 @@ export async function runAskAboutSelection(
 
   // The chat also carries the selection's line:col as `excerpt` metadata — the
   // one part of the card not recoverable from the message text.
-  const fileContent = workspace.activeFilePath
-    ? (workspace.fileContents[workspace.activeFilePath]?.content ?? "")
+  const fileContent = noteFolder.activeFilePath
+    ? (noteFolder.fileContents[noteFolder.activeFilePath]?.content ?? "")
     : "";
   const lineColumn = byteOffsetToLineColumn(fileContent, selection.range.start);
-  const excerpt: ChatExcerptRef | null = workspace.activeFilePath
+  const excerpt: ChatExcerptRef | null = noteFolder.activeFilePath
     ? {
-        filePath: workspace.activeFilePath,
+        filePath: noteFolder.activeFilePath,
         line: lineColumn.line,
         column: lineColumn.column,
         text: selection.text,
@@ -216,8 +217,8 @@ export async function runAskAboutSelection(
       chatMode,
       prompt: prefixWorkspaceContext(
         withReviewFeedback(sentUserMessage, reviewFeedback),
-        workspace.path,
-        workspace.activeFilePath,
+        noteFolder.path,
+        noteFolder.activeFilePath,
         editGuard,
       ),
       runId,

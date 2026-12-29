@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef } from "react";
 
-import { selectFocusedWorkspace } from "../../app/store/activeWorkspace";
+import { selectChatWorkspace, selectFocusedWorkspace } from "../../app/store/activeWorkspace";
 import { harnessDisplayName } from "../../app/store/harnessConfig";
 import { useHarnessStore } from "../../app/store/harnessStore";
 import { useWorkspaceStore } from "../../app/workspaceStore";
@@ -25,7 +25,7 @@ export function useAgentName(): string {
 export function useReviewInputs(filePath: string, agentName: string): void {
   // Two narrow reads: the workspace object churns on every save.
   const chatThread = useWorkspaceStore((state) =>
-    state.focusedArea === "workspace" ? selectFocusedWorkspace(state)?.chatThread : undefined,
+    state.focusedArea === "workspace" ? selectChatWorkspace(state)?.chatThread : undefined,
   );
   const comments = useWorkspaceStore((state) =>
     state.focusedArea === "workspace" ? selectFocusedWorkspace(state)?.comments : undefined,

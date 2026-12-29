@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -7,6 +8,7 @@ import {
 } from "react";
 import { Add, Close, Document, Send, StopFilledAlt, WarningAltFilled } from "@carbon/react/icons";
 
+import { hasFile, type ChatFile, type FileProblem } from "../../app/workspace/chatFiles";
 import type { WorkspaceContextItem } from "../../app/workspace/types";
 import { useUiStore } from "../../app/store/uiStore";
 import {
@@ -19,6 +21,11 @@ import { basename } from "../../lib/workspace/displayPath";
 import { ChatComposerFooter } from "./ChatComposerFooter";
 import { ChatErrorNotice } from "./ChatErrorNotice";
 import { useAutoGrowTextarea } from "./useAutoGrowTextarea";
+
+const PROBLEM_NOTES: Record<FileProblem, string> = {
+  missing: "isn't on disk right now — it may be syncing or deleted. It will be sent as a reference.",
+  folderNotShown: "is in a folder this window doesn't show. It won't be sent.",
+};
 
 /** Whether the chat can be sent right now, with a message to show when it
  * can't (drives the composer's setup notice + the disabled placeholder). */
@@ -42,8 +49,8 @@ export function MessageComposer({
   assistantReady,
   canSend,
   contextItems,
-  missingContextPaths,
-  activeFilePath,
+  fileProblems,
+  openFile,
   harnessName,
   onAddFileContext,
   onHeightChange,
@@ -66,16 +73,15 @@ export function MessageComposer({
   assistantReady: AssistantReadiness;
   canSend: boolean;
   contextItems: WorkspaceContextItem[];
-  /** Context files no longer on disk (external delete / sync eviction). The
-   * chip marks rather than vanishes — the user pinned it and the file may
-   * return; sends degrade to a path reference the harness self-heals. */
-  missingContextPaths: ReadonlySet<string>;
-  /** The active file, offered as a one-click "add this file" to context. */
-  activeFilePath: string;
+  /** The attached files the agent may not get at, by item id. Their chips are
+   * marked rather than taken away: the user put them there. */
+  fileProblems: Readonly<Record<string, FileProblem>>;
+  /** The file the editor shows, offered as a one-click "add this file". */
+  openFile: ChatFile | null;
   /** The selected harness's display name, for the friendly error summary. */
   harnessName: string;
   /** Attach a spilled paste as a file context chip. */
-  onAddFileContext: (input: { label: string; path: string; origin?: "external" }) => void;
+  onAddFileContext: (input: { label: string; path: string; origin?: "external"; workspaceId?: string }) => void;
   /** Live composer height (px), reported on mount and every resize so the
    * transcript can reserve matching bottom space and re-pin to bottom. */
   onHeightChange: (height: number) => void;
@@ -102,7 +108,7 @@ export function MessageComposer({
   running: boolean;
   /** Cumulative token usage for the conversation, shown above the input. */
   tokenLabel: string | null;
-  /** Active workspace id — the scratch namespace for a spilled paste. */
+  /** The chat's folder id — the scratch namespace for a spilled paste. */
   workspaceId: string;
 }) {
   const textareaRef = useAutoGrowTextarea(prompt);
@@ -188,6 +194,19 @@ export function MessageComposer({
       });
   }
 
+  const addOpenFile = useCallback(() => {
+    if (!openFile) return;
+    const { path, workspaceId: folderId } = openFile;
+    // An absolute path = an external file: the chip shows its name (the full
+    // path stays on the button's tooltip) and is marked so presence and content
+    // resolve against the external list.
+    onAddFileContext(
+      path.startsWith("/")
+        ? { label: basename(path), path, origin: "external" }
+        : { label: path, path, workspaceId: folderId },
+    );
+  }, [openFile, onAddFileContext]);
+
   return (
     <footer className="chat-composer" ref={composerRef}>
       {/* Notices sit at the TOP of the composer — above the context — so a run
@@ -246,20 +265,14 @@ export function MessageComposer({
           <span className="chat-context-chip chat-context-chip--empty">No note in context</span>
         ) : (
           contextItems.map((item) => {
-            const missing = item.kind === "file" && missingContextPaths.has(item.path);
+            const problem = fileProblems[item.id];
             return (
               <span
-                className={
-                  missing ? "chat-context-chip chat-context-chip--missing" : "chat-context-chip"
-                }
+                className={problem ? "chat-context-chip chat-context-chip--missing" : "chat-context-chip"}
                 key={item.id}
-                title={
-                  missing
-                    ? `${item.label} isn't on disk right now — it may be syncing or deleted. It will be sent as a reference.`
-                    : item.label
-                }
+                title={problem ? `${item.label} ${PROBLEM_NOTES[problem]}` : item.label}
               >
-                {missing ? <WarningAltFilled size={14} /> : <Document size={14} />}
+                {problem ? <WarningAltFilled size={14} /> : <Document size={14} />}
                 <span>{item.kind === "comment" ? "Comment selection" : basename(item.label)}</span>
                 <button
                   type="button"
@@ -274,8 +287,7 @@ export function MessageComposer({
             );
           })
         )}
-        {activeFilePath &&
-        !contextItems.some((item) => item.kind === "file" && item.path === activeFilePath) ? (
+        {openFile && !hasFile(contextItems, openFile) ? (
           <button
             type="button"
             className="chat-context-add"
@@ -283,18 +295,9 @@ export function MessageComposer({
             title={
               running
                 ? "Finish the current response before changing context"
-                : `Add ${activeFilePath} to the chat context`
+                : `Add ${openFile.path} to the chat context`
             }
-            onClick={() =>
-              // An absolute path = an external file: the chip shows its
-              // name (the full path stays on this button's tooltip) and is
-              // marked so presence/content resolve against the external list.
-              onAddFileContext(
-                activeFilePath.startsWith("/")
-                  ? { label: basename(activeFilePath), path: activeFilePath, origin: "external" }
-                  : { label: activeFilePath, path: activeFilePath },
-              )
-            }
+            onClick={addOpenFile}
           >
             <Add size={14} />
             Add this file

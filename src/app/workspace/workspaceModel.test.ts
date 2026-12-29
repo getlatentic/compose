@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { CONVERSATION_REPLAY_LIMIT, FILE_CONTEXT_INLINE_LIMIT, buildFileContextBlock, createPromptWithContext } from "./prompt";
 import { LOOSE_WORKSPACE_ID, createWorkspaceFromPath, createWorkspaceFromRecord, hydrateWorkspaceRecords, isSetupComplete } from "./workspaces";
 import { acceptWorkspaceSuggestion, appendAppliedChanges, appendAssistantSuggestions, appendReviewChangeSuggestions, markWorkspaceSuggestion, prepareWorkspaceSuggestionDrafts, rejectWorkspaceSuggestion } from "./suggestions";
-import { addFileContextItem, createLlmContextSnapshots, missingFileContextPaths, removeContextItem, renameContextItemPath, setCommentChatContext, setCurrentTabContext } from "./chatContext";
+import { addFileContextItem, createLlmContextSnapshots, removeContextItem, setCommentChatContext, setCurrentTabContext } from "./chatContext";
 import { appendAssistantNotice, appendAssistantText, appendUserChatMessage, assistantMessageContentForRun, finalizeRun, markRunStreaming, resetChatThread, setAssistantActivity, setAssistantSession, setAssistantStats, startRun } from "./chatRun";
 import { appendAssistantThinking, endAssistantToolCall, startAssistantToolCall } from "./chatTrace";
 import { applyFileSnapshot, applyNote, applyPaintedFile, applyScanResult, removeDeletedFile, removeWorkspaceFolder } from "./files";
@@ -10,7 +10,7 @@ import { applyFsEvent } from "./fsEvents";
 import { closeWorkspaceFileTab, isActiveFilePresent, openWorkspaceFile, reorderOpenTabs } from "./tabs";
 import { documentRef, documentRefPath } from "./documents";
 import { hydrateChatThread, serializeChatMessages } from "./chatPersistence";
-import type { Workspace, WorkspaceChatThread, WorkspaceContextItem, WorkspaceFileContextItem, WorkspaceFileEntry } from "./types";
+import type { Workspace, WorkspaceFileContextItem, WorkspaceFileEntry } from "./types";
 import type { OpenNote } from "../../lib/documents/openNote";
 import type { HarnessReadiness } from "../../lib/ipc/harnessCatalogClient";
 
@@ -337,7 +337,7 @@ describe("workspace model", () => {
     expect(next.fileContents["b.md"].content).toBe("# unsaved");
   });
 
-  it("removeDeletedFile closes the tab and clears the file's context and comments", () => {
+  it("removeDeletedFile closes the tab and clears its comments", () => {
     const workspace = workspaceWithFiles("/tmp/alpha", ["a.md", "b.md", "c.md"]);
     const opened = openWorkspaceFile(openWorkspaceFile(workspace, "a.md"), "b.md");
 
@@ -464,51 +464,6 @@ describe("workspace model", () => {
     expect(next.files[0].lastModifiedMs).toBe(5_000);
     expect(next.fileContents).toBe(opened.fileContents);
     expect(applyFsEvent(next, event).workspace).toBe(next);
-  });
-
-  it("missingFileContextPaths flags context files gone from the tree, nothing else", () => {
-    const workspace = workspaceWithFiles("/tmp/alpha", ["kept.md"]);
-    const items = [
-      { id: "1", kind: "file" as const, label: "kept.md", path: "kept.md", workspaceId: "w" },
-      { id: "2", kind: "file" as const, label: "gone.md", path: "gone.md", workspaceId: "w" },
-      // Only `kind` matters to the helper — the anchor internals are noise here.
-      { id: "3", kind: "comment", filePath: "gone.md" } as unknown as WorkspaceContextItem,
-    ];
-
-    // Only the FILE item whose path left the tree — comment items are anchored
-    // history, not attachments to re-read.
-    expect(missingFileContextPaths(items, workspace.files)).toEqual(["gone.md"]);
-    expect(missingFileContextPaths(items.slice(0, 1), workspace.files)).toEqual([]);
-  });
-
-  it("missingFileContextPaths judges external chips by the external list, spills by nothing", () => {
-    const workspace = workspaceWithFiles("/tmp/alpha", ["kept.md"]);
-    const looseFiles = [{ lastModifiedMs: 0, relativePath: "/Users/x/listed.md", sizeBytes: 0 }];
-    const items: WorkspaceContextItem[] = [
-      {
-        id: "1",
-        kind: "file",
-        label: "listed.md",
-        path: "/Users/x/listed.md",
-        workspaceId: "w",
-        origin: "external",
-      },
-      {
-        id: "2",
-        kind: "file",
-        label: "removed.md",
-        path: "/Users/x/removed.md",
-        workspaceId: "w",
-        origin: "external",
-      },
-      // A spilled paste: absolute path in app scratch, no origin — outside
-      // every tree by design, never "missing".
-      { id: "3", kind: "file", label: "42 KB paste", path: "/tmp/spill/x.md", workspaceId: "w" },
-    ];
-
-    expect(missingFileContextPaths(items, workspace.files, looseFiles)).toEqual([
-      "/Users/x/removed.md",
-    ]);
   });
 
   it("createWorkspaceFromRecord restores persisted tabs", () => {
@@ -1333,44 +1288,8 @@ describe("workspace model", () => {
   });
 });
 
-describe("renameContextItemPath comment items", () => {
-  it("re-points a comment context item's filePath so the agent reads the new path", () => {
-    const thread = {
-      activeLlmThreadId: null,
-      activeRunId: null,
-      conversationId: null,
-      contextItems: [
-        {
-          kind: "comment",
-          filePath: "old.md",
-          path: "old.md",
-          id: "c1",
-          label: "excerpt",
-          workspaceId: "w",
-          commentBody: "",
-          selectedText: "",
-          surroundingContext: "",
-          anchor: { from: 0, to: 0 },
-          range: { start: 0, end: 0 },
-        },
-      ],
-      messages: [],
-      preparedCommand: null,
-      prompt: "",
-      runError: null,
-      runState: "idle",
-    } as unknown as WorkspaceChatThread;
-
-    const result = renameContextItemPath(thread, "w", "old.md", "new.md");
-    const item = result.contextItems[0] as { kind: string; filePath: string; path: string };
-    expect(item.kind).toBe("comment");
-    expect(item.filePath).toBe("new.md");
-    expect(item.path).toBe("new.md");
-  });
-});
-
 describe("removeWorkspaceFolder", () => {
-  it("prunes files, folders, buffers, tabs, context, and comments under the path", () => {
+  it("prunes files, folders, buffers, tabs, and comments under the path", () => {
     const buffer = { content: "", lastModifiedMs: 0, dirty: false, conflict: false, pendingChanges: [] };
     const workspace = {
       activeFilePath: "Talks/a.md",
@@ -1383,9 +1302,7 @@ describe("removeWorkspaceFolder", () => {
       folders: ["Talks", "Talks/sub", "Other"],
       fileContents: { "Talks/a.md": buffer, "Other/c.md": buffer },
       chatThread: {
-        contextItems: [
-          { kind: "file", path: "Talks/a.md", id: "x", label: "Talks/a.md", workspaceId: "w" },
-        ],
+        contextItems: [],
         messages: [],
       },
       comments: [{ filePath: "Talks/a.md" }, { filePath: "Other/c.md" }],
@@ -1398,7 +1315,6 @@ describe("removeWorkspaceFolder", () => {
     expect(result.fileContents["Talks/a.md"]).toBeUndefined();
     expect(result.openFilePaths).toEqual(["Other/c.md"]);
     expect(result.activeFilePath).toBe("Other/c.md"); // moved off the deleted active file
-    expect(result.chatThread.contextItems).toHaveLength(0);
     expect(result.comments.map((comment) => comment.filePath)).toEqual(["Other/c.md"]);
   });
 });

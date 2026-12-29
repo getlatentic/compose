@@ -22,8 +22,8 @@ function renderNotice(width: number): void {
         harnessName="Claude Code"
         canSend={false}
         contextItems={[]}
-        missingContextPaths={new Set()}
-        activeFilePath=""
+        fileProblems={{}}
+        openFile={null}
         prompt=""
         runError={null}
         running={false}

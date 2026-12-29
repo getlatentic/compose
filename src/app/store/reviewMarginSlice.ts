@@ -10,7 +10,7 @@ export const createReviewMarginSlice = (
   get: WorkspaceStoreGet,
 ): Pick<WorkspaceState, "decideReviewBlock"> => ({
   decideReviewBlock: (reviewId, key, kept) => {
-    const workspace = get().activeWorkspace();
+    const workspace = get().chatWorkspace();
     if (!workspace) {
       return;
     }

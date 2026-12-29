@@ -1,34 +1,33 @@
-import type { ConversationSummary } from "../../lib/ipc/conversationsClient";
+import { useCallback } from "react";
+
 import { ConversationActionsMenu, type ConversationActions } from "./ConversationActionsMenu";
+import type { ListedChat } from "./conversationView";
 
 /**
  * One row in the sidebar Chat tab's conversation list: the conversation title
- * (the truncated first user message, one line with ellipsis), with the
- * per-conversation ⋮ actions menu on the trailing edge on HOVER / focus / when
- * the menu is open. Mirrors Claude's row pattern — the row stays quiet until you
- * interact with it, and there's no per-row timestamp (the Today / Yesterday /
- * … date groups already place each chat in time). Clicking the body opens the
- * conversation.
+ * (the truncated first user message, one line with ellipsis) and, where the
+ * window shows several folders, the one it is kept in. The per-conversation ⋮
+ * actions menu shows on the trailing edge on HOVER / focus / when the menu is
+ * open; there is no per-row time, as the date groups already place each chat.
  *
- * The actions' visibility swap is CSS-only (see `.conv-row` in global.scss).
+ * The actions' visibility swap is CSS-only (see `.conv-row`).
  */
 export function ConversationListRow({
-  conversation,
+  chat: { conversation, folderName, workspaceId },
   onOpen,
   actions,
 }: {
-  conversation: ConversationSummary;
-  onOpen: (conversationId: string) => void;
+  chat: ListedChat;
+  onOpen: (conversationId: string, workspaceId: string) => void;
   actions: ConversationActions;
 }) {
+  const { conversationId } = conversation;
+  const open = useCallback(() => onOpen(conversationId, workspaceId), [onOpen, conversationId, workspaceId]);
   return (
     <li className="conv-row">
-      <button
-        type="button"
-        className="conv-row__main"
-        onClick={() => onOpen(conversation.conversationId)}
-      >
+      <button type="button" className="conv-row__main" onClick={open}>
         <span className="conv-row__title">{conversation.title}</span>
+        {folderName ? <span className="conv-row__folder">{folderName}</span> : null}
       </button>
       <span className="conv-row__actions">
         <ConversationActionsMenu archived={conversation.archived} actions={actions} align="end" />

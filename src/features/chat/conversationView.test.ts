@@ -1,12 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { ConversationSummary } from "../../lib/ipc/conversationsClient";
-import {
-  conversationDateGroup,
-  filterConversations,
-  groupConversationsByDate,
-  relativeTime,
-} from "./conversationView";
+import { chatList, conversationDateGroup, relativeTime } from "./conversationView";
 
 function summary(overrides: Partial<ConversationSummary>): ConversationSummary {
   return {
@@ -46,53 +41,37 @@ describe("relativeTime", () => {
   });
 });
 
-describe("filterConversations", () => {
-  const list = [
-    summary({ conversationId: "a", title: "Relocation plan", preview: "move offices" }),
-    summary({ conversationId: "b", title: "Budget", contextFiles: ["budget.md"] }),
-    summary({ conversationId: "c", title: "Old idea", archived: true }),
-  ];
+describe("the list of the Chat tab", () => {
+  const conversations = {
+    thesis: [
+      summary({ conversationId: "t-new", updatedAt: NOON }),
+      summary({ conversationId: "t-old", updatedAt: new Date(2026, 5, 1).getTime() }),
+      summary({ conversationId: "t-empty", updatedAt: NOON, messageCount: 0 }),
+      summary({ conversationId: "t-aside", updatedAt: NOON, archived: true }),
+    ],
+    reading: [summary({ conversationId: "r", updatedAt: NOON - 60_000 }), summary({ conversationId: "r-yesterday", updatedAt: NOON - 86_400_000 })],
+    elsewhere: [summary({ conversationId: "e", updatedAt: NOON })],
+  };
+  const thesis = { id: "thesis", name: "Thesis" };
+  const shown = (...folders: { id: string; name: string }[]) => {
+    const { sections, archived } = chatList(folders, conversations, NOON);
+    const say = (chats: readonly { conversation: ConversationSummary; folderName?: string }[]) =>
+      chats.map(({ conversation, folderName }) => (folderName ? `${conversation.conversationId} in ${folderName}` : conversation.conversationId));
+    return { sections: sections.map(({ group, chats }) => [group, ...say(chats)]), archived: say(archived) };
+  };
 
-  it("hides archived under the active filter and shows them under archived", () => {
-    const active = filterConversations(list, { query: "", archived: false, mentionsFile: null });
-    expect(active.map((c) => c.conversationId)).toEqual(["a", "b"]);
-    const archived = filterConversations(list, { query: "", archived: true, mentionsFile: null });
-    expect(archived.map((c) => c.conversationId)).toEqual(["c"]);
+  it("has the conversations of one folder by date, and those put aside apart", () => {
+    expect(shown(thesis)).toEqual({ sections: [["Today", "t-new"], ["Older", "t-old"]], archived: ["t-aside"] });
   });
 
-  it("matches the query across title, preview, and file chips", () => {
-    expect(
-      filterConversations(list, { query: "offices", archived: false, mentionsFile: null }).map(
-        (c) => c.conversationId,
-      ),
-    ).toEqual(["a"]);
-    expect(
-      filterConversations(list, { query: "budget.md", archived: false, mentionsFile: null }).map(
-        (c) => c.conversationId,
-      ),
-    ).toEqual(["b"]);
-  });
-
-  it("keeps only conversations that mention the named file", () => {
-    expect(
-      filterConversations(list, { query: "", archived: false, mentionsFile: "budget.md" }).map(
-        (c) => c.conversationId,
-      ),
-    ).toEqual(["b"]);
-  });
-});
-
-describe("groupConversationsByDate", () => {
-  it("orders sections and preserves input order within them", () => {
-    const sections = groupConversationsByDate(
-      [
-        summary({ conversationId: "t1", updatedAt: NOON }),
-        summary({ conversationId: "t2", updatedAt: NOON - 60_000 }),
-        summary({ conversationId: "old", updatedAt: new Date(2026, 5, 1).getTime() }),
+  it("mixes those of several folders, newest first, and names the folder of each", () => {
+    expect(shown({ id: "reading", name: "Reading" }, thesis)).toEqual({
+      sections: [
+        ["Today", "t-new in Thesis", "r in Reading"],
+        ["Yesterday", "r-yesterday in Reading"],
+        ["Older", "t-old in Thesis"],
       ],
-      NOON,
-    );
-    expect(sections.map((s) => s.group)).toEqual(["Today", "Older"]);
-    expect(sections[0].conversations.map((c) => c.conversationId)).toEqual(["t1", "t2"]);
+      archived: ["t-aside in Thesis"],
+    });
   });
 });

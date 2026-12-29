@@ -27,7 +27,7 @@ export const createChatSlice = (
   get: WorkspaceStoreGet,
 ): Pick<WorkspaceState, "appendUserChatMessage" | "acceptSuggestedEdit" | "rejectSuggestedEdit" | "askAboutSelectionStream" | "cancelActiveRun" | "regenerateLastTurn" | "sendChatPrompt" | "setChatPrompt" | "dismissChatRunError" | "addChatFileContext" | "removeChatContextItem"> => ({
   appendUserChatMessage: (userContent: string, preparedCommand: string | null) => {
-    const workspace = get().activeWorkspace();
+    const workspace = get().chatWorkspace();
     if (!workspace) {
       return;
     }
@@ -40,7 +40,7 @@ export const createChatSlice = (
     }));
   },
   acceptSuggestedEdit: (suggestionId: string) => {
-    const workspace = get().activeWorkspace();
+    const workspace = get().chatWorkspace();
     if (!workspace) {
       return;
     }
@@ -64,7 +64,7 @@ export const createChatSlice = (
     persistComments(get, workspace.id);
   },
   rejectSuggestedEdit: (suggestionId: string) => {
-    const workspace = get().activeWorkspace();
+    const workspace = get().chatWorkspace();
     if (!workspace) {
       return;
     }
@@ -83,7 +83,7 @@ export const createChatSlice = (
   askAboutSelectionStream: (question, selection) =>
     runAskAboutSelection(set, get, question, selection),
   cancelActiveRun: async () => {
-    const workspace = get().activeWorkspace();
+    const workspace = get().chatWorkspace();
     const runId = workspace?.chatThread.activeRunId ?? null;
     if (!workspace || !runId) {
       return;
@@ -102,7 +102,7 @@ export const createChatSlice = (
     }
   },
   regenerateLastTurn: async () => {
-    const workspace = get().activeWorkspace();
+    const workspace = get().chatWorkspace();
     if (!workspace) {
       return;
     }
@@ -146,7 +146,7 @@ export const createChatSlice = (
   },
   sendChatPrompt: (options) => runSendChatPrompt(set, get, options),
   setChatPrompt: (prompt: string) => {
-    const workspace = get().activeWorkspace();
+    const workspace = get().chatWorkspace();
     if (!workspace) {
       return;
     }
@@ -166,7 +166,7 @@ export const createChatSlice = (
   // Ollama, or hits Retry). Without this it lingers until the next send, even
   // after the agent is back to ready.
   dismissChatRunError: () => {
-    const workspace = get().activeWorkspace();
+    const workspace = get().chatWorkspace();
     if (!workspace) {
       return;
     }
@@ -181,20 +181,20 @@ export const createChatSlice = (
       })),
     }));
   },
-  addChatFileContext: ({ label, path, origin }) => {
-    const workspace = get().activeWorkspace();
+  addChatFileContext: ({ label, path, origin, workspaceId }) => {
+    const workspace = get().chatWorkspace();
     if (!workspace) {
       return;
     }
     set((state) => ({
       workspaces: updateWorkspace(state.workspaces, workspace.id, (item) => ({
         ...item,
-        chatThread: addFileContextItem(item.chatThread, item.id, path, label, origin),
+        chatThread: addFileContextItem(item.chatThread, workspaceId ?? item.id, path, label, origin),
       })),
     }));
   },
   removeChatContextItem: (id: string) => {
-    const workspace = get().activeWorkspace();
+    const workspace = get().chatWorkspace();
     if (!workspace) {
       return;
     }

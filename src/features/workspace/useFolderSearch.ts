@@ -4,6 +4,7 @@ import { useShallow } from "zustand/react/shallow";
 import { indexOf, useIndexStore } from "../../app/store/indexStore";
 import { useWorkspaceStore } from "../../app/workspaceStore";
 import { searchWorkspaceIndex } from "../../lib/ipc/indexClient";
+import { useFolderNames } from "../workspace/useFolderNames";
 import { bestOf, MAX_HITS, readinessOf, type FoundNote, type SearchedFolder } from "./folderSearch";
 
 const TYPING_PAUSE_MS = 150;
@@ -16,12 +17,9 @@ type Outcome =
 
 /** The window's folders, and how far the index of each is. */
 function useSearchedFolders(): SearchedFolder[] {
-  const ids = useWorkspaceStore((state) => state.folderIds);
-  const names = useWorkspaceStore(
-    useShallow((state) => ids.map((id) => state.workspaces.find((workspace) => workspace.id === id)?.name ?? "")),
-  );
-  const indexes = useIndexStore(useShallow((state) => ids.map((id) => indexOf(state, id))));
-  return useMemo(() => ids.map((id, at) => ({ id, name: names[at], index: indexes[at] })), [ids, names, indexes]);
+  const folders = useFolderNames();
+  const indexes = useIndexStore(useShallow((state) => folders.map(({ id }) => indexOf(state, id))));
+  return useMemo(() => folders.map((folder, at) => ({ ...folder, index: indexes[at] })), [folders, indexes]);
 }
 
 /** Searches every folder of the window at once for `query`, while `isOpen`. */

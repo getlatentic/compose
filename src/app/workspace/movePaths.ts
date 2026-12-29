@@ -1,4 +1,3 @@
-import { renameContextItemPath } from "./chatContext";
 import { moveWorkspaceComments } from "./comments";
 import type { Workspace, WorkspaceFileBuffer } from "./types";
 
@@ -23,8 +22,7 @@ function moveBuffers(
 }
 
 /** The workspace once the note or folder at `from` is at `to`: the tree, the
- *  open tabs with their unsaved text, and the comments and chat context that
- *  name the moved notes. */
+ *  open tabs with their unsaved text, and the comments on the moved notes. */
 export function moveWorkspacePaths(workspace: Workspace, from: string, to: string, timestamp: number): Workspace {
   const move = (path: string) => movedPath(path, from, to);
   let moved: Workspace = {
@@ -41,10 +39,7 @@ export function moveWorkspacePaths(workspace: Workspace, from: string, to: strin
   for (const relativePath of paths) {
     const target = move(relativePath);
     if (target !== relativePath) {
-      moved = {
-        ...moveWorkspaceComments(moved, relativePath, target, timestamp),
-        chatThread: renameContextItemPath(moved.chatThread, workspace.id, relativePath, target),
-      };
+      moved = moveWorkspaceComments(moved, relativePath, target, timestamp);
     }
   }
   return moved;

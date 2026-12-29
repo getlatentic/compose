@@ -31,14 +31,14 @@ export const FILE_CONTEXT_INLINE_LIMIT = 4000;
  */
 export function buildFileContextBlock(
   fileItems: WorkspaceFileContextItem[],
-  contentByPath: Map<string, string>,
+  contentById: Map<string, string>,
   inlineLimit = FILE_CONTEXT_INLINE_LIMIT,
   inlineContent = true,
 ): string {
   return fileItems
     .map((item) => {
       if (inlineContent) {
-        const content = contentByPath.get(item.path);
+        const content = contentById.get(item.id);
         if (content != null && content.length <= inlineLimit) {
           return `### ${item.path}\n${content}`;
         }
@@ -69,7 +69,7 @@ export function buildFileContextBlock(
  *
  * File context carries each attached file's CONTENT (budgeted — see
  * {@link buildFileContextBlock}), so a small model can act on an attached chip
- * without a separate read. `contentByPath` is pre-fetched by the caller
+ * without a separate read. `contentById` is pre-fetched by the caller
  * (keeping this function pure); a path missing from it falls back to a
  * read-on-demand reference.
  */
@@ -77,7 +77,7 @@ export function createPromptWithContext(
   prompt: string,
   contextItems: WorkspaceContextItem[],
   priorMessages: WorkspaceChatMessage[] = [],
-  contentByPath: Map<string, string> = new Map(),
+  contentById: Map<string, string> = new Map(),
   inlineContent = true,
 ) {
   const trimmedPrompt = prompt.trim();
@@ -86,7 +86,7 @@ export function createPromptWithContext(
 
   const fileContext = buildFileContextBlock(
     contextItems.filter((item): item is WorkspaceFileContextItem => item.kind === "file"),
-    contentByPath,
+    contentById,
     FILE_CONTEXT_INLINE_LIMIT,
     inlineContent,
   );

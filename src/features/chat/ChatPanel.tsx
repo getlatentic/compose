@@ -1,16 +1,11 @@
-import { memo, useCallback, useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { Add, Close } from "@carbon/react/icons";
 
 import { useWorkspaceStore } from "../../app/workspaceStore";
-import {
-  selectFocusedWorkspace,
-  selectLooseWorkspace,
-} from "../../app/store/activeWorkspace";
+import { selectChatWorkspace } from "../../app/store/activeWorkspace";
 import { useUiStore } from "../../app/store/uiStore";
 import { useHarnessStore } from "../../app/store/harnessStore";
-import { startOllama } from "../../lib/ipc/harnessModelsClient";
 import { agentStatus } from "../settings/agentStatus";
-import { missingFileContextPaths } from "../../app/workspace/chatContext";
 import { sumChatThreadStats } from "../../app/workspace/chatRun";
 import { formatCoins, formatCompact } from "../../lib/format/numbers";
 import { reportExportResult } from "../../lib/export/documentExport";
@@ -25,10 +20,13 @@ import { MessageComposer } from "./MessageComposer";
 import { ConversationActionsMenu } from "./ConversationActionsMenu";
 import { ConversationTitleEditor } from "./ConversationTitleEditor";
 import { ConversationDeleteToast } from "./ConversationDeleteToast";
+import { useFolderNames } from "../workspace/useFolderNames";
+import { useFileProblems, useOpenFile } from "./useChatFiles";
+import { useStartOllama } from "./useStartOllama";
 
 /**
- * The assistant chat surface. A thin orchestrator: it reads the active
- * workspace's chat thread, conversation history, and harness capabilities
+ * The assistant chat surface. A thin orchestrator: it reads the chat
+ * folder's chat thread, conversation history, and harness capabilities
  * from the store, derives availability, and wires the transcript
  * ([ChatMessageList](ChatMessageList.tsx)) and the composer
  * ([MessageComposer](MessageComposer.tsx)). The header hosts only the
@@ -39,7 +37,13 @@ import { ConversationDeleteToast } from "./ConversationDeleteToast";
  * All conversation-management state lives in the store.
  */
 function ChatPanelInner() {
-  const activeWorkspaceId = useWorkspaceStore((state) => state.activeWorkspaceId);
+  const chatFolderId = useWorkspaceStore((state) => selectChatWorkspace(state)?.id ?? null);
+  const folderIds = useWorkspaceStore((state) => state.folderIds);
+  const folders = useFolderNames();
+  const folderNames = useMemo(() => folders.map(({ name }) => name), [folders]);
+  const openFile = useOpenFile();
+  const problems = useFileProblems();
+  const ollama = useStartOllama();
   const acceptSuggestedEdit = useWorkspaceStore((state) => state.acceptSuggestedEdit);
   const cancelActiveRun = useWorkspaceStore((state) => state.cancelActiveRun);
   const selectedHarnessReadiness = useHarnessStore((state) => state.selectedHarnessReadiness);
@@ -58,15 +62,7 @@ function ChatPanelInner() {
   const dismissChatRunError = useWorkspaceStore((state) => state.dismissChatRunError);
   const addChatFileContext = useWorkspaceStore((state) => state.addChatFileContext);
   const removeChatContextItem = useWorkspaceStore((state) => state.removeChatContextItem);
-  // The file the EDITOR is showing, so the composer can offer "add this file"
-  // to context — the explicit way to set context now that switching tabs no
-  // longer does. Follows the focused container: an external
-  // file's chip carries its absolute path — tool-native agents read it on
-  // demand; the inline path resolves it from the loose buffer.
-  const activeFilePath = useWorkspaceStore(
-    (state) => selectFocusedWorkspace(state)?.activeFilePath ?? "",
-  );
-  // Narrow selector: the chat panel only needs the active workspace's
+  // Narrow selector: the chat panel only needs the chat folder's
   // chat thread, NOT the whole `workspaces` array. The store preserves
   // `chatThread`'s reference when other workspace fields change (e.g. a
   // buffer-content edit spreads `{...ws, fileContents}`, leaving
@@ -74,27 +70,7 @@ function ChatPanelInner() {
   // chat panel — only a real chat change (token, conversation switch)
   // produces a new `chatThread` reference. (See the re-render-cascade
   // investigation: AppShell + ChatPanel both used to read all workspaces.)
-  const chatThread = useWorkspaceStore((state) => {
-    const ws = state.workspaces.find((w) => w.id === state.activeWorkspaceId);
-    return ws?.chatThread ?? null;
-  });
-  // Context files that are gone from the tree (external delete / sync
-  // eviction) — the chips mark rather than vanish. Selected as a joined KEY
-  // string so this panel (which deliberately doesn't subscribe to `files`)
-  // only re-renders when the missing set actually changes; gated on a ready
-  // scan so a mid-boot load can't flash every chip missing.
-  const missingContextKey = useWorkspaceStore((state) => {
-    const ws = state.workspaces.find((w) => w.id === state.activeWorkspaceId);
-    if (!ws || ws.scanState !== "ready") {
-      return "";
-    }
-    const looseFiles = selectLooseWorkspace(state)?.files ?? [];
-    return missingFileContextPaths(ws.chatThread.contextItems, ws.files, looseFiles).join("\n");
-  });
-  const missingContextPaths = useMemo(
-    () => new Set(missingContextKey ? missingContextKey.split("\n") : []),
-    [missingContextKey],
-  );
+  const chatThread = useWorkspaceStore((state) => selectChatWorkspace(state)?.chatThread ?? null);
   const conversationsByWorkspace = useWorkspaceStore((state) => state.conversations);
   const renameConversation = useWorkspaceStore((state) => state.renameConversation);
   const archiveConversation = useWorkspaceStore((state) => state.archiveConversation);
@@ -116,14 +92,14 @@ function ChatPanelInner() {
   const callbacks = useMemo<MessageRowCallbacks>(
     () => ({
       onAccept: acceptSuggestedEdit,
-      onOpenDocument: (path) => void selectFile(path),
+      onOpenDocument: (path) => void selectFile(path, chatFolderId ?? undefined),
       onReject: rejectSuggestedEdit,
       onRegenerate: () => void regenerateLastTurn(),
     }),
-    [acceptSuggestedEdit, rejectSuggestedEdit, regenerateLastTurn, selectFile],
+    [acceptSuggestedEdit, rejectSuggestedEdit, regenerateLastTurn, selectFile, chatFolderId],
   );
 
-  if (!activeWorkspaceId || !chatThread) {
+  if (!chatFolderId || !chatThread) {
     return null;
   }
 
@@ -143,26 +119,6 @@ function ChatPanelInner() {
       ? selectedInfo.installHint
       : null;
 
-  // Ollama isn't a CLI we install — it's a local app that may just be stopped.
-  // Offer a one-click start (launches the app, which boots its server) and then
-  // re-probe; the brief pause gives the server a moment to accept connections.
-  const [startingOllama, setStartingOllama] = useState(false);
-  const [startOllamaError, setStartOllamaError] = useState<string | null>(null);
-  const startSelectedOllama = useCallback(async () => {
-    setStartingOllama(true);
-    setStartOllamaError(null);
-    try {
-      await startOllama();
-      await new Promise((resolve) => setTimeout(resolve, 2000));
-    } catch (error) {
-      setStartOllamaError(error instanceof Error ? error.message : "Couldn't start Ollama.");
-    } finally {
-      setStartingOllama(false);
-      void reloadSelectedHarnessReadiness();
-      // Ollama is (re)starting → drop the stale "Ollama ran into a problem" banner.
-      dismissChatRunError();
-    }
-  }, [reloadSelectedHarnessReadiness, dismissChatRunError]);
   const needsOllamaStart =
     selectedHarnessId === "ollama" &&
     !!selectedHarnessReadiness &&
@@ -190,7 +146,7 @@ function ChatPanelInner() {
   // empty state's "I can already see …" line and the "Mentions" filter.
   const contextFile = chatThread.contextItems.find((item) => item.kind === "file") ?? null;
 
-  const conversations = conversationsByWorkspace[activeWorkspaceId] ?? [];
+  const conversations = conversationsByWorkspace[chatFolderId] ?? [];
   const openConversationId = chatThread.conversationId;
   const openSummary =
     conversations.find((item) => item.conversationId === openConversationId) ?? null;
@@ -242,7 +198,7 @@ function ChatPanelInner() {
     if (chatThread.conversationId === conversationId) {
       messages = chatThread.messages;
     } else {
-      const snapshot = await readConversation(activeWorkspaceId, conversationId).catch(() => null);
+      const snapshot = await readConversation(chatFolderId, conversationId).catch(() => null);
       if (!snapshot) {
         return;
       }
@@ -335,7 +291,8 @@ function ChatPanelInner() {
         callbacks={callbacks}
         composerHeight={composerHeight}
         contextFile={contextFile}
-        openFilePath={activeFilePath}
+        folderNames={folderNames}
+        openFile={openFile}
         messages={chatThread.messages}
         onUseSuggestion={(text, opts) => {
           setChatPrompt(text);
@@ -349,7 +306,7 @@ function ChatPanelInner() {
         runState={chatThread.runState}
       />
 
-      {deleteNotice && deleteNotice.workspaceId === activeWorkspaceId ? (
+      {deleteNotice && folderIds.includes(deleteNotice.workspaceId) ? (
         <ConversationDeleteToast
           title={deleteNotice.title}
           onUndo={() => undoDeleteConversation(deleteNotice.conversationId)}
@@ -360,16 +317,16 @@ function ChatPanelInner() {
         assistantReady={assistantReady}
         canSend={canSend}
         contextItems={chatThread.contextItems}
-        missingContextPaths={missingContextPaths}
-        activeFilePath={activeFilePath}
+        fileProblems={problems}
+        openFile={openFile}
         harnessName={selectedHarnessName}
         onAddFileContext={addChatFileContext}
         onHeightChange={setComposerHeight}
         onOpenSettings={() => openSettings(selectedHarnessId || undefined)}
         installHint={missingAgentHint}
-        onStartOllama={needsOllamaStart ? () => void startSelectedOllama() : undefined}
-        startingOllama={startingOllama}
-        startOllamaError={startOllamaError}
+        onStartOllama={needsOllamaStart ? () => void ollama.start() : undefined}
+        startingOllama={ollama.isStarting}
+        startOllamaError={ollama.error}
         onPromptChange={setChatPrompt}
         onRemoveContextItem={removeChatContextItem}
         onRetry={() => {
@@ -382,7 +339,7 @@ function ChatPanelInner() {
         runError={chatThread.runError}
         running={running}
         tokenLabel={tokenLabel}
-        workspaceId={activeWorkspaceId}
+        workspaceId={chatFolderId}
       />
     </section>
   );

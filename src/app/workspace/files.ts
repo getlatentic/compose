@@ -1,6 +1,5 @@
 import type { OpenNote } from "../../lib/documents/openNote";
 import type { ExternalFilesList } from "../../lib/ipc/externalFilesClient";
-import { removeFileContext } from "./chatContext";
 import { closeWorkspaceFileTab } from "./tabs";
 import type { Workspace, WorkspaceFileEntry, WorkspaceFileBuffer } from "./types";
 
@@ -9,8 +8,8 @@ import type { Workspace, WorkspaceFileEntry, WorkspaceFileBuffer } from "./types
  */
 
 /** Remove a folder and everything under it from workspace state — files,
- * folders, buffers, open tabs, chat context, and comments. The IPC delete
- * moves the folder to trash; this reconciles the in-memory state. */
+ * folders, buffers, open tabs, and comments. The IPC delete moves the folder
+ * to trash; this reconciles the in-memory state. */
 export function removeWorkspaceFolder(workspace: Workspace, folderPath: string): Workspace {
   const prefix = `${folderPath}/`;
   const underFolder = (path: string) => path === folderPath || path.startsWith(prefix);
@@ -19,35 +18,29 @@ export function removeWorkspaceFolder(workspace: Workspace, folderPath: string):
     .map((entry) => entry.relativePath);
 
   // Close each removed file's tab first (carries openFilePaths + the active-file
-  // fallback), then drop its buffer and any chat-context reference.
+  // fallback), then drop its buffer.
   const next = removedFiles.reduce((ws, path) => closeWorkspaceFileTab(ws, path), workspace);
   const fileContents = { ...next.fileContents };
   for (const path of removedFiles) {
     delete fileContents[path];
   }
-  const chatThread = removedFiles.reduce(
-    (thread, path) => removeFileContext(thread, path),
-    next.chatThread,
-  );
 
   return {
     ...next,
     files: next.files.filter((entry) => !underFolder(entry.relativePath)),
     folders: next.folders.filter((path) => !underFolder(path)),
     fileContents,
-    chatThread,
     comments: next.comments.filter((comment) => !underFolder(comment.filePath)),
   };
 }
 
 /** User-initiated deletion: close the tab and drop the buffer, and — unlike an
- * external removal (mark-not-remove) — also clear the file's chat context
- * and comments: the user chose to remove the note. */
+ * external removal (mark-not-remove) — also clear its comments: the user chose
+ * to remove the note. */
 export function removeDeletedFile(workspace: Workspace, filePath: string): Workspace {
   const withoutTab = closeWorkspaceFileTab(workspace, filePath);
   return {
     ...withoutTab,
-    chatThread: removeFileContext(withoutTab.chatThread, filePath),
     comments: withoutTab.comments.filter((comment) => comment.filePath !== filePath),
     files: withoutTab.files.filter((entry) => entry.relativePath !== filePath),
   };

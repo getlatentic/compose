@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 
-import { addFileContextItem } from "./chatContext";
 import { addWorkspaceComment } from "./comments";
 import { applyPaintedFile, typeInPainted } from "./files";
 import { movedPath, moveWorkspacePaths } from "./movePaths";
@@ -26,7 +25,7 @@ function workspace() {
     selectedText: "One",
     timestamp: 1,
   });
-  return { ...ws, chatThread: addFileContextItem(ws.chatThread, "ws", "Projects/deep/two.md", "two.md") };
+  return ws;
 }
 
 describe("movedPath", () => {
@@ -61,9 +60,8 @@ describe("moving a folder in a workspace", () => {
     expect(moved.fileContents["Projects/one.md"]).toBeUndefined();
   });
 
-  it("keeps comments and chat context on the moved notes", () => {
+  it("keeps comments on the moved notes", () => {
     expect(moved.comments.map((comment) => comment.filePath)).toEqual(["Archive/Projects/one.md"]);
-    expect(moved.chatThread.contextItems.map((item) => item.path)).toEqual(["Archive/Projects/deep/two.md"]);
   });
 });
 

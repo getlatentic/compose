@@ -7,6 +7,7 @@ import {
   deleteFolder as deleteFolderIpc,
   renameFile as renameFileIpc,
 } from "../../lib/ipc/filesClient";
+import { removeFromChats } from "../workspace/chatFiles";
 import { applyNote, removeDeletedFile, removeWorkspaceFolder } from "../workspace/files";
 import { openWorkspaceFile } from "../workspace/tabs";
 import type { WorkspaceFileEntry } from "../workspace/types";
@@ -111,8 +112,10 @@ export const createFileOpsSlice = (
     try {
       const trashedName = await asOwnWork(workspace.id, [folderPath], () => deleteFolderIpc(workspace.id, folderPath));
       set((state) => ({
-        workspaces: updateWorkspace(state.workspaces, workspace.id, (item) =>
-          removeWorkspaceFolder(item, folderPath),
+        workspaces: removeFromChats(
+          updateWorkspace(state.workspaces, workspace.id, (item) => removeWorkspaceFolder(item, folderPath)),
+          workspace.id,
+          (path) => path.startsWith(prefix),
         ),
         // Prune the folder's files from nav history so Back/Forward can't
         // resurrect them.
@@ -161,8 +164,10 @@ export const createFileOpsSlice = (
       set((state) => ({
         // Deleting a BACKGROUND file never steals focus: the tab (if any)
         // closes in place and the active tab stays put.
-        workspaces: updateWorkspace(state.workspaces, workspace.id, (item) =>
-          removeDeletedFile(item, relativePath),
+        workspaces: removeFromChats(
+          updateWorkspace(state.workspaces, workspace.id, (item) => removeDeletedFile(item, relativePath)),
+          workspace.id,
+          (path) => path === relativePath,
         ),
         // Drop the deleted file from nav history so Back/Forward can't
         // resurrect it as a dangling error tab.
