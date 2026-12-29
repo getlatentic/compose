@@ -108,15 +108,17 @@ pub fn review(
     let mut stopped = false;
     for change in changes {
         show(change, out)?;
+        // It may be the other half of a move that is not done.
+        let is_held = change.kind == FileChangeKind::Deleted && left + failed > 0;
         let take = match (policy, stopped) {
             (_, true) | (Applying::Nothing, _) => false,
-            (Applying::All, _) if left + failed > 0 && change.kind == FileChangeKind::Deleted => {
+            (Applying::All, _) if is_held => {
                 writeln!(out, "kept: {}: what was left out may be the new copy of it", change.relative_path)
                     .map_err(|error| error.to_string())?;
                 false
             }
             (Applying::All, _) => !change.stale,
-            (Applying::Ask, _) if rest_all && !change.stale => true,
+            (Applying::Ask, _) if rest_all && !change.stale && !is_held => true,
             (Applying::Ask, _) => match question(change, input, out)? {
                 Answer::Yes => true,
                 Answer::No => false,
@@ -260,6 +262,16 @@ mod tests {
         let changes = [change("b.md", FileChangeKind::Modified, "x", "y", true), change("a.md", FileChangeKind::Deleted, "x", "", false)];
         assert!(run(&changes, Applying::All, "").1.is_empty());
         assert_eq!(run(&changes[1..], Applying::All, "").1, ["a.md"]);
+    }
+
+    #[test]
+    fn all_asks_again_before_it_deletes_what_may_have_moved() {
+        let changes = [
+            change("sub/a.md", FileChangeKind::Created, "", "x", true),
+            change("a.md", FileChangeKind::Deleted, "x", "", false),
+        ];
+        assert!(run(&changes, Applying::Ask, "a\nn\n").1.is_empty());
+        assert_eq!(run(&changes, Applying::Ask, "a\ny\n").1, ["a.md"]);
     }
 
     #[test]
