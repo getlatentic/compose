@@ -17,9 +17,18 @@ function questionAsMarkdown({ kind, label, answer }: Question): string {
   return [`**${plain(label) || "&nbsp;"}**`, ...(answer.trim() === "" ? [] : lines)].join("\\\n");
 }
 
-const hasText = (line: string | undefined): boolean => line !== undefined && /[^\s>]/.test(line);
-const hasTextBefore = (markdown: string, start: number): boolean => hasText(/([^\n]*)\n[^\n]*$/.exec(markdown.slice(0, start))?.[1]);
-const hasTextAfter = (markdown: string, end: number): boolean => hasText(/^[^\n]*\n([^\n]*)/.exec(markdown.slice(end))?.[1]);
+const hasText = (line: string): boolean => /[^\s>]/.test(line);
+
+function hasTextBefore(markdown: string, start: number): boolean {
+  const end = markdown.lastIndexOf("\n", start - 1);
+  return start > 0 && end > 0 && hasText(markdown.slice(markdown.lastIndexOf("\n", end - 1) + 1, end));
+}
+
+function hasTextAfter(markdown: string, end: number): boolean {
+  const from = markdown.indexOf("\n", end) + 1;
+  const to = markdown.indexOf("\n", from);
+  return from > 0 && hasText(markdown.slice(from, to === -1 ? undefined : to));
+}
 
 /**
  * The note with each form written as its questions and answers, for a reader

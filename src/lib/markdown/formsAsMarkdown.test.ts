@@ -31,6 +31,17 @@ describe("a form for a reader who cannot fill it in", () => {
     expect(formsAsMarkdown("> Intro\n> ```form\n> B: c\n> ```\nEnd")).toBe("> Intro\n>\n> **B**\\\n> c\n>\nEnd".replace(">\n> **B", "> \n> **B"));
   });
 
+  it("takes no longer behind a long line", () => {
+    const note = (length: number) => `${"a".repeat(length)}\n\n\`\`\`form\nB: c\n\`\`\``;
+    const took = (text: string) => {
+      const start = performance.now();
+      formsAsMarkdown(text);
+      return performance.now() - start;
+    };
+    took(note(1000));
+    expect(took(note(400_000))).toBeLessThan(2000);
+  });
+
   it("is found behind a file's first mark, and with the line breaks of Windows", () => {
     expect(formsAsMarkdown("\ufeff```form\nA: b\n```\n\nEnd")).toBe("\ufeff**A**\\\nb\n\nEnd");
     expect(formsAsMarkdown("```form\r\nName: Ada\r\n[x] Ok\r\n```\r\n\r\nEnd")).toBe("**Name**\\\nAda\n\n☑ Ok\r\n\r\nEnd");
