@@ -11,6 +11,8 @@ let log: string[] = [];
 let changedOnDisk = false;
 /** What the backend says to a reload that keeps unsaved edits. */
 let reloads = true;
+/** Whether the file on disk has the edits of every window. */
+let isSaved = true;
 let changeElsewhere = (): void => {};
 let views: { onEditFailed?: (error: unknown) => void; onEdit?: () => void; onMove?: (byte: number) => void; startAt?: number }[] = [];
 
@@ -20,13 +22,15 @@ vi.mock("../../lib/ipc/pagedClient", () => ({
     log.push("open");
     return {
       source: { size: 3_000_000, window: vi.fn(), windowFrom: vi.fn(), windowBefore: vi.fn() },
+      isSaved: () => isSaved,
+      refresh: async () => void log.push("refresh"),
       save: async (overChanges) => void log.push(overChanges ? "save over" : "save"),
       changedOnDisk: async () => changedOnDisk,
       reload: async (discard = false) => {
         log.push(discard ? "reload, dropping edits" : "reload");
         return discard || reloads;
       },
-      close: async (discard) => void log.push(discard ? "close, dropping edits" : "close"),
+      close: async () => void log.push("close"),
     };
   },
 }));
@@ -55,6 +59,7 @@ beforeEach(() => {
   views = [];
   changedOnDisk = false;
   reloads = true;
+  isSaved = true;
 });
 
 describe("a large file on screen", () => {
@@ -102,7 +107,7 @@ describe("a large file on screen", () => {
     changedOnDisk = true;
     session.diskMayHaveChanged();
     await settled();
-    expect(log).toEqual(["open", "reload", "destroy", "close, dropping edits", "open"]);
+    expect(log).toEqual(["open", "reload", "sent", "destroy", "refresh"]);
     expect(last()).toBe("saved");
   });
 
@@ -127,7 +132,7 @@ describe("a large file on screen", () => {
     views[0].onEdit?.();
     session.reload();
     await settled();
-    expect(log).toEqual(["open", "reload, dropping edits", "destroy", "close, dropping edits", "open"]);
+    expect(log).toEqual(["open", "reload, dropping edits", "sent", "destroy", "refresh"]);
     expect(last()).toBe("saved");
   });
 
@@ -156,7 +161,7 @@ describe("a large file on screen", () => {
     expect(log).toEqual(["open"]);
     await vi.advanceTimersByTimeAsync(100);
     vi.useRealTimers();
-    expect(log).toEqual(["open", "sent", "destroy", "close", "open"]);
+    expect(log).toEqual(["open", "sent", "destroy", "refresh"]);
     expect(views[1].startAt).toBe(5000);
     expect(last()).toBe("saved");
   });
@@ -166,8 +171,43 @@ describe("a large file on screen", () => {
     await settled();
     views[0].onEditFailed?.(new TextOutdatedError());
     await settled();
-    expect(log.filter((entry) => entry === "open")).toHaveLength(2);
+    expect(log).toEqual(["open", "sent", "destroy", "refresh"]);
+    expect(views).toHaveLength(2);
     expect(last()).toBe("failed");
+  });
+
+  it("is read again once for all the letters refused", async () => {
+    const { last } = opened();
+    await settled();
+    for (let letter = 0; letter < 3; letter += 1) views[0].onEditFailed?.(new TextOutdatedError());
+    await settled();
+    expect(views).toHaveLength(2);
+    expect(last()).toBe("failed");
+  });
+
+  it("says the text is not saved while another window's edits are not", async () => {
+    isSaved = false;
+    const { last } = opened();
+    await settled();
+    expect(last()).toBe("edited");
+  });
+
+  it("goes on asking which text to keep when another window changes the text", async () => {
+    const { session, last } = opened();
+    await settled();
+    views[0].onEdit?.();
+    changedOnDisk = true;
+    session.diskMayHaveChanged();
+    await settled();
+    isSaved = false;
+    views[0].onEditFailed?.(new TextOutdatedError());
+    await settled();
+    expect(last()).toBe("conflict");
+    // The other window kept its text, which is now on disk.
+    isSaved = true;
+    session.reload();
+    await settled();
+    expect(last()).toBe("saved");
   });
 
   it("stays as it is while another window has edits the file on disk lacks", async () => {

@@ -66,12 +66,8 @@ export function openLargeDocument(
     if (!disposed) onState({ status: "open", save });
   };
 
-  async function show(save: SaveState = { status: "saved" }): Promise<void> {
-    if (disposed) return;
-    onState({ status: "opening" });
-    const file = await openPagedFile(workspaceId, relativePath, readAgainSoon);
-    if (disposed) return file.close();
-    const saver = createPagedSaver({ sent: () => view.sent(), save: file.save, delayMs: autosaveDelayMs(file.source.size), onState: report });
+  /** The view on the file as it is now, at the place it was left at. */
+  function viewOf(file: OpenedPagedFile, saver: PagedSaver): PagedMarkdownView {
     const view = createPagedMarkdownView(parent, file.source, {
       ...viewOptions,
       startAt: lastPlace.get(place),
@@ -79,32 +75,63 @@ export function openLargeDocument(
       onEdit: saver.edited,
       onEditFailed: (error) => {
         const failed: SaveState = { status: "failed", message: messageOf(error, "An edit could not be made") };
-        if (error instanceof TextOutdatedError) readAgain(failed);
+        if (error instanceof TextOutdatedError) then(() => readAgain(failed, view));
         else report(failed);
       },
     });
-    shown = { file, view, saver, unregister: registerLargeDocumentSave(saver.saveNow) };
-    report(save);
+    return view;
   }
 
-  /** Takes the file off the screen. Its edits are saved first, unless they
-   *  are being dropped. The view goes as soon as its edits are at the
-   *  backend: the write of a long file is not waited for with it on screen. */
-  async function hide(discard: boolean): Promise<void> {
+  async function show(): Promise<void> {
+    if (disposed) return;
+    onState({ status: "opening" });
+    const file = await openPagedFile(workspaceId, relativePath, readAgainSoon);
+    if (disposed) return file.close();
+    const saver = createPagedSaver({
+      sent: async () => shown?.view.sent(),
+      save: file.save,
+      delayMs: autosaveDelayMs(file.source.size),
+      onState: report,
+    });
+    shown = { file, view: viewOf(file, saver), saver, unregister: registerLargeDocumentSave(saver.saveNow) };
+    saver.readAgain(file.isSaved());
+  }
+
+  /** Shows the text as it now is, whichever window or program changed it.
+   *  `refused` is what to say of an edit made in `outdated`: with that view
+   *  gone already, the text was read again since. */
+  async function readAgain(refused?: SaveState, outdated?: PagedMarkdownView): Promise<void> {
+    if (!shown) return;
+    const { file, saver, view } = shown;
+    if (outdated === undefined || outdated === view) {
+      // An edit that is refused says so itself.
+      await view.sent().catch(() => undefined);
+      // Gone before the refresh: its edits have places in the old text.
+      view.destroy();
+      await file.refresh();
+      shown.view = viewOf(file, saver);
+    }
+    saver.readAgain(file.isSaved(), refused);
+  }
+
+  /** Takes the file off the screen, and saves its edits. The view goes as
+   *  soon as they are at the backend: the write of a long file is not waited
+   *  for with it on screen. */
+  async function hide(): Promise<void> {
     const leaving = shown;
-    shown = null;
     if (!leaving) return;
     leaving.saver.dispose();
     try {
-      if (!discard) await leaving.view.sent();
+      await leaving.view.sent();
     } finally {
       leaving.view.destroy();
     }
     try {
-      if (!discard) await leaving.saver.saveNow();
+      await leaving.saver.saveNow();
     } finally {
+      shown = null;
       leaving.unregister();
-      await leaving.file.close(discard);
+      await leaving.file.close();
     }
   }
 
@@ -114,18 +141,9 @@ export function openLargeDocument(
     });
   };
 
-  /** Shows the text as the other windows left it, at the same place. */
-  function readAgain(save?: SaveState): void {
-    clearTimeout(changedElsewhere);
-    then(async () => {
-      await hide(false);
-      await show(save);
-    });
-  }
-
   function readAgainSoon(): void {
     clearTimeout(changedElsewhere);
-    changedElsewhere = setTimeout(readAgain, CHANGED_ELSEWHERE_MS);
+    changedElsewhere = setTimeout(() => then(() => readAgain()), CHANGED_ELSEWHERE_MS);
   }
 
   then(show);
@@ -135,22 +153,19 @@ export function openLargeDocument(
     reload: () =>
       then(async () => {
         await shown?.file.reload(true);
-        await hide(true);
-        await show();
+        await readAgain();
       }),
     diskMayHaveChanged: () =>
       then(async () => {
         if (!shown || !(await shown.file.changedOnDisk())) return;
         if (!shown.saver.isClean()) return shown.saver.conflicted();
         // Another window may have edits that are not saved, and is asked.
-        if (!(await shown.file.reload())) return;
-        await hide(true);
-        await show();
+        if (await shown.file.reload()) await readAgain();
       }),
     dispose: () => {
       disposed = true;
       clearTimeout(changedElsewhere);
-      then(() => hide(false));
+      then(hide);
     },
   };
 }

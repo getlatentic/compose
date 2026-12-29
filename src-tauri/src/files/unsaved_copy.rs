@@ -8,6 +8,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
+use paged_document::PagedDocument;
 use tauri::State;
 
 use super::clone::already_exists_or;
@@ -26,10 +27,13 @@ fn copy_name(name: &str, label: &str, attempt: usize) -> String {
     within_name_limit(stem, &end).to_owned() + &end
 }
 
-/// Writes `content` to a new file beside `note`, open to the same people. No
+/// Puts the text of a copy in its new file.
+type Fill<'text> = &'text dyn Fn(&mut File) -> std::io::Result<()>;
+
+/// Fills a new file beside `note`, open to the same people. No
 /// file already there is touched. The note's folder may be gone, or take no new
 /// files: the copy then goes in the nearest one that does, or in the user's own.
-fn keep_beside(note: &Path, label: &str, content: &[u8]) -> Result<PathBuf, FileError> {
+fn keep_beside(note: &Path, label: &str, fill: Fill) -> Result<PathBuf, FileError> {
     let name = note
         .file_name()
         .and_then(|name| name.to_str())
@@ -41,7 +45,7 @@ fn keep_beside(note: &Path, label: &str, content: &[u8]) -> Result<PathBuf, File
     let folders = note.ancestors().skip(1).chain(home.as_deref()).filter(|folder| folder.is_dir());
     let mut failed = FileError::from(format!("no folder is left for {}", note.display()));
     for folder in folders {
-        match keep_in(folder, note, name, label, content) {
+        match keep_in(folder, note, name, label, fill) {
             Ok(copy) => return Ok(copy),
             Err(error) => failed = error,
         }
@@ -61,12 +65,12 @@ fn home_folder() -> Option<PathBuf> {
     std::env::var_os("HOME").map(PathBuf::from)
 }
 
-fn keep_in(folder: &Path, note: &Path, name: &str, label: &str, content: &[u8]) -> Result<PathBuf, FileError> {
+fn keep_in(folder: &Path, note: &Path, name: &str, label: &str, fill: Fill) -> Result<PathBuf, FileError> {
     for attempt in 1..=MAX_NAME_ATTEMPTS {
         let copy = folder.join(copy_name(name, label, attempt));
         match std::fs::OpenOptions::new().write(true).create_new(true).open(&copy) {
             Ok(file) => {
-                write_copy(file, note, content).inspect_err(|_| {
+                write_copy(file, note, fill).inspect_err(|_| {
                     let _ = std::fs::remove_file(&copy);
                 })?;
                 return Ok(copy);
@@ -80,11 +84,11 @@ fn keep_in(folder: &Path, note: &Path, name: &str, label: &str, content: &[u8]) 
     Err(FileError::from(format!("no free name beside {}", note.display())))
 }
 
-fn write_copy(mut file: File, note: &Path, content: &[u8]) -> std::io::Result<()> {
+fn write_copy(mut file: File, note: &Path, fill: Fill) -> std::io::Result<()> {
     if let Ok(metadata) = note.metadata() {
         file.set_permissions(metadata.permissions())?;
     }
-    file.write_all(content)?;
+    fill(&mut file)?;
     file.sync_all()
 }
 
@@ -102,9 +106,14 @@ fn holds(file: &Path, content: &str) -> bool {
 /// Keeps what Compose could not save of `note`, even when its file holds the
 /// same: a slow save of another text may still end.
 pub(crate) fn keep_unsaved(note: &Path, content: &str) -> Result<(), FileError> {
-    let copy = keep_beside(note, UNSAVED, content.as_bytes())?;
+    let copy = keep_beside(note, UNSAVED, &|file| file.write_all(content.as_bytes()))?;
     copies().push((note.to_owned(), copy));
     Ok(())
+}
+
+/// The same, for a file too large to hold its text.
+pub(crate) fn keep_unsaved_document(path: &Path, document: &PagedDocument) -> Result<(), FileError> {
+    keep_beside(path, UNSAVED, &|file| document.write_to(file).map_err(|error| std::io::Error::other(error.to_string()))).map(drop)
 }
 
 /// `content` is now in `note`: a copy made because that save was slow to end
@@ -121,7 +130,7 @@ pub(crate) fn saved(note: &Path, content: &str) {
 
 /// Keeps `text`, which the file at `note` had.
 pub(crate) fn keep_replaced_text(note: &Path, text: &[u8]) -> Result<(), FileError> {
-    keep_beside(note, REPLACED, text).map(drop)
+    keep_beside(note, REPLACED, &|file| file.write_all(text)).map(drop)
 }
 
 #[tauri::command(async)]
@@ -144,8 +153,8 @@ mod tests {
         let note = dir.path().join("Plan.v2.md");
         std::fs::write(&note, "theirs").expect("note");
 
-        let first = keep_beside(&note, UNSAVED, "mine".as_bytes()).expect("first");
-        let second = keep_beside(&note, UNSAVED, "mine again".as_bytes()).expect("second");
+        let first = keep_beside(&note, UNSAVED, &|file| file.write_all("mine".as_bytes())).expect("first");
+        let second = keep_beside(&note, UNSAVED, &|file| file.write_all("mine again".as_bytes())).expect("second");
 
         assert_eq!(first.file_name().unwrap(), "Plan.v2 (unsaved changes).md");
         assert_eq!(second.file_name().unwrap(), "Plan.v2 (unsaved changes) 2.md");
@@ -238,7 +247,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("dir");
         let note = dir.path().join("é".repeat(126) + ".md");
         crate::files::write_file_atomic(&note, "theirs").expect("saved");
-        let copy = keep_beside(&note, UNSAVED, "mine".as_bytes()).expect("copy");
+        let copy = keep_beside(&note, UNSAVED, &|file| file.write_all("mine".as_bytes())).expect("copy");
         assert!(copy.to_string_lossy().ends_with("é (unsaved changes).md"));
         assert_eq!(std::fs::read_to_string(&note).unwrap(), "theirs");
     }
@@ -252,7 +261,7 @@ mod tests {
         std::fs::write(&note, "theirs").expect("note");
         std::fs::set_permissions(&note, std::fs::Permissions::from_mode(0o600)).expect("mode");
 
-        let copy = keep_beside(&note, UNSAVED, "mine".as_bytes()).expect("copy");
+        let copy = keep_beside(&note, UNSAVED, &|file| file.write_all("mine".as_bytes())).expect("copy");
 
         assert_eq!(copy.metadata().unwrap().permissions().mode() & 0o777, 0o600);
     }

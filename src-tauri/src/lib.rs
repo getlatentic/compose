@@ -188,6 +188,7 @@ pub fn run() {
             paged::paged_progress,
             paged::paged_edit,
             paged::paged_reload,
+            paged::paged_now,
             paged::paged_save,
             paged::paged_changed_on_disk,
             paged::paged_close,

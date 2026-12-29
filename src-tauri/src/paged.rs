@@ -14,7 +14,7 @@ use paged_document::{EditError, Edited, PagedDocument, SaveError, Saved, Window}
 use serde::Serialize;
 use tauri::{Emitter, Manager, Runtime, State, WebviewWindow};
 
-use crate::files::FileError;
+use crate::files::{unsaved_copy, FileError};
 use crate::workspace::WorkspaceRegistry;
 
 /// Tells a window that a large file it shows was changed in another.
@@ -91,11 +91,11 @@ impl PagedDocuments {
     }
 
     /// One screen of this window lets go of the file: `paged_close`.
-    fn close(&self, label: &str, id: u64, discard: bool) -> Result<(), FileError> {
+    fn close(&self, label: &str, id: u64) -> Result<(), FileError> {
         let Some(document) = self.release(label, id) else { return Ok(()) };
         // A file deleted or moved away is not written back into being.
         let gone = document.modified_on_disk().is_none();
-        if !discard && !gone && document.is_edited() {
+        if !gone && document.is_edited() {
             saved(&document, false)?;
         }
         // Dropped here, off the lock: dropping waits for the indexing thread.
@@ -107,7 +107,7 @@ impl PagedDocuments {
     pub fn window_left(&self, label: &str) {
         let shown: Vec<u64> = self.lock().iter().flat_map(|(id, held)| held.holders.iter().filter(|holder| *holder == label).map(|_| *id)).collect();
         for id in shown {
-            if let Err(error) = self.close(label, id, false) {
+            if let Err(error) = self.close(label, id) {
                 eprintln!("a large file was not saved as its window closed: {error}");
             }
         }
@@ -153,13 +153,20 @@ impl PagedDocuments {
         if open.get(&id).is_some_and(|held| held.holders.is_empty()) { open.remove(&id) } else { None }
     }
 
-    /// Saves every file with edits, as the app quits. A file that cannot be
-    /// saved does not keep the others from it.
+    /// Saves every file with edits, as the app quits. The text of one that
+    /// cannot be saved, as another program changed it, goes in a copy beside it.
     pub fn save_all(&self) {
-        let documents: Vec<Arc<PagedDocument>> = self.lock().values().map(|held| Arc::clone(&held.document)).collect();
-        for document in documents.iter().filter(|document| document.is_edited()) {
-            if let Err(error) = document.save() {
-                eprintln!("a large file was not saved on quit: {error}");
+        let documents: Vec<(PathBuf, Arc<PagedDocument>)> =
+            self.lock().values().map(|held| (held.path.clone(), Arc::clone(&held.document))).collect();
+        for (path, document) in documents.iter().filter(|(_, document)| document.is_edited()) {
+            let Err(error) = document.save() else { continue };
+            // A file deleted or moved away is not written back into being.
+            if document.modified_on_disk().is_none() {
+                continue;
+            }
+            eprintln!("a large file was not saved on quit: {error}");
+            if let Err(error) = unsaved_copy::keep_unsaved_document(path, document) {
+                eprintln!("a large file: its unsaved text was not kept: {error}");
             }
         }
     }
@@ -169,10 +176,28 @@ impl PagedDocuments {
 #[serde(rename_all = "camelCase")]
 pub struct PagedOpened {
     id: u64,
+    #[serde(flatten)]
+    now: PagedNow,
+}
+
+/// The text as a screen starts from it.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PagedNow {
     /// Bytes in the file.
     size: u64,
-    /// The version of the text the first edit is made to.
+    /// The version the next edit is made to.
     version: u64,
+    /// The file on disk has every edit, whichever window made it.
+    is_saved: bool,
+}
+
+impl PagedNow {
+    fn of(document: &PagedDocument) -> Self {
+        // The version first: an edit in between is then refused, not misplaced.
+        let version = document.version();
+        Self { size: document.size(), version, is_saved: !document.is_edited() }
+    }
 }
 
 #[derive(Serialize)]
@@ -210,9 +235,13 @@ pub fn paged_open<R: Runtime>(
 ) -> Result<PagedOpened, FileError> {
     let path = registry.resolve_workspace_path(&workspace_id, &relative_path)?;
     let (id, document) = documents.hold(window.label(), &path)?;
-    // The version first: an edit in between is then refused, not misplaced.
-    let version = document.version();
-    Ok(PagedOpened { id, size: document.size(), version })
+    Ok(PagedOpened { id, now: PagedNow::of(&document) })
+}
+
+/// The text as the other windows left it, to go on from.
+#[tauri::command(async)]
+pub fn paged_now(id: u64, documents: State<'_, PagedDocuments>) -> Result<PagedNow, FileError> {
+    Ok(PagedNow::of(&*documents.get(id)?))
 }
 
 #[tauri::command(async)]
@@ -315,20 +344,28 @@ pub fn paged_changed_on_disk(id: u64, documents: State<'_, PagedDocuments>) -> R
 /// Writes the file. `over_changes` writes over what another program wrote
 /// there since it was read; without it that is a conflict.
 #[tauri::command(async)]
-pub fn paged_save(id: u64, over_changes: bool, documents: State<'_, PagedDocuments>) -> Result<PagedSaved, FileError> {
-    let document = documents.get(id)?;
-    saved(&document, over_changes)
+pub fn paged_save<R: Runtime>(
+    id: u64,
+    over_changes: bool,
+    window: WebviewWindow<R>,
+    documents: State<'_, PagedDocuments>,
+) -> Result<PagedSaved, FileError> {
+    let written = saved(&*documents.get(id)?, over_changes)?;
+    if over_changes {
+        // They may be asking which text to keep: that is settled.
+        tell_others(&window, &documents, id);
+    }
+    Ok(written)
 }
 
 /// One screen lets go of the file. When it was the last, the file is saved
-/// if it has edits, and closed; `discard` closes it without saving, and so
-/// does a file that is no longer on disk. A file whose save fails stays
-/// open with its edits, so the screen that opens it next finds them. Closing
+/// if it has edits, and closed; one no longer on disk is closed without
+/// saving. A file whose save fails stays open with its edits, so the screen that opens it next finds them. Closing
 /// a file that is not open is not an error: the interface closes on unmount,
 /// and may do so twice.
 #[tauri::command(async)]
-pub fn paged_close<R: Runtime>(id: u64, discard: bool, window: WebviewWindow<R>, documents: State<'_, PagedDocuments>) -> Result<(), FileError> {
-    documents.close(window.label(), id, discard)
+pub fn paged_close<R: Runtime>(id: u64, window: WebviewWindow<R>, documents: State<'_, PagedDocuments>) -> Result<(), FileError> {
+    documents.close(window.label(), id)
 }
 
 #[cfg(test)]
@@ -388,6 +425,32 @@ mod tests {
         held.edit(0, 0, 0, "more ").expect("edit");
         documents.save_all();
         assert_eq!(std::fs::read_to_string(file.path()).expect("read"), "more text\n");
+    }
+
+    #[test]
+    fn text_that_cannot_be_saved_as_the_app_quits_is_kept_beside_the_file() {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join("Big.md");
+        std::fs::write(&path, "mine\n").expect("write");
+        let documents = PagedDocuments::default();
+        let (_, held) = documents.hold("main", &path).expect("hold");
+        held.edit(0, 0, 0, "more ").expect("edit");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let theirs = dir.path().join("theirs");
+        std::fs::write(&theirs, "theirs\n").expect("write");
+        std::fs::rename(&theirs, &path).expect("rename");
+        documents.save_all();
+        assert_eq!(std::fs::read_to_string(&path).expect("read"), "theirs\n");
+        assert_eq!(std::fs::read_to_string(dir.path().join("Big (unsaved changes).md")).expect("copy"), "more mine\n");
+    }
+
+    #[test]
+    fn a_screen_is_told_whether_the_file_has_every_edit() {
+        let (_file, opened) = document("text\n");
+        assert!(PagedNow::of(&opened).is_saved);
+        opened.edit(0, 0, 0, "more ").expect("edit");
+        let opened = PagedOpened { id: 3, now: PagedNow::of(&opened) };
+        assert_eq!(serde_json::to_string(&opened).expect("json"), r#"{"id":3,"size":10,"version":1,"isSaved":false}"#);
     }
 
     #[test]
@@ -486,7 +549,7 @@ mod tests {
         held.edit(0, 0, 0, "more ").expect("edit");
         let to = file.path().with_extension("moved");
         assert!(documents.moving(file.path(), &to, || Err::<(), _>("in use")).is_err());
-        documents.close("main", id, false).expect("close");
+        documents.close("main", id).expect("close");
         assert_eq!(std::fs::read_to_string(file.path()).expect("read"), "more text\n");
     }
 }

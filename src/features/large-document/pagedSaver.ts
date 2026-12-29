@@ -29,6 +29,9 @@ export interface PagedSaver {
   keepMine(): Promise<void>;
   /** Another program changed the file while it had edits here. */
   conflicted(): void;
+  /** The text was read again. `isSaved`: the file on disk has all of it.
+   *  `refused`: what to say of an edit that was not made. */
+  readAgain(isSaved: boolean, refused?: SaveState): void;
   /** No edit is waiting to be written. */
   isClean(): boolean;
   dispose(): void;
@@ -79,14 +82,16 @@ export function createPagedSaver({ sent, save, delayMs, onState }: PagedSaverOpt
     return next;
   }
 
+  function edited(): void {
+    edits = true;
+    if (conflict) return;
+    if (writing === null) onState({ status: "edited" });
+    stopTimer();
+    timer = setTimeout(() => void written(false), delayMs);
+  }
+
   return {
-    edited() {
-      edits = true;
-      if (conflict) return;
-      if (writing === null) onState({ status: "edited" });
-      stopTimer();
-      timer = setTimeout(() => void written(false), delayMs);
-    },
+    edited,
     async saveNow() {
       if (writing !== null) await writing;
       if (edits && !conflict) await written(false);
@@ -96,6 +101,16 @@ export function createPagedSaver({ sent, save, delayMs, onState }: PagedSaverOpt
       stopTimer();
       conflict = true;
       onState({ status: "conflict" });
+    },
+    readAgain(isSaved, refused) {
+      stopTimer();
+      edits = false;
+      if (isSaved) conflict = false;
+      if (conflict) return;
+      // The window whose edit came first writes it.
+      if (refused) onState(refused);
+      else if (isSaved) onState({ status: "saved" });
+      else edited();
     },
     isClean: () => !edits && writing === null,
     dispose: stopTimer,

@@ -112,6 +112,7 @@ bridge_commands![
     crate::paged::paged_progress,
     crate::paged::paged_edit,
     crate::paged::paged_reload,
+    crate::paged::paged_now,
     crate::paged::paged_save,
     crate::paged::paged_changed_on_disk,
     crate::paged::paged_close,

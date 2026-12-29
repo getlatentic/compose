@@ -310,6 +310,22 @@ impl PagedDocument {
         self.write_file(true)
     }
 
+    /// Writes the text as it is now to `out`, edits and all, and leaves the file
+    /// alone.
+    pub fn write_to(&self, out: &mut dyn Write) -> Result<(), SaveError> {
+        let (pieces, file, on_disk) = {
+            let state = self.read();
+            (state.pieces.clone(), Arc::clone(&state.file), state.on_disk)
+        };
+        if file.metadata().and_then(|metadata| metadata.modified()).ok() != on_disk {
+            return Err(SaveError::TextLost);
+        }
+        let mut writer = BufWriter::with_capacity(1024 * 1024, out);
+        pieces.write_to(&file, &mut writer)?;
+        writer.flush()?;
+        Ok(())
+    }
+
     fn write_file(&self, over_changes: bool) -> Result<Saved, SaveError> {
         let path = self.path();
         let (pieces, file, version, on_disk) = {
