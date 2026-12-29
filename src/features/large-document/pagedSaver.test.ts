@@ -112,9 +112,21 @@ describe("the saving of a large file", () => {
     const { made, states } = saver();
     made.conflicted();
     made.readAgain({ isSaved: false });
-    expect(states).toEqual(["conflict"]);
+    expect(states).toEqual(["conflict", "conflict"]);
     made.settledElsewhere({ isSaved: false });
-    expect(states).toEqual(["conflict", "edited"]);
+    expect(states).toEqual(["conflict", "conflict", "edited"]);
+  });
+
+  it("writes what is typed while the text the user kept is written", async () => {
+    let finish = (): void => {};
+    const { made, saves } = saver(() => new Promise<void>((resolve) => (finish = resolve)));
+    made.conflicted();
+    void made.keepMine();
+    await vi.advanceTimersByTimeAsync(0);
+    made.edited();
+    finish();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(saves).toEqual([true, false]);
   });
 
   it("takes a conflict found before any write", async () => {

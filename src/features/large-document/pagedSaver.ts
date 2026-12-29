@@ -75,6 +75,7 @@ export function createPagedSaver({ sent, save, delayMs, onState }: PagedSaverOpt
       await save(overChanges);
       conflict = false;
       onState(edits ? { status: "edited" } : { status: "saved" });
+      if (edits) writeLater();
     } catch (error) {
       edits = true;
       const isConflict = error instanceof FileConflictError;
@@ -100,6 +101,10 @@ export function createPagedSaver({ sent, save, delayMs, onState }: PagedSaverOpt
     edits = true;
     if (conflict) return;
     if (writing === null) onState({ status: "edited" });
+    writeLater();
+  }
+
+  function writeLater(): void {
     stopTimer();
     timer = setTimeout(() => void written(false), delayMs);
   }
@@ -108,7 +113,7 @@ export function createPagedSaver({ sent, save, delayMs, onState }: PagedSaverOpt
     stopTimer();
     edits = false;
     if (isSaved) conflict = false;
-    if (conflict) return;
+    if (conflict) return onState({ status: "conflict" });
     // The window whose edit came first writes it.
     if (refused) onState(refused);
     else if (isSaved) onState({ status: "saved" });
