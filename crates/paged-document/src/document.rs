@@ -336,41 +336,44 @@ impl PagedDocument {
 
     fn write_file(&self, over_changes: bool) -> Result<Saved, SaveError> {
         let path = self.path();
-        let (file, version) = self.write_out(&path, over_changes)?;
-        Ok(self.wrote(file, version)?)
+        let draft = self.draft(&path, over_changes)?;
+        self.put_in_place(draft, &path)
     }
 
-    /// Writes the text to `path`. The file it made, and the version it has.
-    pub(crate) fn write_out(&self, path: &Path, over_changes: bool) -> Result<(File, u64), SaveError> {
+    /// Writes the text beside the file at `path`.
+    pub(crate) fn draft(&self, path: &Path, over_changes: bool) -> Result<Draft, SaveError> {
+        let replaces = modified(path);
         let (pieces, file, version) = {
             let state = self.read();
-            if !over_changes && modified(path) != state.on_disk {
+            if !over_changes && replaces != state.on_disk {
                 return Err(SaveError::ChangedOnDisk);
             }
             state.check_text()?;
             (state.pieces.clone(), Arc::clone(&state.file), state.version)
         };
-        let beside = beside(path);
-        let written = write_beside(&pieces, &file, path, &beside);
-        if written.is_err() {
-            // Best effort: the file itself was not touched.
-            let _ = std::fs::remove_file(&beside);
-        }
-        written?;
-        Ok((File::open(path)?, version))
+        let draft = Draft { beside: beside(path), version, replaces };
+        write_beside(&pieces, &file, path, &draft.beside)?;
+        Ok(draft)
     }
 
-    /// `file` was written, and has the text as it was at `version`.
-    pub(crate) fn wrote(&self, file: File, version: u64) -> io::Result<Saved> {
+    /// Puts `draft` in the place of the file, unless another program changed,
+    /// moved or deleted that while the draft was written.
+    pub(crate) fn put_in_place(&self, draft: Draft, path: &Path) -> Result<Saved, SaveError> {
+        self.read().check_text()?;
+        if modified(path) != draft.replaces {
+            return Err(SaveError::ChangedOnDisk);
+        }
+        std::fs::rename(&draft.beside, path)?;
+        let file = File::open(path)?;
         let metadata = file.metadata()?;
         let saved = Saved { size: metadata.len(), modified: metadata.modified()? };
         let mut state = self.write();
         state.on_disk = Some(saved.modified);
-        state.saved_version = version;
+        state.saved_version = draft.version;
         // With no edit since, the text is the new file from end to end. With
         // one, the pieces go on reading the file that was replaced: it is
         // there as long as it is held open.
-        if state.version == version {
+        if state.version == draft.version {
             state.file = Arc::new(file);
             state.file_modified = Some(saved.modified);
             state.pieces = Pieces::of_file(saved.size);
@@ -413,6 +416,21 @@ impl Drop for PagedDocument {
     }
 }
 
+/// The text written beside its file, to take its place.
+pub(crate) struct Draft {
+    beside: PathBuf,
+    version: u64,
+    /// When the file it is to replace was last written.
+    replaces: Option<SystemTime>,
+}
+
+impl Drop for Draft {
+    fn drop(&mut self) {
+        // Nothing is there once it took the file's place.
+        let _ = std::fs::remove_file(&self.beside);
+    }
+}
+
 /// The name the text is written under before it takes the file's place: in
 /// the same folder, so the move is within one disk, and hidden.
 fn beside(path: &Path) -> PathBuf {
@@ -428,8 +446,7 @@ fn write_beside(pieces: &Pieces, file: &File, path: &Path, beside: &Path) -> io:
     let mut writer = BufWriter::with_capacity(1024 * 1024, out);
     pieces.write_to(file, &mut writer)?;
     writer.flush()?;
-    writer.get_ref().sync_all()?;
-    std::fs::rename(beside, path)
+    writer.get_ref().sync_all()
 }
 
 impl State {

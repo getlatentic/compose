@@ -163,10 +163,11 @@ fn run(seed: u64, from: &[&str], fragments: usize, edits: usize) {
                 assert!(std::fs::read_to_string(file.path()).expect("read") == text, "step {step}: the saved file");
             }
             3 => {
-                let (written, version) = document.write_out(file.path(), false).expect("write");
-                assert!(std::fs::read_to_string(file.path()).expect("read") == text, "step {step}: the written file");
+                let draft = document.draft(file.path(), false).expect("draft");
+                let written = text.clone();
                 edit_at_random(&document, &mut text, &mut random, from);
-                document.wrote(written, version).expect("wrote");
+                document.put_in_place(draft, file.path()).expect("put in place");
+                assert!(std::fs::read_to_string(file.path()).expect("read") == written, "step {step}: the written file");
                 assert!(document.is_edited(), "step {step}");
             }
             _ => {}
@@ -192,5 +193,38 @@ fn a_document_of_many_windows_keeps_its_text_and_its_starts_under_edits() {
     for seed in 100..=101 {
         run(seed, FRAGMENTS, 60_000, 200);
         run(seed + 50, TIDY, 60_000, 200);
+    }
+}
+
+#[test]
+fn a_save_leaves_alone_what_another_program_does_as_it_writes() {
+    type Act = fn(&std::path::Path);
+    let acts: [(Act, &str); 4] = [
+        (|path| std::fs::write(path, "theirs").expect("write"), "theirs"),
+        (
+            |path| {
+                std::fs::write(path.with_extension("new"), "theirs").expect("write");
+                std::fs::rename(path.with_extension("new"), path).expect("rename");
+            },
+            "theirs",
+        ),
+        (|path| std::fs::remove_file(path).expect("remove"), ""),
+        (|path| std::fs::rename(path, path.with_extension("moved")).expect("move"), ""),
+    ];
+    for over_changes in [false, true] {
+        for (act, left) in acts {
+            let dir = tempfile::tempdir().expect("dir");
+            let path = dir.path().join("a.md");
+            std::fs::write(&path, "text").expect("write");
+            let document = PagedDocument::open(&path).expect("open");
+            document.edit(0, 0, 0, "more ").expect("edit");
+            let draft = document.draft(&path, over_changes).expect("draft");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            act(&path);
+            assert!(document.put_in_place(draft, &path).is_err());
+            assert_eq!(std::fs::read_to_string(&path).unwrap_or_default(), left);
+            assert!(document.is_edited());
+            assert_eq!(std::fs::read_dir(dir.path()).expect("dir").filter(|entry| entry.as_ref().expect("entry").file_name().to_string_lossy().ends_with("saving")).count(), 0);
+        }
     }
 }

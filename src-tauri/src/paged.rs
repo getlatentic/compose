@@ -34,8 +34,6 @@ struct Open {
     /// while it has edits that could not be saved, so opening it again finds
     /// them.
     holders: Vec<String>,
-    /// It was deleted in Compose: with it, the user gave up its text.
-    is_deleted: bool,
 }
 
 /// The files open a window at a time, by the id the interface holds.
@@ -55,7 +53,6 @@ impl PagedDocuments {
         let mut open = self.lock();
         if let Some((id, held)) = open.iter_mut().find(|(_, held)| held.path == path) {
             held.holders.push(label.to_owned());
-            held.is_deleted = false;
             return Ok((*id, Arc::clone(&held.document)));
         }
         if open.len() >= MOST_OPEN {
@@ -65,7 +62,7 @@ impl PagedDocuments {
         // to speak of, and two screens cannot open one file twice.
         let document = Arc::new(PagedDocument::open(path)?);
         let id = self.last_id.fetch_add(1, Ordering::Relaxed) + 1;
-        open.insert(id, Open { path: path.to_owned(), document: Arc::clone(&document), holders: vec![label.to_owned()], is_deleted: false });
+        open.insert(id, Open { path: path.to_owned(), document: Arc::clone(&document), holders: vec![label.to_owned()] });
         Ok((id, document))
     }
 
@@ -140,16 +137,31 @@ impl PagedDocuments {
         })
     }
 
-    /// Runs `work`, which deletes the file or folder at `path`. A write under
-    /// way ends first, so none brings the file back.
+    /// Runs `work`, which deletes the file or folder at `path`. The edits are
+    /// saved first, so that they are in what is deleted, and a write under way
+    /// ends first, so none brings the file back.
     pub fn removing<T, E>(&self, path: &Path, work: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
-        self.moving(path, path, || {
-            let done = work()?;
-            for held in self.lock().values_mut().filter(|held| held.path.starts_with(path)) {
-                held.is_deleted = true;
+        for leaving in self.inside(path, |_| true).into_values() {
+            if let Err(error) = leaving.keep_text() {
+                eprintln!("a large file was not saved before it was deleted: {error}");
             }
-            Ok(done)
-        })
+        }
+        let done = self.moving(path, path, work)?;
+        // One left open for its unsaved text would be taken for a new file of
+        // this name.
+        for (id, leaving) in self.inside(path, |held| held.holders.is_empty()) {
+            match leaving.keep_text() {
+                Ok(()) => drop(self.forget(id)),
+                Err(error) => eprintln!("a deleted large file: its unsaved text was not kept: {error}"),
+            }
+        }
+        Ok(done)
+    }
+
+    /// The files at `path` or in it, of those `wanted`.
+    fn inside(&self, path: &Path, wanted: impl Fn(&Open) -> bool) -> HashMap<u64, Leaving> {
+        let open = self.lock();
+        open.iter().filter(|(_, held)| held.path.starts_with(path) && wanted(held)).map(|(id, held)| (*id, Leaving::of(held))).collect()
     }
 
     /// Forgets the file if no screen took it up again meanwhile.
@@ -176,12 +188,11 @@ impl PagedDocuments {
 struct Leaving {
     path: PathBuf,
     document: Arc<PagedDocument>,
-    is_deleted: bool,
 }
 
 impl Leaving {
     fn of(held: &Open) -> Self {
-        Self { path: held.path.clone(), document: Arc::clone(&held.document), is_deleted: held.is_deleted }
+        Self { path: held.path.clone(), document: Arc::clone(&held.document) }
     }
 
     /// Saves the edits. A file that another program deleted or moved is not
@@ -193,7 +204,7 @@ impl Leaving {
         if self.document.modified_on_disk().is_some() {
             return saved(&self.document, false).map(drop);
         }
-        if self.is_deleted { Ok(()) } else { unsaved_copy::keep_unsaved_document(&self.path, &self.document) }
+        unsaved_copy::keep_unsaved_document(&self.path, &self.document)
     }
 }
 
@@ -503,7 +514,10 @@ mod tests {
             let documents = PagedDocuments::default();
             let (id, held) = documents.hold("main", &path).expect("hold");
             held.edit(0, 0, 0, "more ").expect("edit");
-            documents.removing(&path, || std::fs::remove_file(&path)).expect("delete");
+            let trash = tempfile::tempdir().expect("trash");
+            let trashed = trash.path().join("Big.md");
+            documents.removing(&path, || std::fs::rename(&path, &trashed)).expect("delete");
+            assert_eq!(std::fs::read_to_string(&trashed).expect("trashed"), "more text\n");
             if quits {
                 documents.save_all();
             } else {
@@ -511,6 +525,27 @@ mod tests {
             }
             assert!(names(dir.path()).is_empty());
         }
+    }
+
+    #[test]
+    fn a_new_file_does_not_open_with_the_text_of_a_deleted_one() {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join("Big.md");
+        std::fs::write(&path, "text\n").expect("write");
+        let documents = PagedDocuments::default();
+        let (id, held) = documents.hold("main", &path).expect("hold");
+        held.edit(0, 0, 0, "more ").expect("edit");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let theirs = dir.path().join("theirs");
+        std::fs::write(&theirs, "theirs\n").expect("write");
+        std::fs::rename(&theirs, &path).expect("rename");
+        assert!(documents.close("main", id).is_err());
+        documents.removing(&path, || std::fs::remove_file(&path)).expect("delete");
+        assert_eq!(std::fs::read_to_string(dir.path().join("Big (unsaved changes).md")).expect("copy"), "more text\n");
+
+        std::fs::write(&path, "new\n").expect("write");
+        let (_, new) = documents.hold("main", &path).expect("hold");
+        assert_eq!(new.size(), 4);
     }
 
     #[test]
