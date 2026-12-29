@@ -198,9 +198,10 @@ function PaneTabsInner({
   const registerActiveEl = useCallback((el: HTMLDivElement | null) => {
     activeTabRef.current = el;
   }, []);
-  useEffect(() => {
+  const showActiveTab = useCallback(() => {
     activeTabRef.current?.scrollIntoView({ inline: "nearest", block: "nearest" });
-  }, [activeFilePath, activeFolderId, files.length]);
+  }, []);
+  useEffect(showActiveTab, [showActiveTab, activeFilePath, activeFolderId, files.length]);
 
   if (files.length === 0 && !hasShow) {
     return null;
@@ -243,6 +244,8 @@ function PaneTabsInner({
         role="tablist"
         aria-label="Open tabs"
         data-tauri-drag-region
+        // A new tab grows from no width: only now is there all of it to show.
+        onAnimationEnd={showActiveTab}
       >
         {files.map(({ path, folderId, folderName }) => (
           <EditorTabItem
