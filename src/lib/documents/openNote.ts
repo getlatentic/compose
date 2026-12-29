@@ -1,6 +1,6 @@
 import { ChangeSet } from "@codemirror/state";
 import { SharedDocument } from "@latentic/live-markdown";
-import { textChange } from "@latentic/live-markdown/codemirror/core/textDiff";
+import { textChanges } from "@latentic/live-markdown/codemirror/core/textDiff";
 
 import { editorText } from "../editor/editorText";
 import type { KeptText, LiveNote, NoteNews, NoteState } from "../ipc/liveNotesClient";
@@ -18,9 +18,9 @@ export interface NoteChange {
 const sameState = (a: NoteState, b: NoteState): boolean =>
   a.isUnsaved === b.isUnsaved && a.isAsking === b.isAsking && a.isGone === b.isGone && a.error === b.error;
 
-/** `before` made into `after`, as the edit of one stretch. */
+/** `before` made into `after`, the lines between two changes left alone. */
 function edit(before: string, after: string): ChangeSet {
-  return ChangeSet.of(textChange(before, after) ?? [], before.length);
+  return ChangeSet.of(textChanges(before, after), before.length);
 }
 
 /**
@@ -68,8 +68,6 @@ export class OpenNote {
         onError(error);
       },
     });
-    // It is read, and goes on in step, before an editor shows it.
-    this.document.stateFor({}, () => []);
     this.isOpen = true;
   }
 

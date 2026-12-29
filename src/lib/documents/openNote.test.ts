@@ -40,6 +40,13 @@ describe("typing that does not reach the app", () => {
   });
 });
 
+it("puts what was typed before it came at its place in a text changed above and below", async () => {
+  app.files.set("/t.md", "TOP\nmiddle\nBOTTOM");
+  const note = new OpenNote(await app.openNote({ kind: "external", path: "/t.md" }), vi.fn(), vi.fn());
+  note.takeTyping("top\nmiddle\nbottom", "top\nmiddle typed\nbottom");
+  expect(note.content).toBe("TOP\nmiddle typed\nBOTTOM");
+});
+
 it("has one kind of line break in its text, and edits it at the place in that text", async () => {
   app.files.set("/w.md", "---\r\nk: 1\r\n---\r\none two\n");
   const note = new OpenNote(await app.openNote({ kind: "external", path: "/w.md" }), vi.fn(), vi.fn());
