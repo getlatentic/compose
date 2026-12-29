@@ -149,6 +149,7 @@ export function appendReviewChangeSuggestions(
             newText: draft.newText,
             newSize: draft.newSize,
             previewOmitted: draft.previewOmitted,
+            stale: draft.stale,
           };
         }
         if (draft.kind === "delete") {
@@ -344,10 +345,16 @@ export function markWorkspaceSuggestion(
   });
 }
 
+/** A whole-file change goes on waiting, with a warning: the file it would
+ *  replace is not the one it was shown against. */
+export function warnOfOtherFile(workspace: Workspace, suggestionId: string, timestamp: number): Workspace {
+  return updateWorkspaceSuggestion(workspace, suggestionId, { stale: true, statusMessage: null, updatedAt: timestamp });
+}
+
 function updateWorkspaceSuggestion(
   workspace: Workspace,
   suggestionId: string,
-  updates: Pick<WorkspaceDocumentSuggestion, "status" | "statusMessage" | "updatedAt">,
+  updates: Partial<Pick<WorkspaceDocumentSuggestion, "status" | "statusMessage" | "updatedAt">> & { stale?: true },
 ): Workspace {
   return {
     ...workspace,

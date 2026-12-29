@@ -16,7 +16,7 @@ use super::agents_commands::prepare;
 use super::chat_commands::{find, workspace_id, Scope};
 use super::chat_prompt::{prompt_with_context, AttachedFile, Turn};
 use super::profile::Profile;
-use super::review_commands::{list_direct_run, review_clone_run, Applying};
+use super::review_commands::{list_direct_run, review_clone_run, Applying, Reviewed};
 use crate::export::main_thread::MainThread;
 use crate::db::conversations::ConversationMessageRecord;
 use crate::files::other_encodings::read_text;
@@ -122,24 +122,26 @@ pub fn ask(profile: &Profile, args: &AskArgs, main_thread: Option<MainThread>) -
     };
     profile.metadata.save_conversation(&workspace, &conversation_id, messages, context)?;
     let kept = format!("\nconversation {}", &conversation_id[..8.min(conversation_id.len())]);
-    Ok(if edits.is_empty() { kept } else { format!("\n{edits}{kept}") })
+    let Reviewed { summary, has_failed } = edits;
+    let told = if summary.is_empty() { kept } else { format!("\n{summary}{kept}") };
+    if has_failed { Err(told) } else { Ok(told) }
 }
 
 /// What an editing run changed: reviewed and applied (`--edit`) or listed
 /// (`--direct`). Empty for a read-only run.
-fn finish_edits(profile: &Profile, reviews: &ReviewSessionStore, run_id: &str, args: &AskArgs) -> Result<String, String> {
+fn finish_edits(profile: &Profile, reviews: &ReviewSessionStore, run_id: &str, args: &AskArgs) -> Result<Reviewed, String> {
     let stdin_is_terminal = std::io::stdin().is_terminal();
     let (mut input, mut out) = (std::io::stdin().lock(), std::io::stdout());
-    let summary = if args.edit {
+    let reviewed = if args.edit {
         let policy = Applying::choose(args.apply, stdin_is_terminal);
         review_clone_run(profile, reviews, run_id, policy, &mut input, &mut out)?
     } else if args.direct {
-        list_direct_run(profile, reviews, run_id, &mut out)?
+        Reviewed { summary: list_direct_run(profile, reviews, run_id, &mut out)?, has_failed: false }
     } else {
-        return Ok(String::new());
+        return Ok(Reviewed { summary: String::new(), has_failed: false });
     };
     reviews.close(run_id);
-    Ok(summary)
+    Ok(reviewed)
 }
 
 /// The permission flags an `ask` adds to its run.

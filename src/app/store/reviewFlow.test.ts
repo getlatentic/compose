@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const reviewCleanup = vi.fn(async (_runId: string) => {});
-const applyReviewChange = vi.fn(async (_runId: string, _change: unknown) => {});
+const applyReviewChange = vi.fn(async (_runId: string, _change: unknown): Promise<"applied" | "changedSince"> => "applied");
 let changed: Suggestion[] = [];
 vi.mock("../../lib/ipc/filesClient", () => ({ scanWorkspace: vi.fn(async () => []) }));
 vi.mock("../../lib/ipc/reviewClient", () => ({
@@ -11,7 +11,7 @@ vi.mock("../../lib/ipc/reviewClient", () => ({
   snapshotDiff: vi.fn(),
 }));
 
-const { findWorkspaceSuggestion, finishReviewRun, maybeCleanupReview, retireCarriedProposals, reviewChangeToDraft } = await import(
+const { findWorkspaceSuggestion, finishReviewRun, maybeCleanupReview, retireCarriedProposals, reviewChangeToDraft, applyFileReviewChange } = await import(
   "./reviewFlow"
 );
 type Suggestion = Record<string, unknown>;
@@ -186,8 +186,8 @@ describe("a run over two folders whose changes need no review", () => {
     changed = [change("a.md"), change("a.md", { workspaceId: "ws" })];
     const message = await finish();
     expect(applyReviewChange.mock.calls).toEqual([
-      ["r1", { workspaceId: "reading", relativePath: "a.md", isEdit: true }],
-      ["r1", { workspaceId: "ws", relativePath: "a.md", isEdit: true }],
+      ["r1", { workspaceId: "reading", relativePath: "a.md" }],
+      ["r1", { workspaceId: "ws", relativePath: "a.md" }],
     ]);
     expect(message.appliedChanges).toMatchObject([{ workspaceId: "reading", filePath: "a.md" }, { workspaceId: "ws" }]);
     expect(reviewCleanup).toHaveBeenCalledWith("r1");
@@ -205,8 +205,33 @@ describe("a run over two folders whose changes need no review", () => {
     expect(reviewCleanup).not.toHaveBeenCalled();
   });
 
+  it("warns of a file that is another by the time it is put there, or that has moved", async () => {
+    changed = [change("typed.md"), change("moved.md", { kind: "created", originalText: null, stale: true })];
+    applyReviewChange.mockImplementationOnce(async () => "changedSince");
+    const message = await finish();
+    expect(message.suggestions).toMatchObject([
+      { filePath: "typed.md", kind: "rewrite", stale: true },
+      { filePath: "moved.md", kind: "create", stale: true },
+    ]);
+  });
+
   it("keeps what a stopped run did", async () => {
     changed = [change("a.md")];
     expect((await finish(true)).appliedChanges).toHaveLength(1);
   });
+});
+
+it("a change accepted for a file that is another by now goes on waiting, with a warning", async () => {
+  const saveAllDirtyBuffers = vi.fn(async () => undefined);
+  let state = { ...(storeWith([suggestion({ stale: false })])() as object), saveAllDirtyBuffers };
+  const set = (update: (current: never) => object) => {
+    state = { ...state, ...update(state as never) };
+  };
+  applyReviewChange.mockImplementationOnce(async () => {
+    expect(saveAllDirtyBuffers).toHaveBeenCalled();
+    return "changedSince";
+  });
+  await applyFileReviewChange(set as never, (() => state) as never, "ws", suggestion() as never);
+  expect(findWorkspaceSuggestion((state as never as { workspaces: never[] }).workspaces[0], "s1")).toMatchObject({ status: "pending", stale: true });
+  expect(reviewCleanup).not.toHaveBeenCalled();
 });

@@ -109,4 +109,28 @@ describe("the assistant of a window with two folders", () => {
     expect(await app.read("Doc.md")).toBe("the user's\n");
     await expect.poll(() => panel(app).locator(".suggestion__path").allInnerTexts()).toEqual(["workspace › Doc.md"]);
   });
+
+  it("asks again before it replaces what was typed after it proposed", async () => {
+    const app = await start(true);
+    await app.agent.willDo({ write: { "reading/Else.md": "the agent's\n" }, say: "Proposed." });
+    await ask(app, "Change it", "Proposed.");
+    const card = panel(app).locator(".suggestion");
+    await editor(app.page).click();
+    await app.page.keyboard.press("Meta+ArrowDown");
+    await app.page.keyboard.type("typed since");
+    await card.getByRole("button", { name: "Accept" }).click();
+    await card.getByRole("alert").waitFor();
+    expect(await app.read("../reading/Else.md")).toContain("typed since");
+
+    await card.getByRole("button", { name: "Accept" }).click();
+    await expect.poll(() => app.read("../reading/Else.md")).toBe("the agent's\n");
+  });
+
+  it("keeps a note whose name it only capitalised", async () => {
+    const app = await start(false);
+    await app.agent.willDo({ rename: { "workspace/Plan.md": "workspace/PLAN.md" }, say: "Renamed it." });
+    await ask(app, "Capitalise it", "Renamed it.");
+    await app.row("PLAN.md").waitFor();
+    expect(await app.read("PLAN.md")).toBe("plan\n");
+  });
 });

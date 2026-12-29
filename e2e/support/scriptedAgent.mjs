@@ -5,7 +5,7 @@
  * is what to do in the next run, and `saw.json` is what that run was given. A
  * held run does it once there is a `go` there.
  */
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -16,7 +16,7 @@ let cwd = "";
 const send = (message) => process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
 
 async function work(prompt) {
-  const { write = {}, remove = [], say = "Done.", isHeld = false } = JSON.parse(readFileSync(join(folder, "do.json"), "utf8"));
+  const { write = {}, remove = [], rename = {}, say = "Done.", isHeld = false } = JSON.parse(readFileSync(join(folder, "do.json"), "utf8"));
   const notes = readdirSync(cwd, { recursive: true }).filter((path) => path.endsWith(".md")).sort();
   const texts = Object.fromEntries(notes.map((path) => [path, readFileSync(join(cwd, path), "utf8")]));
   writeFileSync(join(folder, "saw.json"), JSON.stringify({ cwd, notes: texts, prompt }));
@@ -25,6 +25,7 @@ async function work(prompt) {
     mkdirSync(dirname(join(cwd, path)), { recursive: true });
     writeFileSync(join(cwd, path), text);
   }
+  for (const [from, to] of Object.entries(rename)) renameSync(join(cwd, from), join(cwd, to));
   for (const path of remove) rmSync(join(cwd, path));
   return say;
 }

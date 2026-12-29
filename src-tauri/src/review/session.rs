@@ -1,5 +1,6 @@
 //! What the app remembers of each run until its changes are decided.
 
+use crate::files::find::FoundFile;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -20,6 +21,8 @@ pub(super) struct ReviewSession {
     pub cwd: PathBuf,
     /// The folder of the run's chat first.
     pub folders: Vec<ReviewedFolder>,
+    /// The file each change was shown to replace, by its folder and path.
+    pub shown: HashMap<(String, String), Option<FoundFile>>,
     /// The copies live here; the `TempDir` deletes them on drop.
     pub _sandbox: tempfile::TempDir,
 }
@@ -72,6 +75,22 @@ impl ReviewSessionStore {
             .get(run_id)
             .map(|session| (session.cwd.clone(), session.folders.clone()))
             .ok_or_else(|| "no review is in progress for this run".to_owned())
+    }
+
+    /// The user is shown a change to replace `file`, or to be put where there is none.
+    pub(super) fn show(&self, run_id: &str, workspace_id: &str, path: &str, file: Option<FoundFile>) -> Result<(), String> {
+        let mut sessions = self.sessions.lock().map_err(|_| "review session lock was poisoned".to_owned())?;
+        if let Some(session) = sessions.get_mut(run_id) {
+            session.shown.insert((workspace_id.to_owned(), path.to_owned()), file);
+        }
+        Ok(())
+    }
+
+    /// What [`Self::show`] was told last, or none where it never was.
+    pub(super) fn shown(&self, run_id: &str, workspace_id: &str, path: &str) -> Result<Option<Option<FoundFile>>, String> {
+        let sessions = self.sessions.lock().map_err(|_| "review session lock was poisoned".to_owned())?;
+        let key = (workspace_id.to_owned(), path.to_owned());
+        Ok(sessions.get(run_id).and_then(|session| session.shown.get(&key).cloned()))
     }
 
     pub(super) fn open_baseline(&self, run_id: &str, baseline: SnapshotBaseline) -> Result<(), String> {

@@ -6,7 +6,7 @@ import {
   type ReviewFileChange,
   type SandboxChange,
 } from "../../lib/ipc/reviewClient";
-import { appendAppliedChanges, appendReviewChangeSuggestions, markWorkspaceSuggestion } from "../workspace/suggestions";
+import { appendAppliedChanges, appendReviewChangeSuggestions, markWorkspaceSuggestion, warnOfOtherFile } from "../workspace/suggestions";
 import { applyScanResult } from "../workspace/files";
 import type { RunPlan } from "../workspace/runFolders";
 import type { Workspace, WorkspaceChatThread, WorkspaceDocumentSuggestion, WorkspaceReviewSuggestionDraft } from "../workspace/types";
@@ -200,9 +200,10 @@ async function applySandbox(set: WorkspaceStoreSet, get: WorkspaceStoreGet, work
   const left: SandboxChange[] = [];
   for (const change of changes) {
     const { workspaceId: folderId, relativePath } = change;
-    const accepted = { workspaceId: folderId, relativePath, isEdit: change.kind === "modified" };
-    const isIn = !change.stale && (await applyReviewChange(runId, accepted).then(() => true, () => false));
-    (isIn ? applied : left).push(change);
+    const accept = () => applyReviewChange(runId, { workspaceId: folderId, relativePath }).catch(() => "failed" as const);
+    const outcome = change.stale ? "changedSince" : await accept();
+    if (outcome === "applied") applied.push(change);
+    else left.push({ ...change, stale: outcome === "changedSince" });
   }
   addToChat(set, workspaceId, (thread) => {
     const told = appendAppliedChanges(thread, runId, applied.map(reviewChangeToDraft));
@@ -259,8 +260,8 @@ async function finishSnapshotReview(
 
 /**
  * Apply one approved file-level change to disk through the run's review
- * session, then record the outcome on its suggestion (accepted, or stale if
- * the file moved under us). Tears the sandbox down once nothing is pending.
+ * session, then record the outcome on its suggestion. One whose file is another
+ * by now goes on waiting, with a warning. Tears the sandbox down once nothing is pending.
  */
 export async function applyFileReviewChange(
   set: WorkspaceStoreSet,
@@ -270,11 +271,15 @@ export async function applyFileReviewChange(
 ): Promise<void> {
   const folderId = suggestion.workspaceId ?? workspaceId;
   try {
-    await applyReviewChange(suggestion.runId, {
-      workspaceId: folderId,
-      relativePath: suggestion.filePath,
-      isEdit: suggestion.kind === "rewrite",
-    });
+    // What is typed and not in the file yet is a change of the user's too.
+    await get().saveAllDirtyBuffers();
+    const outcome = await applyReviewChange(suggestion.runId, { workspaceId: folderId, relativePath: suggestion.filePath });
+    if (outcome === "changedSince") {
+      set((state) => ({
+        workspaces: updateWorkspace(state.workspaces, workspaceId, (workspace) => warnOfOtherFile(workspace, suggestion.id, Date.now())),
+      }));
+      return;
+    }
     set((state) => ({
       workspaces: updateWorkspace(state.workspaces, workspaceId, (workspace) =>
         markWorkspaceSuggestion(workspace, suggestion.id, "accepted", null, Date.now()),

@@ -209,6 +209,8 @@ export interface WorkspaceCreateSuggestion extends WorkspaceSuggestionBase {
   newText: string | null;
   newSize: number;
   previewOmitted: boolean;
+  /** The file was there when the run started, and has moved or gone. */
+  stale?: boolean;
   /** Whether the agent has been told the writer rejected the file (`WHOLE_FILE`). */
   review?: ReviewDecisions;
 }

@@ -6,6 +6,8 @@ import { fileURLToPath } from "node:url";
 export interface AgentWork {
   readonly write?: Readonly<Record<string, string>>;
   readonly remove?: readonly string[];
+  /** New paths by the old ones. */
+  readonly rename?: Readonly<Record<string, string>>;
   readonly say?: string;
   /** It has read the notes, and waits for {@link ScriptedAgent.goOn} to do the rest. */
   readonly isHeld?: boolean;

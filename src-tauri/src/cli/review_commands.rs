@@ -10,7 +10,7 @@ use std::io::{BufRead, Write};
 use super::line_diff::unified;
 use super::profile::Profile;
 use crate::files::diff::{FileChange, FileChangeKind};
-use crate::review::{apply_review_change, review_diff, snapshot_diff, AcceptedChange, ReviewSessionStore};
+use crate::review::{apply_review_change, review_diff, snapshot_diff, Accepted, AcceptedChange, ReviewSessionStore};
 
 /// Review the changes a `--edit` run made on its copy of the workspace, and
 /// apply the ones `policy` picks to the real notes.
@@ -21,7 +21,7 @@ pub fn review_clone_run(
     policy: Applying,
     input: &mut dyn BufRead,
     out: &mut dyn Write,
-) -> Result<String, String> {
+) -> Result<Reviewed, String> {
     let found = review_diff(reviews, run_id)?;
     // The command's runs are over one folder.
     let workspace_id = found.first().map(|found| found.workspace_id.clone()).unwrap_or_default();
@@ -30,7 +30,6 @@ pub fn review_clone_run(
         let accepted = AcceptedChange {
             workspace_id: workspace_id.clone(),
             relative_path: change.relative_path.clone(),
-            is_edit: change.kind == FileChangeKind::Modified,
         };
         apply_review_change(reviews, &profile.registry, &profile.metadata, run_id, &accepted)
     };
@@ -73,19 +72,33 @@ impl Applying {
     }
 }
 
+/// How a review went.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Reviewed {
+    pub summary: String,
+    /// A change that was to be applied could not be.
+    pub has_failed: bool,
+}
+
+impl Reviewed {
+    fn well(summary: String) -> Self {
+        Self { summary, has_failed: false }
+    }
+}
+
 /// Show `changes` and apply the ones the policy picks, through `apply`.
-/// Returns the summary line.
+/// One that cannot be applied is told, and the rest go on.
 pub fn review(
     changes: &[FileChange],
     policy: Applying,
     input: &mut dyn BufRead,
     out: &mut dyn Write,
-    mut apply: impl FnMut(&FileChange) -> Result<(), String>,
-) -> Result<String, String> {
+    mut apply: impl FnMut(&FileChange) -> Result<Accepted, String>,
+) -> Result<Reviewed, String> {
     if changes.is_empty() {
-        return Ok("the agent changed no notes".to_owned());
+        return Ok(Reviewed::well("the agent changed no notes".to_owned()));
     }
-    let (mut applied, mut left) = (0usize, 0usize);
+    let (mut applied, mut left, mut failed) = (0usize, 0usize, 0usize);
     let mut rest_all = false;
     let mut stopped = false;
     for change in changes {
@@ -107,14 +120,26 @@ pub fn review(
                 }
             },
         };
-        if take {
-            apply(change).map_err(|error| format!("{}: {error}", change.relative_path))?;
-            applied += 1;
-        } else {
-            left += 1;
-        }
+        let problem = match take.then(|| apply(change)) {
+            None => {
+                left += 1;
+                continue;
+            }
+            Some(Ok(Accepted::Applied)) => {
+                applied += 1;
+                continue;
+            }
+            Some(Ok(Accepted::ChangedSince)) => "it was changed or moved since it was shown".to_owned(),
+            Some(Err(error)) => error,
+        };
+        failed += 1;
+        writeln!(out, "not applied: {}: {problem}", change.relative_path).map_err(|error| error.to_string())?;
     }
-    Ok(summary(applied, left, policy))
+    let mut told = summary(applied, left, policy);
+    if failed > 0 {
+        told.push_str(&format!("; {failed} could not be applied"));
+    }
+    Ok(Reviewed { summary: told, has_failed: failed > 0 })
 }
 
 fn summary(applied: usize, left: usize, policy: Applying) -> String {
@@ -189,9 +214,9 @@ mod tests {
         let (mut applied, mut out) = (Vec::new(), Vec::new());
         let result = review(changes, policy, &mut typed.as_bytes(), &mut out, |change| {
             applied.push(change.relative_path.clone());
-            Ok(())
+            Ok(Accepted::Applied)
         });
-        (result, applied, String::from_utf8(out).unwrap())
+        (result.map(|reviewed| reviewed.summary), applied, String::from_utf8(out).unwrap())
     }
 
     fn three() -> Vec<FileChange> {
@@ -252,10 +277,17 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_apply_stops_the_review_with_the_path() {
+    fn one_that_cannot_be_applied_is_told_and_the_rest_go_on() {
         let mut out = Vec::new();
-        let result = review(&three(), Applying::All, &mut "".as_bytes(), &mut out, |_| Err("disk full".to_owned()));
-        assert_eq!(result.unwrap_err(), "a.md: disk full");
+        let reviewed = review(&three(), Applying::Ask, &mut "y\ny\ny\n".as_bytes(), &mut out, |change| match change.relative_path.as_str() {
+            "a.md" => Err("disk full".to_owned()),
+            "b.md" => Ok(Accepted::ChangedSince),
+            _ => Ok(Accepted::Applied),
+        })
+        .unwrap();
+        assert_eq!(reviewed, Reviewed { summary: "applied 1 change(s); 2 could not be applied".to_owned(), has_failed: true });
+        let out = String::from_utf8(out).unwrap();
+        assert!(out.contains("not applied: a.md: disk full") && out.contains("not applied: b.md: it was changed or moved"));
     }
 
     #[test]

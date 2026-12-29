@@ -50,12 +50,8 @@ fn prepare(h: &Harness, guard: EditGuard) -> PathBuf {
     prepare_edit_guard(guard, "run-1", &folders, &[], &h.registry, &h.metadata, &h.review).expect("prepare").cwd
 }
 
-fn apply(h: &Harness, workspace_id: &str, relative_path: &str) -> Result<(), String> {
-    accept(h, workspace_id, relative_path, false)
-}
-
-fn accept(h: &Harness, workspace_id: &str, relative_path: &str, is_edit: bool) -> Result<(), String> {
-    let change = AcceptedChange { workspace_id: workspace_id.to_owned(), relative_path: relative_path.to_owned(), is_edit };
+fn apply(h: &Harness, workspace_id: &str, relative_path: &str) -> Result<Accepted, String> {
+    let change = AcceptedChange { workspace_id: workspace_id.to_owned(), relative_path: relative_path.to_owned() };
     apply_review_change(&h.review, &h.registry, &h.metadata, "run-1", &change)
 }
 
@@ -91,7 +87,7 @@ fn diff_then_accept_applies_clone_edits_to_real_files() {
     let changes: Vec<FileChange> =
         review_diff(&h.review, "run-1").expect("diff").into_iter().map(|found| found.change).collect();
     let paths: Vec<_> = changes.iter().map(|c| c.relative_path.as_str()).collect();
-    assert_eq!(paths, vec!["edit.md", "keep.md", "new.md"]);
+    assert_eq!(paths, vec!["edit.md", "new.md", "keep.md"]);
     assert!(changes.iter().all(|c| !c.stale), "nothing changed under us");
 
     // Real files are still untouched mid-review.
@@ -256,7 +252,7 @@ fn a_run_over_two_folders_changes_each_file_in_its_own() {
 
     let changes = review_diff(&h.review, "run-1").expect("diff");
     let found: Vec<_> = changes.iter().map(|found| (found.workspace_id.as_str(), found.change.relative_path.as_str())).collect();
-    assert_eq!(found, [(h.workspace_id.as_str(), "new.md"), (&second_id, "old.md"), (&second_id, "same.md")]);
+    assert_eq!(found, [(h.workspace_id.as_str(), "new.md"), (&second_id, "same.md"), (&second_id, "old.md")]);
     for found in &changes {
         apply(&h, &found.workspace_id, &found.change.relative_path).expect("apply");
     }
@@ -299,9 +295,9 @@ fn a_file_both_changed_is_in_doubt_however_the_user_changed_it() {
     fs::remove_file(h.root.join("moved.md")).unwrap();
     let expected = [
         ("both.md", FileChangeKind::Modified),
-        ("deleted.md", FileChangeKind::Deleted),
         ("made.md", FileChangeKind::Modified),
         ("moved.md", FileChangeKind::Created),
+        ("deleted.md", FileChangeKind::Deleted),
     ];
     assert_eq!(found(&h), expected.map(|(path, kind)| (path.to_owned(), kind, true)));
     let shown = review_diff(&h.review, "run-1").unwrap();
@@ -309,13 +305,95 @@ fn a_file_both_changed_is_in_doubt_however_the_user_changed_it() {
 }
 
 #[test]
-fn an_edit_does_not_bring_back_a_note_that_moved_since() {
+fn a_change_to_a_note_that_is_another_by_now_is_asked_about_again() {
+    let h = setup(&[("typed.md", "before"), ("moved.md", "before"), ("gone.md", "before")]);
+    let copy = prepare(&h, EditGuard::Clone);
+    fs::write(copy.join("typed.md"), "after").unwrap();
+    fs::write(copy.join("moved.md"), "after").unwrap();
+    fs::remove_file(copy.join("gone.md")).unwrap();
+    assert!(found(&h).iter().all(|(_, _, stale)| !stale));
+
+    fs::write(h.root.join("typed.md"), "typed since").unwrap();
+    fs::write(h.root.join("gone.md"), "typed since").unwrap();
+    fs::rename(h.root.join("moved.md"), h.root.join("elsewhere.md")).unwrap();
+    for path in ["typed.md", "moved.md", "gone.md"] {
+        assert_eq!(apply(&h, &h.workspace_id, path), Ok(Accepted::ChangedSince), "{path}");
+    }
+    assert_eq!(fs::read_to_string(h.root.join("typed.md")).unwrap(), "typed since");
+    assert!(!h.root.join("moved.md").exists() && h.root.join("gone.md").exists());
+
+    assert_eq!(apply(&h, &h.workspace_id, "typed.md"), Ok(Accepted::Applied), "the user was told");
+    assert_eq!(fs::read_to_string(h.root.join("typed.md")).unwrap(), "after");
+}
+
+#[test]
+fn a_note_moved_during_the_run_is_in_doubt() {
     let h = setup(&[("note.md", "before")]);
     let copy = prepare(&h, EditGuard::Clone);
     fs::write(copy.join("note.md"), "after").unwrap();
     fs::rename(h.root.join("note.md"), h.root.join("moved.md")).unwrap();
-    assert!(accept(&h, &h.workspace_id, "note.md", true).unwrap_err().contains("moved or deleted"));
-    assert!(!h.root.join("note.md").exists());
+    assert_eq!(found(&h), [("note.md".to_owned(), FileChangeKind::Created, true)]);
+}
+
+/// The names in the folder, as the disk spells them.
+#[cfg(target_os = "macos")]
+fn names(folder: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<String> =
+        fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    names.sort();
+    names
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_name_the_agent_only_capitalised_keeps_its_note() {
+    for (old, new) in [("foo.md", "Foo.md"), ("Foo.md", "foo.md")] {
+        for deletion_first in [false, true] {
+            let h = setup(&[(old, "text")]);
+            let copy = prepare(&h, EditGuard::Clone);
+            fs::rename(copy.join(old), copy.join(new)).unwrap();
+            let mut changes = found(&h);
+            assert_eq!(
+                changes,
+                [(new.to_owned(), FileChangeKind::Created, false), (old.to_owned(), FileChangeKind::Deleted, false)]
+            );
+            if deletion_first {
+                changes.reverse();
+            }
+            for (path, ..) in &changes {
+                assert_eq!(apply(&h, &h.workspace_id, path), Ok(Accepted::Applied));
+            }
+            assert_eq!(names(&h.root), [new]);
+            assert_eq!(fs::read_to_string(h.root.join(new)).unwrap(), "text");
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_folder_the_agent_only_capitalised_keeps_its_notes_and_their_history() {
+    let h = setup(&[("ideas/a.md", "a"), ("ideas/b.md", "b")]);
+    let copy = prepare(&h, EditGuard::Clone);
+    fs::rename(copy.join("ideas"), copy.join("Ideas")).unwrap();
+    fs::write(copy.join("Ideas/b.md"), "b, edited").unwrap();
+    for (path, _, stale) in found(&h) {
+        assert!(!stale);
+        assert_eq!(apply(&h, &h.workspace_id, &path), Ok(Accepted::Applied), "{path}");
+    }
+    assert_eq!((names(&h.root), names(&h.root.join("Ideas"))), (vec!["Ideas".to_owned()], vec!["a.md".to_owned(), "b.md".to_owned()]));
+    assert_eq!(fs::read_to_string(h.root.join("Ideas/b.md")).unwrap(), "b, edited");
+    let versions = h.metadata.list_document_versions(&h.workspace_id, "Ideas/b.md", None, 10).expect("versions");
+    assert!(versions.len() >= 2, "the one before the run is there");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_capitalised_note_the_user_typed_in_is_in_doubt() {
+    let h = setup(&[("Foo.md", "text")]);
+    let copy = prepare(&h, EditGuard::Clone);
+    fs::rename(copy.join("Foo.md"), copy.join("foo.md")).unwrap();
+    fs::write(h.root.join("Foo.md"), "typed").unwrap();
+    assert!(found(&h).iter().all(|(_, _, stale)| *stale));
 }
 
 #[test]
