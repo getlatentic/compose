@@ -2,6 +2,7 @@ import { useMemo } from "react";
 
 import { selectLooseWorkspace } from "../../app/store/activeWorkspace";
 import type { WorkspaceState } from "../../app/store/types";
+import { distinctNames } from "../../app/workspace/folderNames";
 import { useWorkspaceStore } from "../../app/workspaceStore";
 import type { EditorTab } from "./PaneTabs";
 
@@ -9,11 +10,11 @@ import type { EditorTab } from "./PaneTabs";
  *  external files. A tab names its folder only where there are several. */
 export function openTabs(state: Pick<WorkspaceState, "folderIds" | "workspaces">): EditorTab[] {
   const isAlone = state.folderIds.length < 2;
-  const inFolders = state.folderIds.flatMap((folderId) => {
-    const folder = state.workspaces.find((workspace) => workspace.id === folderId);
-    const folderName = isAlone ? undefined : folder?.name;
-    return (folder?.openFilePaths ?? []).map((path) => ({ path, folderId, folderName }));
-  });
+  const folders = state.folderIds.flatMap((folderId) => state.workspaces.filter((workspace) => workspace.id === folderId));
+  const names = distinctNames(folders);
+  const inFolders = folders.flatMap((folder, at) =>
+    folder.openFilePaths.map((path) => ({ path, folderId: folder.id, folderName: isAlone ? undefined : names[at] })),
+  );
   const loose = selectLooseWorkspace(state);
   return [...inFolders, ...(loose?.openFilePaths ?? []).map((path) => ({ path, folderId: loose!.id }))];
 }

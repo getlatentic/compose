@@ -2,6 +2,7 @@ import { useMemo, useCallback, useRef, useEffect, memo, type CSSProperties, type
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { removeFolderFromWindow } from "../../lib/ipc/workspaceClient";
 import { errorMessage } from "../../app/store/internals";
+import { distinctNames } from "../../app/workspace/folderNames";
 import { basename } from "../../lib/workspace/displayPath";
 import { showErrorToast } from "../toast/toastStore";
 import { placeKey, rowKey, treeRows, type ShownFolder, type TreeRow } from "./shownRows";
@@ -97,13 +98,14 @@ function FileTreeInner({
     return <EmptyTree folder={shown[0]} />;
   }
 
+  const names = distinctNames(shown);
   const drawRow = (row: TreeRow) => {
-    const { id, name, path } = row.folder;
+    const { id, path } = row.folder;
     if (row.kind === "name") {
       return (
         <FolderNameRow
           folderId={id}
-          name={name}
+          name={names[shown.indexOf(row.folder)]}
           path={path}
           open={!folded.has(id)}
           onToggle={toggleFolded}

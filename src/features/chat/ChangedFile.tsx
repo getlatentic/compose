@@ -1,9 +1,10 @@
 import { useCallback } from "react";
 
+import { useWorkspaceStore } from "../../app/workspaceStore";
 import { useFolderNames } from "../workspace/useFolderNames";
 
-/** The file a change is to, by its folder too where the window shows several.
- *  A click opens it. */
+/** The file a change is to, by its folder too unless the window shows that one
+ *  alone. A click opens it. */
 export function ChangedFile({
   className,
   filePath,
@@ -19,7 +20,9 @@ export function ChangedFile({
   workspaceId?: string;
 }) {
   const folders = useFolderNames();
-  const folder = folders.length > 1 ? folders.find(({ id }) => id === workspaceId)?.name : undefined;
+  const isAlone = folders.length === 1 && folders[0].id === workspaceId;
+  const taken = useWorkspaceStore((state) => state.workspaces.find(({ id }) => id === workspaceId)?.name);
+  const folder = isAlone ? undefined : (folders.find(({ id }) => id === workspaceId)?.name ?? taken);
   const open = useCallback(() => onOpen(filePath, workspaceId), [onOpen, filePath, workspaceId]);
   const label = name ?? filePath;
   return (

@@ -42,8 +42,10 @@ function runFolders(window: { folderIds: readonly string[]; workspaces: readonly
 function freeName(name: string, taken: Set<string>): string {
   const plain = name.replace(/[/\\:]/g, "-").trim().replace(/^\.+/, "") || "Folder";
   let free = plain;
-  for (let n = 2; taken.has(free.toLowerCase()); n += 1) free = `${plain} ${n}`;
-  taken.add(free.toLowerCase());
+  // A Mac disk holds "Notes" and "notes" as one, and "é" however it is written.
+  const onDisk = (each: string) => each.normalize("NFC").toLowerCase();
+  for (let n = 2; taken.has(onDisk(free)); n += 1) free = `${plain} ${n}`;
+  taken.add(onDisk(free));
   return free;
 }
 

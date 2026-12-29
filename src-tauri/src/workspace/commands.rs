@@ -1,6 +1,7 @@
 //! What a window asks of the folders the user has. Each window shows folders of
 //! its own, which its list has as the shown ones.
 
+use std::path::{Path, PathBuf};
 use tauri::{Manager, Runtime, State, WebviewWindow};
 
 use super::{WindowFolders, WorkspaceList, WorkspaceRegistry};
@@ -18,12 +19,19 @@ pub fn workspace_add<R: Runtime>(
 }
 
 /// Adds the folder to the list, unless it is there, and to those this window shows.
+/// Not one inside another there, or around it: a window would show each of its
+/// notes twice, with comments and versions of their own.
 #[tauri::command(async)]
 pub fn window_add_folder<R: Runtime>(
     path: String,
     window: WebviewWindow<R>,
     registry: State<'_, WorkspaceRegistry>,
+    windows: State<'_, MainWindows>,
 ) -> Result<WorkspaceList, String> {
+    if let Some(shown) = windows.folders_of(window.label()) {
+        let roots: Vec<PathBuf> = shown.shown().iter().filter_map(|id| registry.workspace_root(id).ok()).collect();
+        refuse_overlap(Path::new(&path), &roots)?;
+    }
     let list = registry.add(path)?;
     Ok(go_to_active(&window, list, WindowFolders::add))
 }
@@ -86,6 +94,21 @@ pub fn workspace_switch<R: Runtime>(
     Ok(go_to_active(&window, list, WindowFolders::switch_to))
 }
 
+fn refuse_overlap(path: &Path, shown: &[PathBuf]) -> Result<(), String> {
+    let whole = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_owned());
+    let name = |path: &Path| path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let path = whole(path);
+    for root in shown.iter().map(|root| whole(root)).filter(|root| root != &path) {
+        if path.starts_with(&root) {
+            return Err(format!("“{}” is inside “{}”, which this window shows already.", name(&path), name(&root)));
+        }
+        if root.starts_with(&path) {
+            return Err(format!("“{}” has “{}” in it, which this window shows already.", name(&path), name(&root)));
+        }
+    }
+    Ok(())
+}
+
 /// `window` shows the active folder of `list`, as `go` has it among the others.
 fn go_to_active<R: Runtime>(
     window: &WebviewWindow<R>,
@@ -100,4 +123,22 @@ fn go_to_active<R: Runtime>(
     }
     tell_others(window, News::Folders);
     list_for(window, list)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_in_or_around_a_shown_one_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let [notes, inner, beside] = ["Notes", "Notes/Reading", "Notes 2"].map(|name| dir.path().join(name));
+        for folder in [&inner, &beside] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        assert!(refuse_overlap(&inner, std::slice::from_ref(&notes)).unwrap_err().contains("“Reading” is inside “Notes”"));
+        assert!(refuse_overlap(&notes, &[beside.clone(), inner]).unwrap_err().contains("has “Reading” in it"));
+        assert_eq!(refuse_overlap(&beside, std::slice::from_ref(&notes)), Ok(()));
+        assert_eq!(refuse_overlap(&notes, std::slice::from_ref(&notes)), Ok(()), "the same one is only shown");
+    }
 }
