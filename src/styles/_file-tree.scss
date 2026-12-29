@@ -1,12 +1,12 @@
 // The sidebar's file tree (`features/file-tree/FileTree.tsx`) and the
 // "External files" group above it, which uses the same row geometry.
 //
-// A row is a disclosure slot, an icon and the name, 32px tall with a 2px gap.
+// A row is a disclosure slot, an icon and the name, 26px tall with a 2px gap at the default text size.
 // The note in hand is marked by its fill and weight, never an edge stripe.
 
-$row-height: 2rem;
+$row-height: 1.625rem;
 $indent: 1.375rem;
-$row-gap: 2px;
+$row-gap: 0.125rem;
 
 // Keeps its own strip beside the rows (the macOS overlay bar sat over their
 // trailing edge and took their clicks) but looks like the Mac's: a thin rounded
@@ -58,7 +58,7 @@ $row-gap: 2px;
 
 .file-row-wrapper {
   // The row's own height; the virtualizer's slot (`ROW_HEIGHT_REM` in
-  // FileTree.tsx) is 2px taller, which is the gap between rows.
+  // FileTree.tsx) is `$row-gap` taller.
   block-size: $row-height;
   border-radius: var(--radius-sm);
   transition:
@@ -145,7 +145,7 @@ $row-gap: 2px;
   align-items: center;
   inline-size: 100%;
   block-size: $row-height;
-  margin-block-end: 2px;
+  margin-block-end: $row-gap;
   border-radius: var(--radius-sm);
 }
 

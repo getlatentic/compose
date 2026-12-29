@@ -15,9 +15,9 @@ import { useTreeActions } from "./useTreeActions";
 import { useOpenFolders, useRevealRow, type Place } from "./useTreeExpansion";
 import { FolderNameRow, FolderRow, FileRow, type MoveHere } from "./TreeRows";
 
-/** A row's slot: `.file-row-wrapper`'s 2rem plus the 2px gap, in rem
+/** A row's slot: `.file-row-wrapper`'s height plus the gap after it
  * (`_file-tree.scss`). The virtualizer places rows by it without measuring each. */
-const ROW_HEIGHT_REM = 2.125;
+const ROW_HEIGHT_REM = 1.75;
 /** The space over the name of every folder but the first. */
 const FOLDER_GAP_REM = 0.625;
 
