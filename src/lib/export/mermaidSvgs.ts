@@ -1,6 +1,6 @@
 import { isMermaidFenceInfo, renderMermaidToSvg } from "@latentic/live-markdown";
 
-import { createMarkdownProcessor } from "../markdown/processor";
+import { fencesDrawn } from "../markdown/fencesDrawn";
 
 /**
  * Pre-render the document's mermaid diagrams to SVG for export.
@@ -12,8 +12,7 @@ import { createMarkdownProcessor } from "../markdown/processor";
  * fence that fails to render is simply absent from the map; the backend then
  * degrades it to its source, never a blank.
  *
- * Fences are discovered by PARSING the markdown (the app's single remark
- * pipeline), not by scanning lines — so closer length, indentation, and
+ * Fences are discovered by PARSING the markdown (`fencesDrawn`), not by scanning lines — so closer length, indentation, and
  * nesting follow the same CommonMark grammar the export's comrak side uses,
  * and the `{source → svg}` keys can't diverge from what the backend looks up.
  */
@@ -34,40 +33,9 @@ export async function collectMermaidSvgs(markdown: string): Promise<Record<strin
   return Object.fromEntries(svgs);
 }
 
-interface MdastCode {
-  type: string;
-  lang?: string | null;
-  meta?: string | null;
-  value: string;
-  position?: {
-    start: { line: number; column: number };
-    end: { line: number; column: number };
-  };
-}
-
-/** The trimmed sources of the document's diagram fences, de-duplicated (two
- *  identical diagrams render once). Matches the editor's discovery: a bare
- *  `mermaid` tag (any casing, no meta), top-level and unindented, and CLOSED —
- *  an unterminated fence is still being typed and renders as source. */
+/** The trimmed sources of the note's diagrams, each once: the fences the
+ *  editor draws, with a bare `mermaid` tag. */
 function extractMermaidSources(markdown: string): string[] {
-  const tree = createMarkdownProcessor().parse(markdown) as { children?: MdastCode[] };
-  const sources = new Set<string>();
-  for (const node of tree.children ?? []) {
-    if (node.type !== "code" || !node.position) continue;
-    if (node.position.start.column !== 1) continue;
-    const info = [node.lang, node.meta].filter(Boolean).join(" ");
-    if (!isMermaidFenceInfo(info)) continue;
-    if (!fenceIsClosed(node)) continue;
-    sources.add(node.value.trim());
-  }
-  return [...sources];
-}
-
-/** A closed fence spans its body plus the opener AND closer lines; an
- *  unterminated one ends on its last content line. */
-function fenceIsClosed(node: MdastCode): boolean {
-  if (!node.position) return false;
-  const spanned = node.position.end.line - node.position.start.line + 1;
-  const bodyLines = node.value === "" ? 0 : node.value.split("\n").length;
-  return spanned >= bodyLines + 2;
+  const diagrams = fencesDrawn(markdown).filter(({ info }) => isMermaidFenceInfo(info));
+  return [...new Set(diagrams.map(({ source }) => source.trim()))];
 }

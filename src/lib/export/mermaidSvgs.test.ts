@@ -58,13 +58,15 @@ describe("collectMermaidSvgs", () => {
     expect(Object.keys(svgs)).toEqual(["graph TD\n```\nmore"]);
   });
 
-  it("skips indented and container-nested fences, like the editor does", async () => {
+  it("takes the fences the editor draws: in a list item or a quote, not in code or behind a marker", async () => {
     editor.renderMermaidToSvg.mockResolvedValue({ ok: true, svg: "<svg/>" });
     const indented = "    ```mermaid\n    graph TD\n    ```";
     const listed = "- item\n\n  ```mermaid\n  graph LR\n  ```";
     expect(await collectMermaidSvgs(indented)).toEqual({});
-    expect(await collectMermaidSvgs(listed)).toEqual({});
+    expect(await collectMermaidSvgs("- ```mermaid\n  graph TD\n  ```")).toEqual({});
     expect(editor.renderMermaidToSvg).not.toHaveBeenCalled();
+    expect(await collectMermaidSvgs(listed)).toEqual({ "graph LR": "<svg/>" });
+    expect(await collectMermaidSvgs("> ```mermaid\n> graph BT\n> ```")).toEqual({ "graph BT": "<svg/>" });
   });
 
   it("skips a mermaid tag with trailing meta — the editor shows it as source", async () => {

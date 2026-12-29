@@ -19,6 +19,11 @@ describe("a form for a reader who cannot fill it in", () => {
     );
   });
 
+  it("stays in its list item or quote", () => {
+    expect(formsAsMarkdown("- a\n\n  ```form\n  B: c\n  D: e\n  ```\n- f")).toBe("- a\n\n  **B**\\\n  c\n\n  **D**\\\n  e\n- f");
+    expect(formsAsMarkdown("> ```form\n> B: c\n> D:\n> ```")).toBe("> **B**\\\n> c\n>\n> **D**");
+  });
+
   it("leaves everything else as it is", () => {
     const note = "The form below.\n\n```js\nform\n```\n\n````md\n" + FORM + "\n````\n";
     expect(formsAsMarkdown(note)).toBe(note);

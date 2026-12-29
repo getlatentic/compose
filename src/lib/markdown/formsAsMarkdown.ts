@@ -1,8 +1,6 @@
 import { type Question, readForm } from "@latentic/live-markdown";
-import remarkParse from "remark-parse";
-import { unified } from "unified";
 
-const parser = unified().use(remarkParse);
+import { fencesDrawn } from "./fencesDrawn";
 
 /** `text` with every sign written so that Markdown leaves it as it is. */
 const plain = (text: string): string => text.trim().replace(/[!-/:-@[-`{-~]/g, "\\$&");
@@ -23,12 +21,11 @@ export function formsAsMarkdown(markdown: string): string {
   if (!/form/i.test(markdown)) return markdown;
   const pieces: string[] = [];
   let copied = 0;
-  for (const node of parser.parse(markdown).children) {
-    const { start, end } = node.position ?? {};
-    if (node.type !== "code" || start?.offset === undefined || end?.offset === undefined) continue;
-    if (!/^form$/i.test(node.lang ?? "") || node.meta || start.column !== 1) continue;
-    pieces.push(markdown.slice(copied, start.offset), readForm(node.value).map(({ question }) => questionAsMarkdown(question)).join("\n\n"));
-    copied = end.offset;
+  for (const { info, source, prefix, start, end } of fencesDrawn(markdown)) {
+    if (!/^form$/i.test(info)) continue;
+    const written = readForm(source).map(({ question }) => questionAsMarkdown(question)).join("\n\n");
+    pieces.push(markdown.slice(copied, start), written.split("\n").map((line, at) => (at === 0 ? line : (prefix + line).trimEnd())).join("\n"));
+    copied = end;
   }
   return pieces.join("") + markdown.slice(copied);
 }
