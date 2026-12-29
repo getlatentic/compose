@@ -1,5 +1,5 @@
 import { StateEffect, StateField, type EditorState, type Transaction } from "@codemirror/state";
-import { treeAt } from "@latentic/live-markdown";
+import { isProse } from "@latentic/live-markdown";
 
 import { insertItemsFor, type InsertItem } from "./insertItems";
 
@@ -12,17 +12,9 @@ export interface SlashQuery {
 }
 
 const WORD = /^\/([a-z]*)$/i;
-const CODE = /^(?:FencedCode|CodeBlock|CodeText)$/;
 
 export const moveInSlash = StateEffect.define<number>();
 export const closeSlash = StateEffect.define<null>();
-
-function isInCode(state: EditorState, pos: number): boolean {
-  for (let node: ReturnType<ReturnType<typeof treeAt>["resolveInner"]> | null = treeAt(state, pos).resolveInner(pos, -1); node; node = node.parent) {
-    if (CODE.test(node.name)) return true;
-  }
-  return false;
-}
 
 /** What the line of the caret asks for; null for a line that is no `/word`. */
 function queryAt(state: EditorState, index: number): SlashQuery | null {
@@ -39,7 +31,7 @@ function opened(tr: Transaction): SlashQuery | null {
   const { state } = tr;
   const query = queryAt(state, 0);
   const isJustTyped = query !== null && state.selection.main.head === query.from + 1;
-  return isJustTyped && !isInCode(state, query.from) ? query : null;
+  return isJustTyped && isProse(state, query.from) ? query : null;
 }
 
 /** Open from the `/` until the caret leaves the word, or no item has it. */

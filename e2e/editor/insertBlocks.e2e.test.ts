@@ -70,6 +70,7 @@ describe("the + in the toolbar", () => {
   it.each([
     ["Table", "Hello\n\n| Header | Header |\n| --- | --- |\n| Cell | Cell |"],
     ["Divider", "Hello\n\n---"],
+    ["Code", "Hello\n\n```\n\n```"],
     ["Diagram", "Hello\n\n```mermaid\nflowchart TD\n  Start --> End\n```"],
   ])("puts a %s under the text, which one undo takes back", async (name, after) => {
     const app = await open("Hello");
@@ -109,12 +110,39 @@ describe("a / on an empty line", () => {
   it.each([
     ["in a sentence", "one", "/two", "one/two"],
     ["in code", "```\n", "/", "```\n/"],
+    ["in code behind spaces", "a\n\n    b\n    ", "/", "a\n\n    b\n    /"],
     ["for a word it does not have", "a\n\n", "/usr", "a\n\n/usr"],
   ])("stays text %s", async (_where, note, typed, after) => {
     const app = await open(note);
     await app.page.keyboard.type(typed);
     expect(await slash(app).isVisible()).toBe(false);
     expect(await diskAfterSave(app, "Doc.md")).toBe(after);
+  });
+
+  it("tells a screen reader which item is chosen", async () => {
+    const app = await open("a\n\n");
+    await app.page.keyboard.type("/");
+    await slash(app).waitFor();
+    await app.page.keyboard.press("ArrowDown");
+    const said = await editor(app.page).getAttribute("aria-activedescendant");
+    await expect.poll(() => app.page.locator(`#${said}`).getAttribute("aria-selected")).toBe("true");
+    await app.page.keyboard.press("Escape");
+    await expect.poll(() => editor(app.page).getAttribute("aria-activedescendant")).toBeNull();
+  });
+
+  it("goes with its line when the note scrolls", async () => {
+    const app = await open(`${"line\n\n".repeat(80)}`);
+    await app.page.keyboard.press("Meta+ArrowDown");
+    await app.page.keyboard.type("/");
+    await slash(app).waitFor();
+    const top = async () => (await slash(app).boundingBox())!.y;
+    const before = await top();
+    await app.page.locator(".cm-scroller").evaluate((scroller) => {
+      let box: Element | null = scroller;
+      while (box && box.scrollHeight <= box.clientHeight + 1) box = box.parentElement;
+      box!.scrollTop -= 60;
+    });
+    await expect.poll(async () => Math.round(Math.abs((await top()) - before))).toBeGreaterThan(30);
   });
 
   it("stays text after Escape, and Enter is a new line again", async () => {

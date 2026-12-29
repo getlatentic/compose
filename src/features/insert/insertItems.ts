@@ -22,7 +22,7 @@ const SYMBOL: InsertItem = { key: "symbol", label: "Symbol", hint: "/symbol", wo
 const FORM: InsertItem = { key: "form", label: "Form", hint: "/form", words: ["questions", "template", "input", "fields", "textarea"], Icon: ClipboardList, run: (view) => void blockCommands.insertForm(view) };
 const DIAGRAM: InsertItem = { key: "diagram", label: "Diagram", hint: "/diagram", words: ["mermaid", "flowchart", "chart"], Icon: Workflow, run: command(blockCommands.insertDiagram) };
 const TABLE: InsertItem = { key: "table", label: "Table", hint: "/table", words: ["grid", "rows"], Icon: Table, run: command(blockCommands.insertTable) };
-const CODE: InsertItem = { key: "code", label: "Code", hint: "/code", words: ["snippet"], Icon: Braces, run: command(blockCommands.toggleCodeBlock) };
+const CODE: InsertItem = { key: "code", label: "Code", hint: "/code", words: ["snippet"], Icon: Braces, run: command(blockCommands.insertCodeBlock) };
 const DIVIDER: InsertItem = { key: "divider", label: "Divider", hint: "/divider", words: ["line", "rule"], Icon: Minus, run: command(blockCommands.insertDivider) };
 
 /** What can be put in a note, in the groups the menus show. */

@@ -4,7 +4,7 @@ import { EditorView, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 import type { InsertItem } from "./insertItems";
 import { slashMenuStoreOf } from "./slashMenuPlace";
 import { closeSlash, moveInSlash, slashQuery } from "./slashQuery";
-import { useSlashMenuStore } from "./slashMenuStore";
+import { SLASH_LIST_ID, slashRowId, useSlashMenuStore } from "./slashMenuStore";
 
 /** Takes the `/word` off the line and puts the item in its place. */
 export function takeSlashItem(view: EditorView, item: InsertItem): void {
@@ -44,7 +44,11 @@ function onKey(event: KeyboardEvent, view: EditorView): boolean {
 /** Shows the menu under the line while a `/word` is being typed. */
 const shownMenu = ViewPlugin.fromClass(
   class {
-    constructor(private readonly view: EditorView) {}
+    constructor(private readonly view: EditorView) {
+      view.scrollDOM.addEventListener("scroll", this.follow, { passive: true });
+      // A note that is shown again can have its menu still open.
+      this.follow();
+    }
 
     update(update: ViewUpdate): void {
       const query = update.state.field(slashQuery);
@@ -55,15 +59,27 @@ const shownMenu = ViewPlugin.fromClass(
       this.view.requestMeasure({ key: this, read: slashMenuStoreOf, write: (open) => useSlashMenuStore.setState({ open }) });
     };
 
+    private readonly follow = (): void => {
+      if (this.view.state.field(slashQuery, false)) this.show();
+    };
+
     destroy(): void {
+      this.view.scrollDOM.removeEventListener("scroll", this.follow);
       if (useSlashMenuStore.getState().open?.view === this.view) useSlashMenuStore.setState({ open: null });
     }
   },
 );
 
+/** The caret stays in the note, so the note says which row is chosen. */
+const saidChoice = EditorView.contentAttributes.compute([slashQuery], (state): Record<string, string> => {
+  const query = state.field(slashQuery);
+  return query ? { "aria-controls": SLASH_LIST_ID, "aria-activedescendant": slashRowId(query.items[query.index]) } : {};
+});
+
 export const slashMenu: Extension = [
   slashQuery,
   shownMenu,
+  saidChoice,
   // In front of the editor's own Enter, Tab and arrows.
   Prec.highest(
     EditorView.domEventHandlers({

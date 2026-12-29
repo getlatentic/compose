@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { IconMenuRowContent } from "../shared/IconMenu";
 import type { InsertItem } from "./insertItems";
 import { chooseSlashItem, takeSlashItem } from "./slashMenuKeys";
-import { useSlashMenuStore, type OpenSlashMenu } from "./slashMenuStore";
+import { SLASH_LIST_ID, slashRowId, useSlashMenuStore, type OpenSlashMenu } from "./slashMenuStore";
 import { usePlaceByLine } from "./usePlaceByLine";
 
 /** The menu under a line with a `/word` on it. The caret stays in the note,
@@ -22,7 +22,7 @@ function SlashMenuList({ menu }: { readonly menu: OpenSlashMenu }) {
   const pick = useCallback((item: InsertItem) => takeSlashItem(view, item), [view]);
   const choose = useCallback((item: InsertItem) => chooseSlashItem(view, item), [view]);
   return (
-    <ul ref={ref} className="new-menu__panel slash-menu" role="listbox" aria-label="Insert" onMouseDown={keepCaret}>
+    <ul ref={ref} id={SLASH_LIST_ID} className="new-menu__panel slash-menu" role="listbox" aria-label="Insert" onMouseDown={keepCaret}>
       {items.map((item, at) => (
         <SlashMenuRow key={item.key} item={item} isChosen={at === index} onChoose={choose} onPick={pick} />
       ))}
@@ -47,7 +47,7 @@ function SlashMenuRow({ item, isChosen, onChoose, onPick }: SlashMenuRowProps) {
     if (isChosen) ref.current?.scrollIntoView?.({ block: "nearest" });
   }, [isChosen]);
   return (
-    <li ref={ref} role="option" aria-selected={isChosen} className={`new-menu__item${isChosen ? " new-menu__item--chosen" : ""}`} onClick={click} onPointerMove={point}>
+    <li ref={ref} id={slashRowId(item)} role="option" aria-selected={isChosen} className={`new-menu__item${isChosen ? " new-menu__item--chosen" : ""}`} onClick={click} onPointerMove={point}>
       <IconMenuRowContent item={item} />
     </li>
   );
