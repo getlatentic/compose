@@ -10,6 +10,7 @@ import { openPathFromOs, useExternalFileOpen } from "../features/workspace/useEx
 import { useServiceNewNote } from "../features/workspace/useServiceNewNote";
 import { useShareInbox } from "../features/workspace/useShareInbox";
 import { useNewItemActions } from "../features/workspace/useNewItemActions";
+import { leaveChatNotShown } from "./store/conversationsHelpers";
 import { useSaveOnExit } from "./useSaveOnExit";
 import { useSharedPrefs } from "./useSharedPrefs";
 import { useWindowNews } from "./useWindowNews";
@@ -86,6 +87,7 @@ export function MainApp() {
       return;
     }
     void loadActiveWorkspaceFiles();
+    return () => leaveChatNotShown(useWorkspaceStore.getState, activeWorkspaceId);
   }, [activeWorkspaceId, loadActiveWorkspaceFiles]);
 
   useEffect(() => {

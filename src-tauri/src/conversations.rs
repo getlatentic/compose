@@ -70,15 +70,22 @@ pub fn conversation_list(
     store.list_conversations(&workspace_id, include_archived)
 }
 
-/// The one used last that no other window has, passing over `but`.
+/// The one the window `had` when it last showed the folder, if it is free, else
+/// the one used last that no other window has, passing over `but`.
 #[tauri::command(async)]
 pub fn conversation_load_active<R: Runtime>(
     workspace_id: String,
     but: Option<String>,
+    had: Option<String>,
     window: WebviewWindow<R>,
     open: State<'_, OpenConversations>,
     store: State<'_, MetadataStore>,
 ) -> Result<Option<ConversationSnapshot>, String> {
+    if let Some(had) = had.filter(|had| open.take(window.label(), &workspace_id, had).is_ok()) {
+        if let Some(found) = store.read_conversation(&workspace_id, &had)? {
+            return Ok(Some(found));
+        }
+    }
     loop {
         let mut taken = open.taken_by_others(window.label(), &workspace_id);
         taken.extend(but.clone());
@@ -124,7 +131,8 @@ pub fn conversation_read(
     store.read_conversation(&workspace_id, &conversation_id)
 }
 
-/// The window starts a new chat: another may open the one it had.
+/// The window starts a new chat, or shows another folder: another may open the
+/// one it had.
 #[tauri::command]
 pub fn conversation_leave<R: Runtime>(workspace_id: String, window: WebviewWindow<R>, open: State<'_, OpenConversations>) {
     open.leave(window.label(), &workspace_id);

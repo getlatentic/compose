@@ -1,3 +1,5 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import type { Page } from "playwright";
 import { describe, expect, it } from "vitest";
 import { modal, type ComposeApp, type LaunchOptions } from "../support/app";
@@ -145,6 +147,45 @@ describe("a conversation", () => {
     await app.closeWindow(second);
     expect(await load("main-3")).toEqual({ ok: null });
     expect(await load("main")).toMatchObject({ ok: { conversationId: "talk" } });
+  });
+
+  it("is free for another window once its own shows another folder", async () => {
+    const app = await launch({ files: { "Doc.md": "base\n" } });
+    const other = join(app.root, "Elsewhere");
+    await mkdir(other);
+    await writeFile(join(other, "There.md"), "there\n");
+    await app.bridge.mustCall("workspace_add", { path: other });
+    await app.bridge.mustCall("workspace_switch", { workspaceId: app.workspaceId });
+    const say = (messageId: string, content: string) => ({ messageId, role: "user", content, createdAt: 0 });
+    const first = say("m1", "Is this the first draft?");
+    const talk = { workspaceId: app.workspaceId, conversationId: "talk", contextFiles: [] };
+    await app.bridge.mustCall("conversation_save", { ...talk, messages: [first] });
+    await app.page.reload();
+    const said = (text: string) => app.page.getByText(text, { exact: true }).count();
+    await expect.poll(() => said(first.content)).toBeGreaterThan(0);
+
+    const show = async (from: string, to: string) => {
+      await app.page.getByRole("button", { name: from, exact: true }).click();
+      await app.page.getByRole("menuitem", { name: new RegExp(`^${to}`) }).first().click();
+    };
+    await show("workspace", "Elsewhere");
+    await expect.poll(() => editor(app.page).innerText()).toContain("there");
+    const load = (window: string) => app.bridge.call("conversation_load", { workspaceId: app.workspaceId, conversationId: "talk" }, window);
+    await expect.poll(() => load("main-2")).toMatchObject({ ok: { conversationId: "talk" } });
+
+    // The other window goes on with it, then lets go: it is here again, as it now is.
+    const second = say("m2", "And the second?");
+    expect(await app.bridge.call("conversation_save", { ...talk, messages: [first, second] }, "main-2")).toEqual({ ok: null });
+    await app.bridge.call("conversation_leave", { workspaceId: app.workspaceId }, "main-2");
+    await show("Elsewhere", "workspace");
+    await expect.poll(() => said(second.content)).toBeGreaterThan(0);
+
+    // Held there on the way back, it is not shown in both.
+    await show("workspace", "Elsewhere");
+    await expect.poll(() => load("main-2")).toMatchObject({ ok: { conversationId: "talk" } });
+    await show("Elsewhere", "workspace");
+    await expect.poll(() => editor(app.page).innerText()).toContain("base");
+    await expect.poll(() => app.page.locator(".chat-panel").getByText(first.content).count()).toBe(0);
   });
 });
 

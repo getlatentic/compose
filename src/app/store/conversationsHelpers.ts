@@ -1,4 +1,4 @@
-import { loadActiveConversation, type ConversationSummary } from "../../lib/ipc/conversationsClient";
+import { leaveConversation, loadActiveConversation, type ConversationSnapshot, type ConversationSummary } from "../../lib/ipc/conversationsClient";
 import { hydrateChatThread } from "../workspace/chatPersistence";
 import { resetChatThread } from "../workspace/chatRun";
 import type { WorkspaceChatThread } from "../workspace/types";
@@ -37,6 +37,32 @@ export function isChatEmpty(thread: WorkspaceChatThread | undefined): boolean {
   return !thread || (!thread.conversationId && thread.messages.length === 0 && !isChatRunning(thread));
 }
 
+/** Lets another window open the chat of a folder this one no longer shows. One
+ *  with a reply under way stays until it ends. */
+export function leaveChatNotShown(get: WorkspaceStoreGet, workspaceId: string): void {
+  const { activeWorkspaceId, workspaces } = get();
+  const thread = workspaces.find((item) => item.id === workspaceId)?.chatThread;
+  if (activeWorkspaceId === workspaceId || !thread || isChatRunning(thread)) return;
+  void leaveConversation(workspaceId).catch(() => undefined);
+}
+
+/** Whether a folder's chat is read as the folder is shown. A reply under way is
+ *  only here, and so is what was said in a chat not stored yet. */
+export function isChatRead(thread: WorkspaceChatThread | undefined): boolean {
+  return isChatEmpty(thread) || Boolean(thread?.conversationId && !isChatRunning(thread));
+}
+
+/** The folder's chat, with what was `found` for it as the folder was shown:
+ *  none when another window has the one it had. */
+export function chatFound(thread: WorkspaceChatThread, found: ConversationSnapshot | null): WorkspaceChatThread {
+  if (!isChatRead(thread)) return thread;
+  if (!found) return thread.conversationId ? { ...resetChatThread(thread), conversationId: null } : thread;
+  const isSame =
+    thread.conversationId === found.conversationId &&
+    thread.messages.map(({ id }) => id).join() === found.messages.map(({ messageId }) => messageId).join();
+  return isSame ? thread : hydrateChatThread(thread, found);
+}
+
 /**
  * The open conversation left the list (archived or deleted): open the one used
  * last that no other window has, or a fresh empty chat when there is none.
@@ -53,7 +79,7 @@ export async function openNextConversationOrReset(
     return thread?.conversationId === leftId && !isChatRunning(thread);
   };
   if (!isStillThere()) return;
-  const next = await loadActiveConversation(workspaceId, leftId).catch(() => null);
+  const next = await loadActiveConversation(workspaceId, { but: leftId }).catch(() => null);
   if (!isStillThere()) return;
   set((state) => ({
     workspaces: updateWorkspace(state.workspaces, workspaceId, (item) => ({

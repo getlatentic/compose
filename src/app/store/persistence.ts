@@ -4,6 +4,7 @@ import { saveWorkspaceTabs } from "../../lib/ipc/workspaceClient";
 import { chatThreadContextFileLabels } from "../workspace/chatContext";
 import { serializeChatMessages } from "../workspace/chatPersistence";
 import type { Workspace } from "../workspace/types";
+import { leaveChatNotShown } from "./conversationsHelpers";
 import { errorMessage } from "./internals";
 import { showErrorToast } from "../../features/toast/toastStore";
 import type { WorkspaceStoreGet } from "./types";
@@ -54,6 +55,7 @@ export async function persistConversation(
       await saveConversation(workspaceId, conversationId, messages, contextFiles);
       if (options?.refreshList !== false) {
         void get().loadConversations(workspaceId);
+        leaveChatNotShown(get, workspaceId);
       }
       return;
     } catch (error) {

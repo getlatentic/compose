@@ -78,18 +78,20 @@ export async function listConversations(
 }
 
 /** The most-recently-opened non-archived non-deleted conversation that no other
- * window has open, restored on workspace load. Not the one with id `but`. */
+ * window has open, restored on workspace load. Not the one with id `but`. The
+ * one the window `had` comes before it, unless another window has that now. */
 export async function loadActiveConversation(
   workspaceId: string,
-  but?: string,
+  { but, had }: { but?: string; had?: string } = {},
 ): Promise<ConversationSnapshot | null> {
   if (!isTauriRuntime()) {
     return fallbackLoadActive(workspaceId, but);
   }
-  return invoke<ConversationSnapshot | null>("conversation_load_active", { workspaceId, but: but ?? null });
+  return invoke<ConversationSnapshot | null>("conversation_load_active", { workspaceId, but: but ?? null, had: had ?? null });
 }
 
-/** The window starts a new chat: another window may open the one it had. */
+/** The window starts a new chat, or shows another folder: another window may
+ * open the one it had. */
 export async function leaveConversation(workspaceId: string): Promise<void> {
   if (isTauriRuntime()) {
     await invoke<void>("conversation_leave", { workspaceId });

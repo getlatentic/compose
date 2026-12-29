@@ -1,7 +1,6 @@
 import type { WorkspaceState, WorkspaceStoreGet, WorkspaceStoreSet } from "./types";
 import { LOOSE_WORKSPACE_ID, createLooseWorkspace, createWorkspaceFromPath, hydrateWorkspaceRecords, realWorkspaces } from "../workspace/workspaces";
 import { applyFileSnapshot, applyScanResult } from "../workspace/files";
-import { hydrateChatThread } from "../workspace/chatPersistence";
 import { openWorkspaceFile } from "../workspace/tabs";
 import type { WorkspaceListResult } from "../workspace/types";
 import { loadBufferIfMissing } from "./bufferLoader";
@@ -13,7 +12,7 @@ import {
   switchWorkspace as switchWorkspaceIpc,
 } from "../../lib/ipc/workspaceClient";
 import { readComments } from "./commentSaves";
-import { isChatEmpty } from "./conversationsHelpers";
+import { chatFound, isChatRead } from "./conversationsHelpers";
 import {
   persistTabs,
 } from "./persistence";
@@ -164,7 +163,7 @@ export const createLifecycleSlice = (
     // open its note CONCURRENTLY with the scan/comments/conversation so the
     // editor paints in one round-trip, not a second sequential read. A fresh
     // folder has no active file yet; its note is opened after the scan.
-    const isChatOpen = !isChatEmpty(get().activeWorkspace()?.chatThread);
+    const chat = get().activeWorkspace()?.chatThread;
     const knownActiveFile = get().activeWorkspace()?.activeFilePath || "";
     try {
       // Independent IPC calls, run concurrently rather than awaited in series —
@@ -175,7 +174,9 @@ export const createLifecycleSlice = (
         // Active conversation (most-recently-OPENED, non-archived) so the chat
         // survives reload. Best-effort — a failure mustn't block the scan.
         // A chat this window has going already stays.
-        isChatOpen ? null : loadActiveConversation(workspaceId).catch(() => null),
+        isChatRead(chat)
+          ? loadActiveConversation(workspaceId, { had: chat?.conversationId ?? undefined }).catch(() => undefined)
+          : undefined,
         loadBufferIfMissing(set, get, workspaceId, knownActiveFile),
         // Guarded so only the SCAN owns the catch below — a comments hiccup must
         // not read as "couldn't read your vault" or enter the scan retry.
@@ -203,12 +204,10 @@ export const createLifecycleSlice = (
                   ).relativePath,
                 )
               : scanned;
-          return conversation && isChatEmpty(withActiveFile.chatThread)
-            ? {
-                ...withActiveFile,
-                chatThread: hydrateChatThread(withActiveFile.chatThread, conversation),
-              }
-            : withActiveFile;
+          // What was said since it was read is newer than what was read.
+          return conversation === undefined || withActiveFile.chatThread.messages !== chat?.messages
+            ? withActiveFile
+            : { ...withActiveFile, chatThread: chatFound(withActiveFile.chatThread, conversation) };
         }),
       }));
       persistTabs(get().workspaces, workspaceId);
