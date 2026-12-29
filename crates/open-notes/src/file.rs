@@ -61,26 +61,37 @@ fn path_beside(note: &Path) -> io::Result<PathBuf> {
     Ok(note.with_file_name(beside))
 }
 
-/// Gives each of two files the other's name, in one step.
-#[cfg(target_os = "macos")]
+/// Gives each of two files the other's name, in one step where the drive can.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn swap(beside: &Path, note: &Path) -> io::Result<()> {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
 
     let from = CString::new(beside.as_os_str().as_bytes())?;
     let to = CString::new(note.as_os_str().as_bytes())?;
-    // SAFETY: both pointers are NUL-terminated strings that outlive the call.
-    if unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_SWAP) } == 0 {
+    if exchange(&from, &to) == 0 {
         return Ok(());
     }
     let error = io::Error::last_os_error();
     match error.raw_os_error() {
-        Some(libc::ENOTSUP | libc::EINVAL) => swap_in_steps(beside, note),
+        Some(libc::ENOTSUP | libc::EINVAL | libc::ENOSYS) => swap_in_steps(beside, note),
         _ => Err(error),
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "macos")]
+fn exchange(from: &std::ffi::CStr, to: &std::ffi::CStr) -> libc::c_int {
+    // SAFETY: both pointers are NUL-terminated strings that outlive the call.
+    unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_SWAP) }
+}
+
+#[cfg(target_os = "linux")]
+fn exchange(from: &std::ffi::CStr, to: &std::ffi::CStr) -> libc::c_int {
+    // SAFETY: both pointers are NUL-terminated strings that outlive the call.
+    unsafe { libc::renameat2(libc::AT_FDCWD, from.as_ptr(), libc::AT_FDCWD, to.as_ptr(), libc::RENAME_EXCHANGE) }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn swap(beside: &Path, note: &Path) -> io::Result<()> {
     swap_in_steps(beside, note)
 }

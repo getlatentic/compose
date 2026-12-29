@@ -1,6 +1,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -356,10 +357,15 @@ fn loses_nothing_when_both_write_at_once() {
     let path = desk.write("a.md", "mine\n\nkept\n\ntheirs\n");
     let opened = desk.open(&path);
     let overwritten = Mutex::new(Vec::new());
+    // It read the note while a save had taken its last mark out, and wrote on from there.
+    let has_missed_its_own = AtomicBool::new(false);
     std::thread::scope(|scope| {
         scope.spawn(|| {
             for mark in 0..150 {
                 let read = text(&path);
+                if (0..mark).any(|earlier| !read.contains(&format!("T{earlier}\n"))) {
+                    has_missed_its_own.store(true, Ordering::Relaxed);
+                }
                 let found = file::replace(&path, &format!("{read}T{mark}\n")).unwrap().unwrap();
                 let found = String::from_utf8(found).unwrap();
                 locked(&overwritten).extend((0..150).filter(|mark| {
@@ -376,9 +382,9 @@ fn loses_nothing_when_both_write_at_once() {
         }
     });
     desk.notes.file_changed(&path);
-    // What it wrote over was next to what is typed, so Compose may ask.
+    // Either way both changed the same place, so Compose may ask.
     if desk.notes.state(opened.note).unwrap().is_asking {
-        assert!(!locked(&overwritten).is_empty());
+        assert!(!locked(&overwritten).is_empty() || has_missed_its_own.load(Ordering::Relaxed));
         desk.notes.resolve(opened.note, Choice::Mine);
     }
     eventually(|| desk.notes.state(opened.note) == Some(NoteState::default()) && text(&path) == desk.notes.text(opened.note).unwrap());
