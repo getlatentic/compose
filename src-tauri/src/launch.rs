@@ -156,7 +156,7 @@ fn route_menu_events(app: &mut App) {
         }
         for id in menu::MENU_EVENT_IDS {
             if event.id() == id {
-                main_windows::emit_to_front(app, &format!("menu://{id}"));
+                main_window::emit_menu_choice(app, &format!("menu://{id}"));
                 return;
             }
         }

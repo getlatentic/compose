@@ -114,6 +114,16 @@ pub fn conversation_load<R: Runtime>(
     store.load_conversation(&workspace_id, &conversation_id)
 }
 
+/// Its text, for an export. No window opens it.
+#[tauri::command(async)]
+pub fn conversation_read(
+    workspace_id: String,
+    conversation_id: String,
+    store: State<'_, MetadataStore>,
+) -> Result<Option<ConversationSnapshot>, String> {
+    store.read_conversation(&workspace_id, &conversation_id)
+}
+
 /// The window starts a new chat: another may open the one it had.
 #[tauri::command]
 pub fn conversation_leave<R: Runtime>(workspace_id: String, window: WebviewWindow<R>, open: State<'_, OpenConversations>) {

@@ -64,6 +64,7 @@ bridge_commands![
     crate::workspace::commands::workspace_switch,
     crate::conversations::conversation_archive,
     crate::conversations::conversation_check_deletable,
+    crate::conversations::conversation_read,
     crate::conversations::conversation_delete,
     crate::conversations::conversation_duplicate,
     crate::conversations::conversation_leave,

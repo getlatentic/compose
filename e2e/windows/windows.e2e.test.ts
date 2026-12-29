@@ -136,6 +136,9 @@ describe("a conversation", () => {
     const load = (window: string) =>
       app.bridge.call("conversation_load", { workspaceId: app.workspaceId, conversationId: "talk" }, window);
     expect(await load("main-2")).toEqual({ ok: null });
+    // An export reads it, and takes it from no window.
+    expect(await app.bridge.call("conversation_read", { workspaceId: app.workspaceId, conversationId: "talk" }, "main-2")).toMatchObject({ ok: { conversationId: "talk" } });
+    expect(await load("main-2")).toEqual({ ok: null });
     const refused = { err: "This conversation is open in another window. Close it there first." };
     expect(await app.bridge.call("conversation_delete", { workspaceId: app.workspaceId, conversationId: "talk" }, "main-2")).toEqual(refused);
 

@@ -148,16 +148,21 @@ impl MetadataStore {
     ) -> Result<Option<ConversationSnapshot>, String> {
         validate_storage_id(workspace_id, "workspace id")?;
         validate_storage_id(conversation_id, "conversation id")?;
-        let now = now_ms();
-        let connection = self.vault_connection(workspace_id)?;
-        connection
+        self.vault_connection(workspace_id)?
             .execute(
                 "update conversations set last_opened_at = ?2
                  where conversation_id = ?1 and deleted_at is null",
-                params![conversation_id, now],
+                params![conversation_id, now_ms()],
             )
             .map_err(|error| format!("could not mark conversation opened: {error}"))?;
+        self.read_conversation(workspace_id, conversation_id)
+    }
 
+    /// The conversation as it is saved, whoever has it open.
+    pub fn read_conversation(&self, workspace_id: &str, conversation_id: &str) -> Result<Option<ConversationSnapshot>, String> {
+        validate_storage_id(workspace_id, "workspace id")?;
+        validate_storage_id(conversation_id, "conversation id")?;
+        let connection = self.vault_connection(workspace_id)?;
         let head = connection
             .query_row(
                 "select conversation_id, title, harness_id, context_files_json,

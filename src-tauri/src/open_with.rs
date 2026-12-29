@@ -34,6 +34,6 @@ impl PendingOpenUrls {
 }
 
 #[tauri::command]
-pub fn drain_pending_open_urls(state: tauri::State<'_, PendingOpenUrls>) -> Vec<String> {
-    state.drain()
+pub fn drain_pending_open_urls(window: tauri::WebviewWindow, pending: tauri::State<'_, PendingOpenUrls>) -> Vec<String> {
+    if main_windows::opens_from_outside(&window, OPEN_EVENT) { pending.drain() } else { Vec::new() }
 }

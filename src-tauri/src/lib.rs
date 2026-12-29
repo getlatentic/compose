@@ -143,6 +143,7 @@ pub fn run() {
             workspace::commands::workspace_switch,
             conversations::conversation_archive,
             conversations::conversation_check_deletable,
+            conversations::conversation_read,
             conversations::conversation_delete,
             conversations::conversation_duplicate,
             conversations::conversation_leave,

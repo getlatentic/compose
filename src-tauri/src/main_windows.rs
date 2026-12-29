@@ -110,6 +110,10 @@ impl MainWindows {
         self.open().last().map(|window| window.label.clone())
     }
 
+    pub fn is_front(&self, label: &str) -> bool {
+        self.front().as_deref() == Some(label)
+    }
+
     pub fn labels_from_the_front(&self) -> Vec<String> {
         self.open().iter().rev().map(|window| window.label.clone()).collect()
     }
@@ -146,11 +150,21 @@ pub fn tell<R: Runtime>(app: &AppHandle<R>, label: &str, news: &News) {
 }
 
 /// An event for the window the user is in.
-pub fn emit_to_front(app: &AppHandle, event: &str) {
+pub fn emit_to_front<R: Runtime>(app: &AppHandle<R>, event: &str) {
     let Some(label) = app.state::<MainWindows>().front() else { return };
     if let Err(error) = app.emit_to(label.as_str(), event, ()) {
         eprintln!("main windows: could not send {event} to {label}: {error}");
     }
+}
+
+/// Whether `window` is the one that opens what was handed to the app from outside.
+/// Another that asks first, as it starts, leaves it to the front one.
+pub fn opens_from_outside<R: Runtime>(window: &WebviewWindow<R>, event: &str) -> bool {
+    let is_front = window.state::<MainWindows>().is_front(window.label());
+    if !is_front {
+        emit_to_front(window.app_handle(), event);
+    }
+    is_front
 }
 
 /// Runs `work`, which moves the file or folder `from` to `to`, and lets the other
@@ -208,6 +222,14 @@ pub fn remember<R: Runtime>(app: &AppHandle<R>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_window_in_front_is_the_front_one() {
+        let windows = with_two();
+        assert!(windows.is_front("main-2") && !windows.is_front("main"));
+        windows.came_to_front("main");
+        assert!(windows.is_front("main") && !windows.is_front("main-2"));
+    }
 
     fn with_two() -> MainWindows {
         let windows = MainWindows::default();

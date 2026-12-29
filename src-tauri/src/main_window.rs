@@ -5,7 +5,7 @@
 //! Service. Closing the last one leaves Compose running, so the quick note's
 //! shortcuts keep working.
 
-use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, WebviewWindow, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewWindow, WebviewWindowBuilder};
 
 use crate::launch_window::{self, Place};
 use crate::main_windows::{self, MainWindows, FIRST_LABEL};
@@ -96,10 +96,23 @@ pub fn front(app: &AppHandle) -> Option<WebviewWindow> {
     app.state::<MainWindows>().labels_from_the_front().iter().find_map(|label| app.get_webview_window(label))
 }
 
-/// File → New Window: another on the folder of the front one.
+/// A choice in the menu goes to the window the user sees: a new one that is not
+/// drawn yet does not hear it.
+pub fn emit_menu_choice(app: &AppHandle, event: &str) {
+    let labels = app.state::<MainWindows>().labels_from_the_front();
+    let drawn = labels.iter().find(|label| app.get_webview_window(label).is_some() && launch_window::is_shown(label));
+    let Some(label) = drawn.or(labels.first()) else { return };
+    if let Err(error) = app.emit_to(label.as_str(), event, ()) {
+        eprintln!("main window: could not send {event} to {label}: {error}");
+    }
+}
+
+/// File → New Window: another on the folder of the front one. With none open, it
+/// is the first, and the last run's come with it.
 pub fn open_another(app: &AppHandle) {
     let windows = app.state::<MainWindows>();
-    let shown = windows.front().and_then(|label| windows.folder_of(&label));
+    let Some(front) = windows.front() else { return ensure(app) };
+    let shown = windows.folder_of(&front);
     let app = app.clone();
     // Off the main thread, as the folder may be a cold iCloud one.
     std::thread::spawn(move || open(&app, shown, Place::InFront));

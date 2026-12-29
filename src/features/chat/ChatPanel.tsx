@@ -17,7 +17,7 @@ import { reportExportResult } from "../../lib/export/documentExport";
 import { exportMarkdownFile } from "../../lib/export/markdownExport";
 import { showToast } from "../toast/toastStore";
 import { conversationToMarkdown } from "../../lib/export/conversationMarkdown";
-import { loadConversation } from "../../lib/ipc/conversationsClient";
+import { readConversation } from "../../lib/ipc/conversationsClient";
 import { useConfirm } from "../dialogs/ConfirmProvider";
 import { ChatMessageList } from "./ChatMessageList";
 import type { MessageRowCallbacks } from "./MessageRow";
@@ -242,7 +242,7 @@ function ChatPanelInner() {
     if (chatThread.conversationId === conversationId) {
       messages = chatThread.messages;
     } else {
-      const snapshot = await loadConversation(activeWorkspaceId, conversationId).catch(() => null);
+      const snapshot = await readConversation(activeWorkspaceId, conversationId).catch(() => null);
       if (!snapshot) {
         return;
       }

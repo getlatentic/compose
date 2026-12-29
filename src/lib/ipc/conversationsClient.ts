@@ -111,6 +111,12 @@ export async function loadConversation(
   });
 }
 
+/** The text of a conversation, for an export: it stays open where it is. */
+export async function readConversation(workspaceId: string, conversationId: string): Promise<ConversationSnapshot | null> {
+  if (!isTauriRuntime()) return fallbackLoadConversation(workspaceId, conversationId);
+  return invoke<ConversationSnapshot | null>("conversation_read", { workspaceId, conversationId });
+}
+
 export async function saveConversation(
   workspaceId: string,
   conversationId: string,

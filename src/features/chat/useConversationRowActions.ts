@@ -5,7 +5,7 @@ import { reportExportResult } from "../../lib/export/documentExport";
 import { exportMarkdownFile } from "../../lib/export/markdownExport";
 import { showToast } from "../toast/toastStore";
 import { conversationToMarkdown } from "../../lib/export/conversationMarkdown";
-import { loadConversation } from "../../lib/ipc/conversationsClient";
+import { readConversation } from "../../lib/ipc/conversationsClient";
 import type { ConversationSummary } from "../../lib/ipc/conversationsClient";
 import { useTextPrompt } from "../dialogs/TextPromptProvider";
 import { useConfirm } from "../dialogs/ConfirmProvider";
@@ -61,7 +61,7 @@ export function useConversationRowActions(): (
           if (!confirmed) {
             return;
           }
-          const snapshot = await loadConversation(
+          const snapshot = await readConversation(
             activeWorkspaceId,
             conversation.conversationId,
           ).catch(() => null);
