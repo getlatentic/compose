@@ -6,7 +6,7 @@ const names = (query: string) => insertItemsFor(query).map(({ key }) => key);
 
 describe("insertItemsFor", () => {
   it("has every item for no word", () => {
-    expect(names("")).toEqual(["formula", "symbol", "form", "diagram", "table", "code", "divider"]);
+    expect(names("")).toEqual(["formula", "symbol", "form", "diagram", "table", "code", "html", "divider"]);
   });
   it.each([
     ["ta", ["table"]],

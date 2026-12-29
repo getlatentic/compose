@@ -5,8 +5,8 @@ import { useEffect, useRef } from "react";
 export function FormulaPreview({ tex, ownLine }: { readonly tex: string; readonly ownLine: boolean }) {
   const isEmpty = tex.trim() === "";
   return (
-    <output className="formula-panel__preview" aria-label="Preview">
-      {isEmpty ? <span className="formula-panel__empty">Your formula shows here</span> : <Typeset tex={tex} ownLine={ownLine} />}
+    <output className="insert-panel__preview insert-panel__preview--centred" aria-label="Preview">
+      {isEmpty ? <span className="insert-panel__empty">Your formula shows here</span> : <Typeset tex={tex} ownLine={ownLine} />}
     </output>
   );
 }

@@ -2,6 +2,7 @@ import { useCallback, useLayoutEffect, useRef, useState, type ChangeEvent, type 
 
 import type { SegmentOption } from "../shared/SegmentedControl";
 import { closeFormulaPanel, insertFormula, type OpenFormulaPanel } from "./formulaPanelStore";
+import { NOTE_CHANGED } from "./insertMessages";
 import { withSymbol, type FormulaSymbol } from "./formulaSymbols";
 
 type Place = "line" | "text";
@@ -14,7 +15,7 @@ export const PLACES: readonly SegmentOption<Place>[] = [
 const CANNOT_GO_THERE = "This formula can’t go there. Check it for a $ sign, or try the other place.";
 
 /** What is typed in the formula panel, and what its keys and buttons do. */
-export function useFormulaForm({ kind, start, isChange }: OpenFormulaPanel) {
+export function useFormulaForm({ start, isChange }: OpenFormulaPanel) {
   const [tex, setTex] = useState(start.tex);
   const [place, choosePlace] = useState<Place>(start.ownLine ? "line" : "text");
   const [problem, setProblem] = useState<string | null>(null);
@@ -48,7 +49,8 @@ export function useFormulaForm({ kind, start, isChange }: OpenFormulaPanel) {
   const submit = useCallback(
     (event: FormEvent) => {
       event.preventDefault();
-      if (!insertFormula({ tex, ownLine: place === "line" })) setProblem(CANNOT_GO_THERE);
+      const refused = insertFormula({ tex, ownLine: place === "line" });
+      if (refused) setProblem(refused === "changed" ? NOTE_CHANGED : CANNOT_GO_THERE);
     },
     [place, tex],
   );
@@ -69,7 +71,7 @@ export function useFormulaForm({ kind, start, isChange }: OpenFormulaPanel) {
     [place],
   );
 
-  const title = kind === "symbol" ? "Symbol" : "Formula";
+  const title = start.kind === "symbol" ? "Symbol" : "Formula";
   const hint = `Written in LaTeX. ${place === "line" ? "⌘Return" : "Return"} to ${isChange ? "update" : "insert"}.`;
   return { title, hint, tex, place, problem, fieldRef, typed, setPlace, addSymbol, submit, pressed };
 }

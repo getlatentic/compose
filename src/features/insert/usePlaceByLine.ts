@@ -2,13 +2,17 @@ import { useLayoutEffect, useRef, type RefObject } from "react";
 
 import { placeByLine, type LineOnScreen } from "./placeByLine";
 
-/** Keeps a fixed box beside `line`, at each size the box or the window gets. */
-export function usePlaceByLine<Box extends HTMLElement>(line: LineOnScreen): RefObject<Box> {
+const NO_LINE: LineOnScreen = { left: 0, top: 0, bottom: 0 };
+
+/** Keeps a fixed box beside `line`, at each size the box or the window gets.
+ *  With no line the box stands where its styles put it. */
+export function usePlaceByLine<Box extends HTMLElement>(line: LineOnScreen | null): RefObject<Box> {
   const ref = useRef<Box>(null);
-  const { left, top, bottom } = line;
+  const isPlaced = line !== null;
+  const { left, top, bottom } = line ?? NO_LINE;
   useLayoutEffect(() => {
     const box = ref.current;
-    if (!box) return;
+    if (!box || !isPlaced) return;
     const place = () => {
       const at = placeByLine({ left, top, bottom }, { width: box.offsetWidth, height: box.offsetHeight }, { width: window.innerWidth, height: window.innerHeight });
       box.style.left = `${at.left}px`;
@@ -22,6 +26,6 @@ export function usePlaceByLine<Box extends HTMLElement>(line: LineOnScreen): Ref
       resized.disconnect();
       window.removeEventListener("resize", place);
     };
-  }, [left, top, bottom]);
+  }, [isPlaced, left, top, bottom]);
   return ref;
 }

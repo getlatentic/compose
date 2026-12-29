@@ -1,11 +1,11 @@
-import { formulaEditing, type MarkdownExtension } from "@latentic/live-markdown";
+import { formulaEditing, openHtmlFacet, type MarkdownExtension } from "@latentic/live-markdown";
 
-import { changeFormula, closedWithEditor } from "./formulaPanelStore";
-import { formulaPlace } from "./formulaPlace";
+import { changeFormula, formulaPanelExtension } from "./formulaPanelStore";
+import { changeHtml, htmlPanelExtension } from "./htmlPanelStore";
 import { slashMenu } from "./slashMenuKeys";
 
-/** What a note needs for the Insert menus and the formula panel. */
+/** What a note needs for the Insert menus and the panels they open. */
 export const insertExtensions: readonly MarkdownExtension[] = [
   formulaEditing(changeFormula),
-  { name: "@compose/insert", version: "0.1.0", description: "The / menu, and where the open formula goes.", extensions: [formulaPlace, closedWithEditor, slashMenu] },
+  { name: "@compose/insert", version: "0.1.0", description: "The / menu, and the panels a formula and HTML are written in.", extensions: [formulaPanelExtension, htmlPanelExtension, openHtmlFacet.of(changeHtml), slashMenu] },
 ];

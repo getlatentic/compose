@@ -17,6 +17,7 @@ import { registerShownEditor } from "./registerShownEditor";
 import { useDocumentComments } from "./useDocumentComments";
 import { useDocumentToolbar } from "./useDocumentToolbar";
 import { FormulaPanel } from "../insert/FormulaPanel";
+import { HtmlPanel } from "../insert/HtmlPanel";
 import { insertExtensions } from "../insert/insertExtension";
 import { SlashMenu } from "../insert/SlashMenu";
 import { useSaveImageBytes } from "./useSaveImageBytes";
@@ -68,6 +69,7 @@ export function MarkdownDocument({ note, fileActions, exportDialog, onChange }: 
       />
       <SlashMenu />
       <FormulaPanel />
+      <HtmlPanel />
       <ReviewMargin agentName={agentName} />
       {exportDialog}
       {tableComment.open ? (

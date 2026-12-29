@@ -1,9 +1,10 @@
 import type { EditorView } from "@codemirror/view";
 import { blockCommands } from "@latentic/live-markdown";
-import { Braces, ClipboardList, Minus, Omega, Sigma, Table, Workflow } from "lucide-react";
+import { Braces, ClipboardList, CodeXml, Minus, Omega, Sigma, Table, Workflow } from "lucide-react";
 
 import type { IconMenuItem } from "../shared/IconMenu";
 import { openFormulaPanel } from "./formulaPanelStore";
+import { openHtmlPanel } from "./htmlPanelStore";
 
 export interface InsertItem extends IconMenuItem {
   /** Other words a person may type for it after the `/`. */
@@ -23,12 +24,13 @@ const FORM: InsertItem = { key: "form", label: "Form", hint: "/form", words: ["q
 const DIAGRAM: InsertItem = { key: "diagram", label: "Diagram", hint: "/diagram", words: ["mermaid", "flowchart", "chart"], Icon: Workflow, run: command(blockCommands.insertDiagram) };
 const TABLE: InsertItem = { key: "table", label: "Table", hint: "/table", words: ["grid", "rows"], Icon: Table, run: command(blockCommands.insertTable) };
 const CODE: InsertItem = { key: "code", label: "Code", hint: "/code", words: ["snippet"], Icon: Braces, run: command(blockCommands.insertCodeBlock) };
+const HTML: InsertItem = { key: "html", label: "HTML", hint: "/html", words: ["web", "page"], Icon: CodeXml, run: openHtmlPanel };
 const DIVIDER: InsertItem = { key: "divider", label: "Divider", hint: "/divider", words: ["line", "rule"], Icon: Minus, run: command(blockCommands.insertDivider) };
 
 /** What can be put in a note, in the groups the menus show. */
 export const INSERT_GROUPS: readonly (readonly InsertItem[])[] = [
   [FORMULA, SYMBOL],
-  [FORM, DIAGRAM, TABLE, CODE, DIVIDER],
+  [FORM, DIAGRAM, TABLE, CODE, HTML, DIVIDER],
 ];
 
 /** The items whose name, or another word for them, starts with `query`. Those

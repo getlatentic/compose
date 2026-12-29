@@ -31,7 +31,7 @@ describe("the + in the toolbar", () => {
     await app.page.keyboard.press("ArrowRight");
     await app.page.keyboard.press("ArrowRight");
     await app.page.keyboard.type("n");
-    await panel(app).locator(".formula-panel__preview .katex-display").waitFor();
+    await panel(app).locator(".insert-panel__preview .katex-display").waitFor();
     await panel(app).getByRole("button", { name: "Insert", exact: true }).click();
     await expect.poll(() => panel(app).isVisible()).toBe(false);
     await editor(app.page).locator(".cm-math-block .katex").waitFor();
@@ -61,7 +61,7 @@ describe("the + in the toolbar", () => {
         await source(app).fill("x");
         await symbols.nth(i).click();
         await expect.poll(() => source(app).inputValue()).not.toBe("x");
-        await panel(app).locator(".formula-panel__preview .katex").waitFor();
+        await panel(app).locator(".insert-panel__preview .katex").waitFor();
       }
       expect(await panel(app).locator(".katex-error").count()).toBe(0);
     }
@@ -115,7 +115,7 @@ describe("a / on an empty line", () => {
   ])("stays text %s", async (_where, note, typed, after) => {
     const app = await open(note);
     await app.page.keyboard.type(typed);
-    expect(await slash(app).isVisible()).toBe(false);
+    await expect.poll(() => slash(app).isVisible()).toBe(false);
     expect(await diskAfterSave(app, "Doc.md")).toBe(after);
   });
 
