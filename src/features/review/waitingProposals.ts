@@ -6,7 +6,7 @@ import type { Workspace, WorkspaceDocumentSuggestion, WorkspaceRewriteSuggestion
 import { editorText } from "../../lib/editor/editorText";
 import type { SandboxFile } from "../../lib/ipc/harnessRunClient";
 import { fileReviewOf, rewriteRecord } from "./reviewRecord";
-import { liveEdits, type FileReview } from "./liveEdits";
+import { liveEdits, undecidedCount, type FileReview } from "./liveEdits";
 
 /**
  * The proposals of earlier runs still waiting for the writer, as the files a
@@ -20,10 +20,13 @@ export interface WaitingProposals {
 
 export const NO_WAITING_PROPOSALS: WaitingProposals = { files: [], suggestionIds: [] };
 
-/** `body` with every undecided edit of `review` taken, in the line endings it has. */
-function withEditsTaken(body: string, review: FileReview): string {
+/** `body` with every undecided edit of `review` taken, in the line endings it has,
+ *  or null where the writer has since rewritten what one of them changes. */
+function withEditsTaken(body: string, review: FileReview): string | null {
   const note = EditorState.create({ doc: body, extensions: keepLineEndings(body) });
-  const changes = liveEdits(review, note.doc.toString()).map(({ from, to, replacement }) => ({ from, to, insert: replacement }));
+  const edits = liveEdits(review, note.doc.toString());
+  if (edits.length < undecidedCount(review)) return null;
+  const changes = edits.map(({ from, to, replacement }) => ({ from, to, insert: replacement }));
   return fileText(note.update({ changes }).state);
 }
 
@@ -34,24 +37,36 @@ function hasDecisions(suggestion: WorkspaceRewriteSuggestion): boolean {
   return (suggestion.review?.kept.length ?? 0) + (suggestion.review?.dropped.length ?? 0) > 0;
 }
 
+/** The front matter of a note, which the edits of a review leave out. */
+function headOf(text: string): string {
+  return text.slice(0, text.length - parseFrontmatter(text).body.length);
+}
+
+/** The front matter for the sandbox, or null where the writer and the agent both
+ *  changed it. */
+function headWithEdits(live: string, { originalText, newText }: { originalText: string; newText: string }): string | null {
+  const [now, before, after] = [live, originalText, newText].map((text) => editorText(headOf(text)));
+  if (before === after || now === after) return headOf(live);
+  return now === before ? headOf(newText) : null;
+}
+
 /**
  * A rewrite as the sandbox should hold it: the note as it is now with every
  * still-undecided edit accepted. Accepted edits are already in the note and
  * rejected ones stay out. Untouched since the run, that is the proposal
- * itself. Once the writer has decided an edit, only the note's current text
- * can say what stays out; without it the proposal is not carried (`null`),
- * so a rejected edit is never offered again.
+ * itself. Null, to leave the proposal waiting by itself, where the note is gone
+ * or an edit has no place in it any more.
  */
 function rewriteContent(suggestion: WorkspaceRewriteSuggestion, live: string | undefined): string | null {
-  if (suggestion.originalText === null || suggestion.newText === null) return null;
-  const decided = hasDecisions(suggestion);
-  if (!decided && (live === undefined || editorText(live) === editorText(suggestion.originalText))) return suggestion.newText;
-  if (live === undefined) return null;
+  const { originalText, newText } = suggestion;
+  if (originalText === null || newText === null || live === undefined) return null;
+  if (!hasDecisions(suggestion) && editorText(live) === editorText(originalText)) return newText;
   const { body } = parseFrontmatter(live);
-  if (!live.endsWith(body)) return decided ? null : suggestion.newText;
   const review = fileReviewOf(rewriteRecord(suggestion), "");
-  if (!review) return null;
-  return live.slice(0, live.length - body.length) + withEditsTaken(body, review);
+  const head = headWithEdits(live, { originalText, newText });
+  if (!live.endsWith(body) || !review || head === null) return null;
+  const edited = withEditsTaken(body, review);
+  return edited === null ? null : head + edited;
 }
 
 /** A waiting proposal, and the folder its file is in. */
@@ -60,16 +75,22 @@ interface Waiting {
   readonly folder: Workspace;
 }
 
+/** Null for one that is not carried: the new run would start from a file that is
+ *  not the one the proposal was made for. */
 function sandboxFile({ suggestion, folder }: Waiting, notes: NoteTexts): SandboxFile | null {
   const file = { workspaceId: folder.id, relativePath: suggestion.filePath };
+  const live = folder.fileContents[file.relativePath]?.content ?? notes.get(fileKey({ workspaceId: folder.id, path: file.relativePath }));
   switch (suggestion.kind) {
-    case "create":
-      return suggestion.newText === null ? null : { ...file, content: suggestion.newText };
-    case "delete":
-      return { ...file, content: null };
+    case "create": {
+      const isTaken = live !== undefined || folder.files.some(({ relativePath }) => relativePath === file.relativePath);
+      return isTaken || suggestion.newText === null ? null : { ...file, content: suggestion.newText };
+    }
+    case "delete": {
+      const isSame = live !== undefined && suggestion.originalText !== null && editorText(live) === editorText(suggestion.originalText);
+      return isSame ? { ...file, content: null } : null;
+    }
     case "rewrite": {
-      const key = fileKey({ workspaceId: folder.id, path: suggestion.filePath });
-      const content = rewriteContent(suggestion, folder.fileContents[suggestion.filePath]?.content ?? notes.get(key));
+      const content = rewriteContent(suggestion, live);
       return content === null ? null : { ...file, content };
     }
     default:
@@ -91,15 +112,14 @@ function newestWaiting(chat: Workspace, folders: readonly Workspace[]): Waiting[
 }
 
 /**
- * The notes whose text {@link waitingProposals} needs and no open tab holds:
- * a decided rewrite of a note whose tab was closed. The caller reads them
- * from disk and passes them in.
+ * The notes whose text {@link waitingProposals} needs and no open tab holds. The
+ * caller reads them from disk and passes them in.
  */
 export function notesToRead(chat: Workspace, folders: readonly Workspace[] = [chat]): ChatFile[] {
   return newestWaiting(chat, folders)
     .filter(({ suggestion, folder }) => {
-      const isDecided = suggestion.kind === "rewrite" && hasDecisions(suggestion);
-      return isDecided && folder.fileContents[suggestion.filePath] === undefined;
+      const hasText = suggestion.kind === "create" ? suggestion.newText !== null : suggestion.originalText !== null;
+      return hasText && folder.fileContents[suggestion.filePath] === undefined;
     })
     .map(({ suggestion, folder }) => ({ workspaceId: folder.id, path: suggestion.filePath }));
 }

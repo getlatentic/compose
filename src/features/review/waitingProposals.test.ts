@@ -39,7 +39,7 @@ describe("waitingProposals", () => {
   it("carries a new file, and a deletion as a missing file", () => {
     const created: WorkspaceDocumentSuggestion = { ...base, id: "c1", runId: "run-c", filePath: "Ideas/new.md", status: "pending", kind: "create", newText: "Idea.\n", newSize: 6 };
     const deleted: WorkspaceDocumentSuggestion = { ...base, id: "d1", runId: "run-d", filePath: "old.md", status: "pending", kind: "delete", originalText: "Old.\n", originalSize: 5, stale: false };
-    expect(waitingProposals(workspaceWith([created, deleted])).files).toEqual([
+    expect(waitingProposals(workspaceWith([created, deleted], { "old.md": "Old.\n" })).files).toEqual([
       { workspaceId: FOLDER, relativePath: "Ideas/new.md", content: "Idea.\n" },
       { workspaceId: FOLDER, relativePath: "old.md", content: null },
     ]);
@@ -57,7 +57,7 @@ describe("waitingProposals", () => {
   });
 
   it("carries only the newest proposal per file, and leaves an older one waiting", () => {
-    const waiting = waitingProposals(workspaceWith([rewrite("s1"), rewrite("s2"), rewrite("s3", "pending", "b.md")]));
+    const waiting = waitingProposals(workspaceWith([rewrite("s1"), rewrite("s2"), rewrite("s3", "pending", "b.md")], { "a.md": BEFORE, "b.md": BEFORE }));
     expect(waiting.suggestionIds).toEqual(["s2", "s3"]);
   });
 
@@ -75,8 +75,34 @@ describe("waitingProposals", () => {
     expect(file.content).not.toContain("2006");
   });
 
-  it("needs nothing read for an undecided proposal", () => {
-    expect(notesToRead(workspaceWith([rewrite("s1")]))).toEqual([]);
+  it("never puts an undecided proposal over what was typed since, in a closed note too", () => {
+    const longer = { ...rewrite("s1"), originalText: `${BEFORE}\nThe end.\n`, newText: `${AFTER}\nThe end.\n` } as WorkspaceDocumentSuggestion;
+    const chat = workspaceWith([longer]);
+    expect(notesToRead(chat)).toEqual([{ workspaceId: FOLDER, path: "a.md" }]);
+    const typed = `${BEFORE}\nThe end.\nTyped since.\n`;
+    const [file] = waitingProposals(chat, new Map([[fileKey({ workspaceId: FOLDER, path: "a.md" }), typed]])).files;
+    expect(file.content).toBe(`${AFTER}\nThe end.\nTyped since.\n`);
+  });
+
+  it("leaves a proposal waiting whose note is gone, or whose edit has no place in it any more", () => {
+    const none = { files: [], suggestionIds: [] };
+    expect(waitingProposals(workspaceWith([rewrite("s1")]))).toEqual(none);
+    const rewritten = BEFORE.replace("were analysed following", "I read after");
+    expect(waitingProposals(workspaceWith([rewrite("s1")], { "a.md": rewritten }))).toEqual(none);
+  });
+
+  it("leaves a new file waiting where there is one by now, and the deletion of a note that changed", () => {
+    const created: WorkspaceDocumentSuggestion = { ...base, id: "c1", runId: "run-c", filePath: "new.md", status: "pending", kind: "create", newText: "Idea.\n", newSize: 6 };
+    const deleted: WorkspaceDocumentSuggestion = { ...base, id: "d1", runId: "run-d", filePath: "old.md", status: "pending", kind: "delete", originalText: "Old.\n", originalSize: 5, stale: false };
+    const chat = workspaceWith([created, deleted], { "new.md": "Mine.\n", "old.md": "Old, and more.\n" });
+    expect(waitingProposals(chat)).toEqual({ files: [], suggestionIds: [] });
+  });
+
+  it("carries a change of the front matter, unless the writer changed it too", () => {
+    const tagged = { ...rewrite("s1"), newText: BEFORE.replace("[a]", "[a, b]") } as WorkspaceDocumentSuggestion;
+    const [file] = waitingProposals(workspaceWith([tagged], { "a.md": `${BEFORE}\nMore.\n` })).files;
+    expect(file.content).toBe(`${BEFORE.replace("[a]", "[a, b]")}\nMore.\n`);
+    expect(waitingProposals(workspaceWith([tagged], { "a.md": BEFORE.replace("[a]", "[c]") })).files).toEqual([]);
   });
 
   it("carries those of every folder of the run, each to its own, and no other's", () => {
