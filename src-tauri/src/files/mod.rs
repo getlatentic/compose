@@ -1,4 +1,5 @@
 use crate::db::{self, DocumentInventoryEntry, MetadataStore};
+use crate::db::pending_move::Place;
 use crate::live_notes::LiveNotes;
 use crate::main_windows::moving;
 use crate::paged::PagedDocuments;
@@ -308,9 +309,13 @@ pub(crate) fn rename_note(
     let root = registry.workspace_root(workspace_id)?;
     ensure_vault_metadata(metadata, workspace_id, &root)?;
     record_as_it_is(registry, metadata, workspace_id, from_relative)?;
-    rename_file(registry, workspace_id, from_relative, to_relative)?;
-    metadata.rename_document(workspace_id, from_relative, to_relative)?;
-    Ok(())
+    let [from, to] = [from_relative, to_relative].map(|path| place(registry, workspace_id, path));
+    metadata.moving(from?, to?, || rename_file(registry, workspace_id, from_relative, to_relative))
+}
+
+fn place(registry: &WorkspaceRegistry, workspace_id: &str, path: &str) -> Result<Place, FileError> {
+    let file = registry.resolve_workspace_path(workspace_id, path)?;
+    Ok(Place { workspace_id: workspace_id.to_owned(), path: path.to_owned(), file })
 }
 
 /// Puts the text as it stands in the note's history, under the name it is about

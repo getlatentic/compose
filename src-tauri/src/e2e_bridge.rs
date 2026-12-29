@@ -196,6 +196,7 @@ fn build_app(profile: &Path) -> Result<App<MockRuntime>, String> {
     external.init_from_dir(&profile.join("config"))?;
     let metadata = MetadataStore::default();
     metadata.init_from_dir(&profile.join("data"))?;
+    metadata.end_pending_moves()?;
     crate::harness::custom::custom_agent_store().init_from_dir(&profile.join("config"))?;
 
     let mut context = mock_context(noop_assets());

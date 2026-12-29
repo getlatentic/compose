@@ -219,6 +219,8 @@ fn init_stores(app_handle: &AppHandle) {
     let metadata = app_handle.state::<db::MetadataStore>();
     if let Err(error) = metadata.init_from_app(app_handle) {
         eprintln!("metadata store init failed: {error}");
+    } else if let Err(error) = metadata.end_pending_moves() {
+        eprintln!("{error}");
     }
 }
 

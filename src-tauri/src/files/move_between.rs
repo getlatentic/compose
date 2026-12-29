@@ -54,9 +54,8 @@ pub(crate) fn move_between(registry: &WorkspaceRegistry, metadata: &MetadataStor
     if !kind.is_dir() {
         record_as_it_is(registry, metadata, &from.workspace_id, &from.path)?;
     }
-    relocate(&left, &came).map_err(|error| already_exists_as(error, &to.path))?;
-    metadata.move_documents_between(&from.workspace_id, &from.path, &to.workspace_id, &to.path)?;
-    Ok(())
+    let [leaves, comes] = [from, to].map(|place| super::place(registry, &place.workspace_id, &place.path));
+    metadata.moving(leaves?, comes?, || relocate(&left, &came).map_err(|error| already_exists_as(error, &to.path)))
 }
 
 /// Renames `from` to `to`, never over what is there. The two may be on different

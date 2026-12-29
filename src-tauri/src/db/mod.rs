@@ -60,6 +60,7 @@ pub use trash::TrashEntry;
 mod document_changes;
 mod folder_move;
 mod vault_move;
+pub(crate) mod pending_move;
 pub use document_changes::DocumentChange;
 use document_changes::DocumentObserver;
 mod recent;

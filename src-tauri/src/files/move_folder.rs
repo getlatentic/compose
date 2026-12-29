@@ -3,7 +3,7 @@
 use tauri::{Runtime, State, WebviewWindow};
 
 use super::rename_exclusive::rename_exclusive;
-use super::{already_exists_as, ensure_vault_metadata, same_file, FileError};
+use super::{already_exists_as, ensure_vault_metadata, place, same_file, FileError};
 use crate::db::MetadataStore;
 use crate::live_notes::LiveNotes;
 use crate::main_windows::moving;
@@ -66,9 +66,8 @@ pub(crate) fn move_folder_and_documents(
 ) -> Result<(), FileError> {
     let root = registry.workspace_root(workspace_id)?;
     ensure_vault_metadata(metadata, workspace_id, &root)?;
-    move_folder(registry, workspace_id, from_relative, to_relative)?;
-    metadata.rename_folder_documents(workspace_id, from_relative, to_relative)?;
-    Ok(())
+    let [from, to] = [from_relative, to_relative].map(|path| place(registry, workspace_id, path));
+    metadata.moving(from?, to?, || move_folder(registry, workspace_id, from_relative, to_relative))
 }
 
 #[cfg(test)]
