@@ -12,8 +12,11 @@ export interface ChatFile {
   readonly path: string;
 }
 
+/** The file as one key, for a map. */
+export const fileKey = ({ workspaceId, path }: ChatFile): string => `${workspaceId}\n${path}`;
+
 /** An external file or a spilled paste: its full path names it, in no folder. */
-const isOutside = (path: string): boolean => path.startsWith("/");
+export const isOutside = (path: string): boolean => path.startsWith("/");
 
 export function isSameFile(one: ChatFile, other: ChatFile): boolean {
   return one.path === other.path && (isOutside(one.path) || one.workspaceId === other.workspaceId);

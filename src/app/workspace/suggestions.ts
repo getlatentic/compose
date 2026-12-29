@@ -134,6 +134,7 @@ export function appendReviewChangeSuggestions(
         const base = {
           id: `${messageId}-suggestion-${existing.length + index + 1}`,
           runId,
+          workspaceId: draft.workspaceId,
           filePath: draft.filePath,
           title: reviewChangeTitle(draft.kind),
           status: "pending" as const,
@@ -212,6 +213,7 @@ export function appendAppliedChanges(
       const next: WorkspaceAppliedChange[] = drafts.map((draft, index) => ({
         id: `${messageId}-applied-${existing.length + index + 1}`,
         kind: draft.kind,
+        workspaceId: draft.workspaceId,
         filePath: draft.filePath,
         originalText: draft.originalText,
         newText: draft.newText,

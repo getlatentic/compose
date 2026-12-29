@@ -4,22 +4,24 @@ import {
   reviewDiff,
   snapshotDiff,
   type ReviewFileChange,
+  type SandboxChange,
 } from "../../lib/ipc/reviewClient";
-import type { EditGuard } from "../../lib/ipc/harnessRunClient";
 import { appendAppliedChanges, appendReviewChangeSuggestions, markWorkspaceSuggestion } from "../workspace/suggestions";
 import { applyScanResult } from "../workspace/files";
-import type { Workspace, WorkspaceDocumentSuggestion, WorkspaceReviewSuggestionDraft } from "../workspace/types";
+import type { RunPlan } from "../workspace/runFolders";
+import type { Workspace, WorkspaceChatThread, WorkspaceDocumentSuggestion, WorkspaceReviewSuggestionDraft } from "../workspace/types";
 import { scanWorkspace } from "../../lib/ipc/filesClient";
 import { errorMessage, updateWorkspace } from "./internals";
 import type { WorkspaceStoreGet, WorkspaceStoreSet } from "./types";
 import { showErrorToast } from "../../features/toast/toastStore";
 
 /** Map a clone-diff file change into a pending review suggestion draft. */
-export function reviewChangeToDraft(change: ReviewFileChange): WorkspaceReviewSuggestionDraft {
+export function reviewChangeToDraft(change: ReviewFileChange & { workspaceId?: string }): WorkspaceReviewSuggestionDraft {
   const kind =
     change.kind === "created" ? "create" : change.kind === "deleted" ? "delete" : "rewrite";
   return {
     kind,
+    workspaceId: change.workspaceId,
     filePath: change.relativePath,
     originalText: change.originalText,
     newText: change.newText,
@@ -103,32 +105,63 @@ export function maybeCleanupReview(get: WorkspaceStoreGet, workspaceId: string, 
   }
 }
 
+export interface FinishedRun {
+  /** The folder of the run's chat. */
+  readonly workspaceId: string;
+  readonly runId: string;
+  readonly plan: RunPlan;
+  readonly cancelled: boolean;
+}
+
 /**
- * After an edit-guarded run finishes, surface what it changed in the chat:
- *  - `clone`: diff the sandbox against the live workspace and attach the
+ * After a run finishes, surface what it changed in the chat, by where its plan
+ * lands it:
+ *  - `proposed`: diff the sandbox against the live folders and attach the
  *    changes as **pending** accept/reject suggestions (nothing has touched the
  *    real files yet);
- *  - `snapshot`: the agent already edited the real files, so diff the pre-run
+ *  - `applied`: put them in the real files now;
+ *  - `inPlace`: the agent already edited the real files, so diff the pre-run
  *    baseline against them and attach the changes as **informational** applied
  *    diffs (undo via version history).
- * A cancelled run, an empty diff, or a diff failure tears the run's review
- * state down instead. `none` (bob / read-only) does nothing. Resolves true
- * once a clone run's proposal is in: it supersedes what its sandbox started with.
+ * Resolves true once a run's proposal is in: it supersedes what its sandbox
+ * started with.
  */
-export async function finishReviewRun(
-  set: WorkspaceStoreSet,
-  workspaceId: string,
-  runId: string,
-  editGuard: EditGuard,
-  cancelled: boolean,
-): Promise<boolean> {
-  if (editGuard === "clone") {
-    return finishCloneReview(set, workspaceId, runId, cancelled);
+export async function finishReviewRun(set: WorkspaceStoreSet, get: WorkspaceStoreGet, run: FinishedRun): Promise<boolean> {
+  const { workspaceId, runId, plan, cancelled } = run;
+  switch (plan.landing) {
+    case "proposed":
+      return finishCloneReview(set, workspaceId, runId, cancelled);
+    case "applied":
+      await applySandbox(set, get, workspaceId, runId);
+      return false;
+    case "inPlace":
+      await finishSnapshotReview(set, workspaceId, runId, cancelled);
+      return false;
+    case "none":
+      if (plan.editGuard === "clone") await reviewCleanup(runId).catch(() => {});
+      return false;
   }
-  if (editGuard === "snapshot") {
-    await finishSnapshotReview(set, workspaceId, runId, cancelled);
+}
+
+/** What a run changed in its sandbox, or null with the sandbox gone where that
+ *  cannot be told. */
+async function sandboxChanges(runId: string): Promise<SandboxChange[] | null> {
+  try {
+    return await reviewDiff(runId);
+  } catch (error) {
+    showErrorToast(errorMessage(error, "Could not compare the assistant's changes"));
+    await reviewCleanup(runId).catch(() => {});
+    return null;
   }
-  return false;
+}
+
+function addToChat(set: WorkspaceStoreSet, workspaceId: string, change: (thread: WorkspaceChatThread) => WorkspaceChatThread) {
+  set((state) => ({
+    workspaces: updateWorkspace(state.workspaces, workspaceId, (workspace) => ({
+      ...workspace,
+      chatThread: change(workspace.chatThread),
+    })),
+  }));
 }
 
 /** Clone gate: real files untouched mid-run; the diff becomes pending edits. */
@@ -142,26 +175,47 @@ async function finishCloneReview(
     await reviewCleanup(runId).catch(() => {});
     return false;
   }
-  let changes: ReviewFileChange[];
-  try {
-    changes = await reviewDiff(runId);
-  } catch (error) {
-    showErrorToast(errorMessage(error, "Could not compare the assistant's changes"));
-    await reviewCleanup(runId).catch(() => {});
-    return false;
-  }
+  const changes = await sandboxChanges(runId);
+  if (!changes) return false;
   if (changes.length === 0) {
     await reviewCleanup(runId).catch(() => {});
     return true;
   }
   const drafts = changes.map(reviewChangeToDraft);
-  set((state) => ({
-    workspaces: updateWorkspace(state.workspaces, workspaceId, (workspace) => ({
-      ...workspace,
-      chatThread: appendReviewChangeSuggestions(workspace.chatThread, runId, drafts, Date.now()),
-    })),
-  }));
+  addToChat(set, workspaceId, (thread) => appendReviewChangeSuggestions(thread, runId, drafts, Date.now()));
   return true;
+}
+
+/**
+ * Put what a run did on its copies in the real files, as the user asked for no
+ * review. One whose file the user changed meanwhile is left for them to decide.
+ * A stopped run keeps what it did so far, as one that edits in place does.
+ */
+async function applySandbox(set: WorkspaceStoreSet, get: WorkspaceStoreGet, workspaceId: string, runId: string): Promise<void> {
+  // What is typed and not in the file yet is a change of the user's too.
+  await get().saveAllDirtyBuffers();
+  const changes = await sandboxChanges(runId);
+  if (!changes) return;
+  const applied: SandboxChange[] = [];
+  const left: SandboxChange[] = [];
+  for (const change of changes) {
+    const isIn = !change.stale && (await applyReviewChange(runId, change.workspaceId, change.relativePath).then(() => true, () => false));
+    (isIn ? applied : left).push(change);
+  }
+  addToChat(set, workspaceId, (thread) => {
+    const told = appendAppliedChanges(thread, runId, applied.map(reviewChangeToDraft));
+    return appendReviewChangeSuggestions(told, runId, left.map(reviewChangeToDraft), Date.now());
+  });
+  await Promise.all([...new Set(applied.map((change) => change.workspaceId))].map((id) => rescan(set, id)));
+  maybeCleanupReview(get, workspaceId, runId);
+}
+
+/** The watcher tells of a new file too, but late and best-effort: this shows it
+ *  in the tree at once. */
+async function rescan(set: WorkspaceStoreSet, workspaceId: string): Promise<void> {
+  const entries = await scanWorkspace(workspaceId).catch(() => null);
+  if (!entries) return;
+  set((state) => ({ workspaces: updateWorkspace(state.workspaces, workspaceId, (workspace) => applyScanResult(workspace, entries)) }));
 }
 
 /**
@@ -212,26 +266,15 @@ export async function applyFileReviewChange(
   workspaceId: string,
   suggestion: WorkspaceDocumentSuggestion,
 ): Promise<void> {
+  const folderId = suggestion.workspaceId ?? workspaceId;
   try {
-    await applyReviewChange(suggestion.runId, suggestion.filePath);
+    await applyReviewChange(suggestion.runId, folderId, suggestion.filePath);
     set((state) => ({
       workspaces: updateWorkspace(state.workspaces, workspaceId, (workspace) =>
         markWorkspaceSuggestion(workspace, suggestion.id, "accepted", null, Date.now()),
       ),
     }));
-    // The fs watcher also fires, but it's async, debounced, and best-effort —
-    // a newly *created* file otherwise wouldn't show in the tree until a
-    // reload. Rescan deterministically on accept so it appears at once.
-    try {
-      const entries = await scanWorkspace(workspaceId);
-      set((state) => ({
-        workspaces: updateWorkspace(state.workspaces, workspaceId, (workspace) =>
-          applyScanResult(workspace, entries),
-        ),
-      }));
-    } catch {
-      // best-effort — the watcher remains the backstop
-    }
+    await rescan(set, folderId);
   } catch (error) {
     const message = errorMessage(error, "Could not apply this change");
     set((state) => ({

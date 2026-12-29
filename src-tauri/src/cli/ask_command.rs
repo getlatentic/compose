@@ -88,6 +88,7 @@ pub fn ask(profile: &Profile, args: &AskArgs, main_thread: Option<MainThread>) -
         _ => (ChatMode::Ask, ApprovalMode::Default, EditGuard::None),
     };
     let request = HarnessRunRequest {
+        folders: Vec::new(),
         approval_mode,
         chat_mode,
         context_file_paths: files.iter().map(|file| file.path.clone()).collect(),

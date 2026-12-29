@@ -16,7 +16,7 @@ import { appliedChangeBasenames, fileOpsFromTrace } from "./traceFiles";
 
 export interface MessageRowCallbacks {
   onAccept: (suggestionId: string) => void;
-  onOpenDocument: (path: string) => void;
+  onOpenDocument: (path: string, workspaceId?: string) => void;
   onReject: (suggestionId: string) => void;
   /** Re-send the most recent user turn as a new run. Resolved in the store
    * (`regenerateLastTurn`). Per-message granularity isn't supported yet —

@@ -91,7 +91,7 @@ it("an assistant run first saves what is on screen, so the assistant reads it", 
   const { container } = render(<ShownNote />);
   typeInEditor(container, "typed ");
   const { setState: set, getState: get } = useWorkspaceStore;
-  await act(() => startReviewRun({ set, get, workspace: workspace(), runId: "run", editGuard: "snapshot", feedback: null }));
+  await act(() => startReviewRun({ set, get, workspace: workspace(), runId: "run", plan: { folders: [], editGuard: "snapshot", landing: "inPlace" }, feedback: null }));
   expect(app.files.get("ws/a.md")).toBe("typed alpha\n");
   expect(note().dirty).toBe(false);
 });

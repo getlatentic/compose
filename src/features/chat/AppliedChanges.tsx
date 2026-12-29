@@ -2,6 +2,7 @@ import type { WorkspaceAppliedChange } from "../../app/workspace/types";
 import { basename } from "../../lib/workspace/displayPath";
 import { ChangePreview } from "../diff/ChangePreview";
 import { computeUnifiedDiff } from "../diff/lineDiff";
+import { ChangedFile } from "./ChangedFile";
 
 /**
  * The file changes a `snapshot`-mode run already made on disk, shown under its
@@ -14,7 +15,7 @@ export function AppliedChanges({
   onOpenDocument,
 }: {
   changes: WorkspaceAppliedChange[];
-  onOpenDocument: (path: string) => void;
+  onOpenDocument: (path: string, workspaceId?: string) => void;
 }) {
   // A "rewrite" whose before/after produce no line diff is a no-op write (a
   // model re-saving identical content) — an "Edited · No textual changes" card
@@ -31,14 +32,13 @@ export function AppliedChanges({
             <span className={`applied__badge applied__badge--${change.kind}`}>
               {appliedLabel(change.kind)}
             </span>
-            <button
-              type="button"
+            <ChangedFile
               className="applied__path"
-              title={change.filePath}
-              onClick={() => onOpenDocument(change.filePath)}
-            >
-              {basename(change.filePath)}
-            </button>
+              filePath={change.filePath}
+              name={basename(change.filePath)}
+              onOpen={onOpenDocument}
+              workspaceId={change.workspaceId}
+            />
           </header>
           <ChangePreview {...changeSides(change)} />
         </article>

@@ -27,12 +27,17 @@ export interface ReviewFileChange {
   newSize: number;
 }
 
+/** One of a sandboxed run's changes, and the folder it is in. */
+export interface SandboxChange extends ReviewFileChange {
+  workspaceId: string;
+}
+
 /** The file-level changes a finished review run made in its clone sandbox. */
-export async function reviewDiff(runId: string): Promise<ReviewFileChange[]> {
+export async function reviewDiff(runId: string): Promise<SandboxChange[]> {
   if (!isTauriRuntime()) {
     return [];
   }
-  return invoke<ReviewFileChange[]>("workspace_review_diff", { runId });
+  return invoke<SandboxChange[]>("workspace_review_diff", { runId });
 }
 
 /**
@@ -49,11 +54,11 @@ export async function snapshotDiff(runId: string): Promise<ReviewFileChange[]> {
 }
 
 /** Apply one approved change to the real workspace (write / create / trash). */
-export async function applyReviewChange(runId: string, relativePath: string): Promise<void> {
+export async function applyReviewChange(runId: string, workspaceId: string, relativePath: string): Promise<void> {
   if (!isTauriRuntime()) {
     throw new Error("Reviewing assistant edits requires the desktop runtime.");
   }
-  await invoke<void>("workspace_apply_review_change", { runId, relativePath });
+  await invoke<void>("workspace_apply_review_change", { runId, workspaceId, relativePath });
 }
 
 /** Discard a run's clone sandbox. Safe to call more than once. */

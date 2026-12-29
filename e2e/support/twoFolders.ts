@@ -11,8 +11,9 @@ export const footer = (app: ComposeApp) => app.page.locator(".sidebar-footer__co
 export async function twoFolders(
   launch: (options: LaunchOptions) => Promise<ComposeApp>,
   reading: Record<string, string> = { "Else.md": "other folder\n", "Sub/Deep.md": "deep\n" },
+  options: LaunchOptions = {},
 ): Promise<ComposeApp> {
-  const app = await launch({ files: { "Doc.md": "base\n", "Plan.md": "plan\n" } });
+  const app = await launch({ ...options, files: { "Doc.md": "base\n", "Plan.md": "plan\n" } });
   await app.page.waitForSelector(".cm-content");
   for (const [path, text] of Object.entries(reading)) await app.write(`../reading/${path}`, text);
   app.folderPath = `${app.root}/reading`;

@@ -1,6 +1,7 @@
 import { EditorState } from "@codemirror/state";
 import { fileText, keepLineEndings, parseFrontmatter } from "@latentic/live-markdown";
 
+import { fileKey, type ChatFile } from "../../app/workspace/chatFiles";
 import type { Workspace, WorkspaceDocumentSuggestion, WorkspaceRewriteSuggestion } from "../../app/workspace/types";
 import { editorText } from "../../lib/editor/editorText";
 import type { SandboxFile } from "../../lib/ipc/harnessRunClient";
@@ -26,7 +27,7 @@ function withEditsTaken(body: string, review: FileReview): string {
   return fileText(note.update({ changes }).state);
 }
 
-/** The note's text as it is now, from its open tab or as read from disk. */
+/** Each closed note's text as it is on disk now, by {@link fileKey}. */
 export type NoteTexts = ReadonlyMap<string, string>;
 
 function hasDecisions(suggestion: WorkspaceRewriteSuggestion): boolean {
@@ -53,27 +54,37 @@ function rewriteContent(suggestion: WorkspaceRewriteSuggestion, live: string | u
   return live.slice(0, live.length - body.length) + withEditsTaken(body, review);
 }
 
-function sandboxFile(suggestion: WorkspaceDocumentSuggestion, workspace: Workspace, notes: NoteTexts): SandboxFile | null {
-  const relativePath = suggestion.filePath;
+/** A waiting proposal, and the folder its file is in. */
+interface Waiting {
+  readonly suggestion: WorkspaceDocumentSuggestion;
+  readonly folder: Workspace;
+}
+
+function sandboxFile({ suggestion, folder }: Waiting, notes: NoteTexts): SandboxFile | null {
+  const file = { workspaceId: folder.id, relativePath: suggestion.filePath };
   switch (suggestion.kind) {
     case "create":
-      return suggestion.newText === null ? null : { relativePath, content: suggestion.newText };
+      return suggestion.newText === null ? null : { ...file, content: suggestion.newText };
     case "delete":
-      return { relativePath, content: null };
+      return { ...file, content: null };
     case "rewrite": {
-      const content = rewriteContent(suggestion, workspace.fileContents[relativePath]?.content ?? notes.get(relativePath));
-      return content === null ? null : { relativePath, content };
+      const key = fileKey({ workspaceId: folder.id, path: suggestion.filePath });
+      const content = rewriteContent(suggestion, folder.fileContents[suggestion.filePath]?.content ?? notes.get(key));
+      return content === null ? null : { ...file, content };
     }
     default:
       return null;
   }
 }
 
-function newestWaiting(workspace: Workspace): WorkspaceDocumentSuggestion[] {
-  const newestByFile = new Map<string, WorkspaceDocumentSuggestion>();
-  for (const message of workspace.chatThread.messages) {
-    for (const suggestion of message.suggestions ?? []) {
-      if (suggestion.status === "pending" && suggestion.kind !== "replace") newestByFile.set(suggestion.filePath, suggestion);
+/** The newest proposal waiting for each file of the run's `folders`. */
+function newestWaiting(chat: Workspace, folders: readonly Workspace[]): Waiting[] {
+  const newestByFile = new Map<string, Waiting>();
+  for (const suggestion of chat.chatThread.messages.flatMap((message) => message.suggestions ?? [])) {
+    const folderId = suggestion.workspaceId ?? chat.id;
+    const folder = folders.find((item) => item.id === folderId);
+    if (folder && suggestion.status === "pending" && suggestion.kind !== "replace") {
+      newestByFile.set(fileKey({ workspaceId: folderId, path: suggestion.filePath }), { suggestion, folder });
     }
   }
   return [...newestByFile.values()];
@@ -84,11 +95,13 @@ function newestWaiting(workspace: Workspace): WorkspaceDocumentSuggestion[] {
  * a decided rewrite of a note whose tab was closed. The caller reads them
  * from disk and passes them in.
  */
-export function notesToRead(workspace: Workspace): string[] {
-  return newestWaiting(workspace)
-    .filter((suggestion) => suggestion.kind === "rewrite" && hasDecisions(suggestion))
-    .map((suggestion) => suggestion.filePath)
-    .filter((path) => workspace.fileContents[path] === undefined);
+export function notesToRead(chat: Workspace, folders: readonly Workspace[] = [chat]): ChatFile[] {
+  return newestWaiting(chat, folders)
+    .filter(({ suggestion, folder }) => {
+      const isDecided = suggestion.kind === "rewrite" && hasDecisions(suggestion);
+      return isDecided && folder.fileContents[suggestion.filePath] === undefined;
+    })
+    .map(({ suggestion, folder }) => ({ workspaceId: folder.id, path: suggestion.filePath }));
 }
 
 /**
@@ -96,14 +109,18 @@ export function notesToRead(workspace: Workspace): string[] {
  * it forward. An older one for the same file is left as it is rather than
  * merged, so nothing is lost if the two overlap.
  */
-export function waitingProposals(workspace: Workspace, notes: NoteTexts = new Map()): WaitingProposals {
+export function waitingProposals(
+  chat: Workspace,
+  notes: NoteTexts = new Map(),
+  folders: readonly Workspace[] = [chat],
+): WaitingProposals {
   const files: SandboxFile[] = [];
   const suggestionIds: string[] = [];
-  for (const suggestion of newestWaiting(workspace)) {
-    const file = sandboxFile(suggestion, workspace, notes);
+  for (const waiting of newestWaiting(chat, folders)) {
+    const file = sandboxFile(waiting, notes);
     if (!file) continue;
     files.push(file);
-    suggestionIds.push(suggestion.id);
+    suggestionIds.push(waiting.suggestion.id);
   }
   return files.length > 0 ? { files, suggestionIds } : NO_WAITING_PROPOSALS;
 }

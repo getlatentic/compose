@@ -22,8 +22,12 @@ pub fn review_clone_run(
     input: &mut dyn BufRead,
     out: &mut dyn Write,
 ) -> Result<String, String> {
-    let changes = review_diff(reviews, &profile.metadata, run_id)?;
-    review(&changes, policy, input, out, |path| apply_review_change(reviews, &profile.registry, &profile.metadata, run_id, path))
+    let found = review_diff(reviews, &profile.metadata, run_id)?;
+    // The command's runs are over one folder.
+    let workspace_id = found.first().map(|found| found.workspace_id.clone()).unwrap_or_default();
+    let changes: Vec<FileChange> = found.into_iter().map(|found| found.change).collect();
+    let apply = |path: &str| apply_review_change(reviews, &profile.registry, &profile.metadata, run_id, &workspace_id, path);
+    review(&changes, policy, input, out, apply)
 }
 
 /// List the changes a `--direct` run already made to the real notes.

@@ -27,6 +27,8 @@ export function useReviewInputs(filePath: string, agentName: string): void {
   const chatThread = useWorkspaceStore((state) =>
     state.focusedArea === "workspace" ? selectChatWorkspace(state)?.chatThread : undefined,
   );
+  const chatFolderId = useWorkspaceStore((state) => selectChatWorkspace(state)?.id ?? "");
+  const noteFolderId = useWorkspaceStore((state) => state.activeWorkspaceId ?? "");
   const comments = useWorkspaceStore((state) =>
     state.focusedArea === "workspace" ? selectFocusedWorkspace(state)?.comments : undefined,
   );
@@ -35,13 +37,14 @@ export function useReviewInputs(filePath: string, agentName: string): void {
   // so it is the same list until a review or a decision is added.
   const lastReviews = useRef<FileReview[]>([]);
   const reviews = useMemo(() => {
-    const next = fileReviewsFor(chatThread, filePath, agentName);
+    const file = { workspaceId: noteFolderId, path: filePath };
+    const next = chatThread ? fileReviewsFor(chatThread, chatFolderId, file, agentName) : [];
     const same =
       next.length === lastReviews.current.length &&
       next.every((review, index) => sameReview(review, lastReviews.current[index]));
     if (!same) lastReviews.current = next;
     return lastReviews.current;
-  }, [chatThread, filePath, agentName]);
+  }, [chatThread, chatFolderId, noteFolderId, filePath, agentName]);
 
   const marginComments = useMemo<MarginComment[]>(
     () =>

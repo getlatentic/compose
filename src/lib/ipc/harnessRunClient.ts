@@ -25,8 +25,16 @@ export type EditGuard = "none" | "snapshot" | "clone";
 
 /** A file a `clone` run's sandbox starts with in place of the real one; `content: null` deletes it. */
 export interface SandboxFile {
+  /** The folder it is in. */
+  workspaceId: string;
   relativePath: string;
   content: string | null;
+}
+
+/** A folder of a run over several: what the agent calls it. */
+export interface RunFolder {
+  workspaceId: string;
+  name: string;
 }
 
 export interface HarnessRunRequest {
@@ -36,6 +44,12 @@ export interface HarnessRunRequest {
   prompt: string;
   runId: string;
   workspaceId: string;
+  /**
+   * The folders the run is over, where that is more than its own. The agent
+   * then works in a sandbox that holds each under its name, and `editGuard` is
+   * `clone`.
+   */
+  folders?: readonly RunFolder[];
   /**
    * Which harness to run. Omitted → the Rust side defaults to
    * `"bob"` (bob's richer Tauri path). The H5 picker sets this to

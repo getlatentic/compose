@@ -2,6 +2,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile, readdir, stat } from "node:fs/
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Browser, BrowserContext, Page } from "playwright";
+import { ScriptedAgent } from "./agent";
 import { Bridge } from "./bridge";
 import { exportPdfNatively } from "./native";
 import { nativeStub } from "./nativeStubs";
@@ -18,6 +19,8 @@ export interface LaunchOptions {
   folders?: string[];
   /** The page to open: the main window, or the quick-note window. */
   entry?: "index.html" | "capture.html";
+  /** Have a scripted agent, with its changes reviewed first or not. */
+  agent?: { reviewEdits: boolean };
 }
 
 const FIRST_WINDOW = "main";
@@ -46,7 +49,14 @@ export class ComposeApp {
     readonly bridge: Bridge,
     private readonly context: BrowserContext,
     private readonly url: string,
+    private readonly scripted: ScriptedAgent | null,
   ) {}
+
+  /** The agent the app was launched with. */
+  get agent(): ScriptedAgent {
+    if (!this.scripted) throw new Error("launch with `agent` to have one");
+    return this.scripted;
+  }
 
   static async launch(browser: Browser, baseUrl: string, options: LaunchOptions = {}): Promise<ComposeApp> {
     const root = await mkdtemp(join(tmpdir(), "compose-e2e-"));
@@ -58,10 +68,15 @@ export class ComposeApp {
       await writeFile(join(workspaceDir, path), content);
     }
 
+    const agent = options.agent ? await ScriptedAgent.addTo(root) : null;
     const bridge = new Bridge(join(root, "profile"));
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     const page = await context.newPage();
-    const app = new ComposeApp(page, root, workspaceDir, bridge, context, `${baseUrl}/${options.entry ?? "index.html"}`);
+    const app = new ComposeApp(page, root, workspaceDir, bridge, context, `${baseUrl}/${options.entry ?? "index.html"}`, agent);
+    if (options.agent) {
+      const prefs = JSON.stringify(ScriptedAgent.prefs(options.agent.reviewEdits));
+      await context.addInitScript((saved) => localStorage.setItem("compose.harnessPrefs", saved), prefs);
+    }
 
     const list = await bridge.mustCall<{ workspaces: { id: string }[] }>("workspace_add", { path: workspaceDir });
     app.workspaceId = list.workspaces[0].id;
@@ -129,6 +144,8 @@ export class ComposeApp {
       await this.openWindow(args.workspaceId as string);
       return { ok: null };
     }
+    const ofAgent = this.scripted?.answer(cmd);
+    if (ofAgent !== undefined) return { ok: ofAgent };
     const stub = nativeStub(cmd);
     if (stub) return { ok: stub(args) };
     const reply = await this.bridge.call(cmd, args, label);

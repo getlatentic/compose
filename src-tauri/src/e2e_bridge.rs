@@ -4,7 +4,7 @@
 //! it calls — files, workspaces, comments, history, review, search — are the
 //! shipped Rust ones, hosted here on Tauri's mock runtime with a real profile
 //! directory and real workspace folders. Native-only commands (windows,
-//! clipboard monitor, PDF export, agent processes) are not registered, so a
+//! clipboard monitor, PDF export) are not registered, so a
 //! call to one fails with "Command … not found" instead of faking an answer.
 //!
 //! Wire format, one JSON object per line:
@@ -128,6 +128,8 @@ bridge_commands![
     crate::files::workspace_files_snapshot,
     crate::files::workspace_scan_folders,
     crate::files::workspace_write_binary_file,
+    crate::harness::runner::run_harness_stream,
+    crate::harness::runner::cancel_harness_run,
     crate::review::workspace_review_diff,
     crate::review::workspace_snapshot_diff,
     crate::review::workspace_apply_review_change,
@@ -193,6 +195,7 @@ fn build_app(profile: &Path) -> Result<App<MockRuntime>, String> {
     external.init_from_dir(&profile.join("config"))?;
     let metadata = MetadataStore::default();
     metadata.init_from_dir(&profile.join("data"))?;
+    crate::harness::custom::custom_agent_store().init_from_dir(&profile.join("config"))?;
 
     let mut context = mock_context(noop_assets());
     for name in command_names() {
@@ -208,6 +211,7 @@ fn build_app(profile: &Path) -> Result<App<MockRuntime>, String> {
         .manage(QuickNoteImages(profile.join("data").join("quick-notes")))
         .manage(crate::clipboard::ClipboardHistory::default())
         .manage(crate::files::watcher::WatcherManager::default())
+        .manage(crate::harness::runner::RunnerState::default())
         .manage(crate::review::ReviewSessionStore::default())
         .manage(crate::index::WorkspaceIndexStore::default())
         .manage(MainWindows::default())
@@ -284,7 +288,7 @@ fn open_window(app: &App<MockRuntime>, label: &str, shown: Shown) -> Result<Webv
     let webview = WebviewWindowBuilder::new(app, label, Default::default())
         .build()
         .map_err(|error| format!("build webview: {error}"))?;
-    for event in [LIVE_NOTE_EVENT, NEWS_EVENT, crate::paged::PAGED_CHANGED_EVENT] {
+    for event in [LIVE_NOTE_EVENT, NEWS_EVENT, crate::paged::PAGED_CHANGED_EVENT, crate::harness::runner::HARNESS_RUN_EVENT] {
         let label = label.to_owned();
         webview.listen(event, move |sent| {
             let payload: Value = serde_json::from_str(sent.payload()).unwrap_or_default();

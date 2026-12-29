@@ -2,6 +2,7 @@ import { Checkmark, Close } from "@carbon/react/icons";
 
 import type { WorkspaceDocumentSuggestion } from "../../app/workspace/types";
 import { ChangePreview } from "../diff/ChangePreview";
+import { ChangedFile } from "./ChangedFile";
 
 /**
  * The previewable changes attached to an assistant message, awaiting the
@@ -17,7 +18,7 @@ export function SuggestionList({
   suggestions,
 }: {
   onAccept: (suggestionId: string) => void;
-  onOpenDocument: (path: string) => void;
+  onOpenDocument: (path: string, workspaceId?: string) => void;
   onReject: (suggestionId: string) => void;
   suggestions: WorkspaceDocumentSuggestion[];
 }) {
@@ -28,13 +29,12 @@ export function SuggestionList({
           <header className="suggestion__header">
             <div>
               <div className="suggestion__title">{suggestion.title}</div>
-              <button
-                type="button"
+              <ChangedFile
                 className="suggestion__path"
-                onClick={() => onOpenDocument(suggestion.filePath)}
-              >
-                {suggestion.filePath}
-              </button>
+                filePath={suggestion.filePath}
+                onOpen={onOpenDocument}
+                workspaceId={suggestion.workspaceId}
+              />
             </div>
             <span
               className={`suggestion__status suggestion__status--${suggestion.status}`}

@@ -12,6 +12,8 @@ use std::path::{Component, Path};
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SandboxFile {
+    /// The folder it is in.
+    pub workspace_id: String,
     pub relative_path: String,
     pub content: Option<String>,
 }
@@ -71,7 +73,7 @@ mod tests {
     use std::fs;
 
     fn file(path: &str, content: Option<&str>) -> SandboxFile {
-        SandboxFile { relative_path: path.to_owned(), content: content.map(str::to_owned) }
+        SandboxFile { workspace_id: String::new(), relative_path: path.to_owned(), content: content.map(str::to_owned) }
     }
 
     #[test]

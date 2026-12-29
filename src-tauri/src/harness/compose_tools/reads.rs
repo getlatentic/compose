@@ -4,7 +4,8 @@ use std::io::ErrorKind;
 
 use serde_json::{json, Value};
 
-use super::{Args, Tool, ToolScope};
+use super::folders::within;
+use super::{Args, Tool, ToolFolder, ToolScope};
 use crate::cli::chat_commands::{self, ChatCommand, Scope};
 use crate::cli::comment_commands::{self, CommentsCommand};
 use crate::cli::gather::notes_in_folder;
@@ -69,22 +70,23 @@ fn line(description: &str) -> Value {
 }
 
 fn note_ls(scope: &ToolScope, args: &Args) -> Result<String, String> {
-    let folder = ToolScope::within(&scope.view, args.text("folder").unwrap_or_default())?;
-    if !folder.is_dir() {
-        return Err("there is no such folder".to_owned());
+    let mut paths = Vec::new();
+    for (folder, relative) in scope.part(args.text("folder"))? {
+        let listed = within(&folder.view, relative)?;
+        if !listed.is_dir() {
+            return Err("there is no such folder".to_owned());
+        }
+        let notes = notes_in_folder(&listed).map_err(|_| "could not list that folder".to_owned())?;
+        let relative = notes.iter().filter_map(|note| note.path.strip_prefix(&folder.view).ok());
+        paths.extend(relative.map(|path| folder.named(&path.to_string_lossy().replace('\\', "/"))));
     }
-    let paths: Vec<String> = notes_in_folder(&folder)
-        .map_err(|_| "could not list that folder".to_owned())?
-        .iter()
-        .filter_map(|note| note.path.strip_prefix(&scope.view).ok())
-        .map(|path| path.to_string_lossy().replace('\\', "/"))
-        .collect();
     Ok(paths.join("\n"))
 }
 
 fn note_read(scope: &ToolScope, args: &Args) -> Result<String, String> {
     let name = args.required("note")?;
-    let read = read_text(&ToolScope::within(&scope.view, name)?).map_err(|error| match error.kind() {
+    let (folder, relative) = scope.find(name)?;
+    let read = read_text(&within(&folder.view, relative)?).map_err(|error| match error.kind() {
         ErrorKind::NotFound => format!("there is no note {name}; note_ls lists them"),
         ErrorKind::InvalidData => format!("could not read {name}: {error}"),
         kind => format!("could not read {name}: {kind}"),
@@ -108,36 +110,68 @@ fn converted_line(conversion: Conversion) -> String {
 
 fn note_versions(scope: &ToolScope, args: &Args) -> Result<String, String> {
     let name = args.required("note")?;
-    ToolScope::within(&scope.root, name)?;
+    let (folder, relative) = scope.find(name)?;
+    within(&folder.root, relative)?;
     let profile = scope.profile()?;
-    let versions = list_versions(&profile.registry, &profile.metadata, &scope.workspace_id, name, 50)
+    let versions = list_versions(&profile.registry, &profile.metadata, &folder.workspace_id, relative, 50)
         .map_err(|_| format!("there is no history for {name}"))?;
     serde_json::to_string(&versions).map_err(|error| error.to_string())
 }
 
 fn workspace_search(scope: &ToolScope, args: &Args) -> Result<String, String> {
-    let folder = ToolScope::within(&scope.root, args.text("folder").unwrap_or_default())?;
-    let search = SearchArgs { folder, query: args.required("query")?.to_owned(), limit: args.number("limit").unwrap_or(10).min(50), json: true };
-    search_commands::search(&scope.profile()?, &search)
+    let profile = scope.profile()?;
+    let limit = args.number("limit").unwrap_or(10).min(50);
+    let mut hits = Vec::new();
+    for (folder, relative) in scope.part(args.text("folder"))? {
+        let search = SearchArgs { folder: within(&folder.root, relative)?, query: args.required("query")?.to_owned(), limit, json: true };
+        hits.extend(folder.rows(&search_commands::search(&profile, &search)?, "path")?);
+    }
+    // Each folder's hits are in order already; the best of them all come first.
+    let score = |hit: &Value| hit["score"].as_f64().unwrap_or_default();
+    hits.sort_by(|one, other| score(other).total_cmp(&score(one)));
+    hits.truncate(limit);
+    printed(&hits)
 }
 
-fn this_workspace(scope: &ToolScope) -> Scope {
-    Scope { workspace: Some(scope.root.clone()) }
+fn printed(rows: &[Value]) -> Result<String, String> {
+    serde_json::to_string_pretty(rows).map_err(|error| error.to_string())
+}
+
+fn only(folder: &ToolFolder) -> Scope {
+    Scope { workspace: Some(folder.root.clone()) }
 }
 
 fn chat_ls(scope: &ToolScope, _: &Args) -> Result<String, String> {
-    let command = ChatCommand::Ls { all: false, json: true, scope: this_workspace(scope) };
-    chat_commands::run(&scope.profile()?, &command)
+    let profile = scope.profile()?;
+    let mut chats = Vec::new();
+    for folder in &scope.folders {
+        let command = ChatCommand::Ls { all: false, json: true, scope: only(folder) };
+        chats.extend(folder.rows(&chat_commands::run(&profile, &command)?, "")?);
+    }
+    printed(&chats)
 }
 
 fn chat_show(scope: &ToolScope, args: &Args) -> Result<String, String> {
-    let command = ChatCommand::Show { id: args.required("id")?.to_owned(), json: false, scope: this_workspace(scope) };
-    chat_commands::run(&scope.profile()?, &command)
+    let (profile, id) = (scope.profile()?, args.required("id")?);
+    let show = |folder| chat_commands::run(&profile, &ChatCommand::Show { id: id.to_owned(), json: false, scope: only(folder) });
+    let mut shown = Err("there is no such conversation".to_owned());
+    for folder in &scope.folders {
+        shown = show(folder);
+        if shown.is_ok() {
+            break;
+        }
+    }
+    shown
 }
 
 fn comment_ls(scope: &ToolScope, args: &Args) -> Result<String, String> {
-    let note = args.text("note").map(|name| ToolScope::within(&scope.root, name)).transpose()?;
+    let profile = scope.profile()?;
     let all = args.0["all"].as_bool().unwrap_or(false);
-    let command = CommentsCommand::Ls { note, all, json: true, scope: this_workspace(scope) };
-    comment_commands::run(&scope.profile()?, &command)
+    let mut comments = Vec::new();
+    for (folder, relative) in scope.part(args.text("note"))? {
+        let note = if relative.is_empty() { None } else { Some(within(&folder.root, relative)?) };
+        let command = CommentsCommand::Ls { note, all, json: true, scope: only(folder) };
+        comments.extend(folder.rows(&comment_commands::run(&profile, &command)?, "note")?);
+    }
+    printed(&comments)
 }

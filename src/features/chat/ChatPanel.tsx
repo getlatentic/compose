@@ -92,7 +92,7 @@ function ChatPanelInner() {
   const callbacks = useMemo<MessageRowCallbacks>(
     () => ({
       onAccept: acceptSuggestedEdit,
-      onOpenDocument: (path) => void selectFile(path, chatFolderId ?? undefined),
+      onOpenDocument: (path, workspaceId) => void selectFile(path, workspaceId ?? chatFolderId ?? undefined),
       onReject: rejectSuggestedEdit,
       onRegenerate: () => void regenerateLastTurn(),
     }),

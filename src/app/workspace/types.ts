@@ -172,6 +172,8 @@ interface WorkspaceSuggestionBase {
   /** The run that produced this change. File-level kinds apply through that
    *  run's review session (see reviewClient); bob's `replace` ignores it. */
   runId: string;
+  /** The folder the file is in; the chat's own where it is not said. */
+  workspaceId?: string;
   filePath: string;
   title: string;
   status: WorkspaceSuggestionStatus;
@@ -266,6 +268,8 @@ export interface WorkspaceSuggestionDraft {
  *  suggestion. The store maps a reviewClient `ReviewFileChange` into this. */
 export interface WorkspaceReviewSuggestionDraft {
   kind: "create" | "rewrite" | "delete";
+  /** The folder the file is in; the chat's own where it is not said. */
+  workspaceId?: string;
   filePath: string;
   originalText: string | null;
   newText: string | null;
@@ -282,6 +286,8 @@ export interface WorkspaceAppliedChange {
   /** Unique within the conversation; the review margin records against it. */
   id: string;
   kind: "create" | "rewrite" | "delete";
+  /** The folder the file is in; the chat's own where it is not said. */
+  workspaceId?: string;
   filePath: string;
   originalText: string | null;
   newText: string | null;

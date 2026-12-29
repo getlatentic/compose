@@ -30,15 +30,14 @@ interface FeedbackItem {
 
 interface DroppedEdit {
   readonly ref: ReviewEditRef;
-  readonly filePath: string;
   readonly verb: Verb;
   readonly edit: AgentEdit;
 }
 
 /** A new file or a deletion the writer turned down from the chat card. */
-function fileRejection(suggestion: WorkspaceCreateSuggestion | WorkspaceDeleteSuggestion): FeedbackItem[] {
+function fileRejection(suggestion: WorkspaceCreateSuggestion | WorkspaceDeleteSuggestion, name: string): FeedbackItem[] {
   if (suggestion.status !== "rejected" || suggestion.review?.reported.includes(WHOLE_FILE)) return [];
-  const path = `\`${suggestion.filePath}\``;
+  const path = `\`${name}\``;
   const line =
     suggestion.kind === "create"
       ? `- The writer rejected the new file you made, ${path}. It does not exist.`
@@ -46,22 +45,29 @@ function fileRejection(suggestion: WorkspaceCreateSuggestion | WorkspaceDeleteSu
   return [{ ref: { reviewId: suggestion.id, key: WHOLE_FILE }, describe: () => line }];
 }
 
-function editItems(record: ReviewRecord): FeedbackItem[] {
-  return unreportedDrops(record).map((drop) => ({ ref: drop.ref, describe: () => describeDrop(drop) }));
+function editItems(record: ReviewRecord, name: string): FeedbackItem[] {
+  return unreportedDrops(record).map((drop) => ({ ref: drop.ref, describe: () => describeDrop(drop, name) }));
 }
 
-function suggestionItems(suggestion: WorkspaceDocumentSuggestion): FeedbackItem[] {
-  if (suggestion.kind === "rewrite") return editItems(rewriteRecord(suggestion));
-  if (suggestion.kind === "create" || suggestion.kind === "delete") return fileRejection(suggestion);
+function suggestionItems(suggestion: WorkspaceDocumentSuggestion, name: string): FeedbackItem[] {
+  if (suggestion.kind === "rewrite") return editItems(rewriteRecord(suggestion), name);
+  if (suggestion.kind === "create" || suggestion.kind === "delete") return fileRejection(suggestion, name);
   return [];
 }
 
-function messageItems(message: WorkspaceChatMessage): FeedbackItem[] {
+/** What the next run calls a changed file, or null for one it does not reach. */
+export type NameOfChange = (change: { workspaceId?: string; filePath: string }) => string | null;
+
+function messageItems(message: WorkspaceChatMessage, nameOf: NameOfChange): FeedbackItem[] {
+  const named = <Change extends { workspaceId?: string; filePath: string }>(change: Change, items: (change: Change, name: string) => FeedbackItem[]) => {
+    const name = nameOf(change);
+    return name === null ? [] : items(change, name);
+  };
   return [
-    ...(message.suggestions ?? []).flatMap(suggestionItems),
+    ...(message.suggestions ?? []).flatMap((suggestion) => named(suggestion, suggestionItems)),
     ...(message.appliedChanges ?? [])
       .filter((change) => change.kind === "rewrite")
-      .flatMap((change) => editItems(appliedRecord(change))),
+      .flatMap((change) => named(change, (applied, name) => editItems(appliedRecord(applied), name))),
   ];
 }
 
@@ -75,7 +81,7 @@ function unreportedDrops(record: ReviewRecord): DroppedEdit[] {
     const isDropped = dropped.has(edit.key) || (record.wholeRejected && !kept.has(edit.key));
     if (!isDropped || reported.has(edit.key)) return [];
     const verb: Verb = record.mode === "applied" ? "undid" : "rejected";
-    return [{ ref: { reviewId: record.id, key: edit.key }, filePath: record.filePath, verb, edit }];
+    return [{ ref: { reviewId: record.id, key: edit.key }, verb, edit }];
   });
 }
 
@@ -101,14 +107,14 @@ function phrase(removed: string, added: string, before: string): string {
   return context ? `${change} after ${quote(context)}` : change;
 }
 
-function describeDrop(drop: DroppedEdit): string {
+function describeDrop(drop: DroppedEdit, name: string): string {
   const { removed, added, before } = drop.edit;
-  return `- The writer ${drop.verb} your change to \`${drop.filePath}\`: you had ${phrase(removed, added, before)}.`;
+  return `- The writer ${drop.verb} your change to \`${name}\`: you had ${phrase(removed, added, before)}.`;
 }
 
 /** The note for the agent's next prompt, or null when nothing was undone or rejected since it last heard. */
-export function reviewFeedbackFor(thread: WorkspaceChatThread): ReviewFeedback | null {
-  const items = thread.messages.flatMap(messageItems);
+export function reviewFeedbackFor(thread: WorkspaceChatThread, nameOf: NameOfChange = ({ filePath }) => filePath): ReviewFeedback | null {
+  const items = thread.messages.flatMap((message) => messageItems(message, nameOf));
   if (items.length === 0) return null;
   const listed = items.slice(0, MAX_LISTED_CHANGES).map((item) => item.describe());
   const unlisted = items.length - listed.length;

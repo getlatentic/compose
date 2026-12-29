@@ -1,14 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const reviewCleanup = vi.fn(async (_runId: string) => {});
+const applyReviewChange = vi.fn(async (_runId: string, _workspaceId: string, _path: string) => {});
+let changed: Suggestion[] = [];
+vi.mock("../../lib/ipc/filesClient", () => ({ scanWorkspace: vi.fn(async () => []) }));
 vi.mock("../../lib/ipc/reviewClient", () => ({
-  applyReviewChange: vi.fn(),
+  applyReviewChange: (...args: [string, string, string]) => applyReviewChange(...args),
   reviewCleanup: (runId: string) => reviewCleanup(runId),
-  reviewDiff: vi.fn(),
+  reviewDiff: () => Promise.resolve(changed),
   snapshotDiff: vi.fn(),
 }));
 
-const { findWorkspaceSuggestion, maybeCleanupReview, retireCarriedProposals, reviewChangeToDraft } = await import(
+const { findWorkspaceSuggestion, finishReviewRun, maybeCleanupReview, retireCarriedProposals, reviewChangeToDraft } = await import(
   "./reviewFlow"
 );
 type Suggestion = Record<string, unknown>;
@@ -42,7 +45,10 @@ function storeWith(suggestions: Suggestion[]) {
     }) as never;
 }
 
-beforeEach(() => reviewCleanup.mockClear());
+beforeEach(() => {
+  reviewCleanup.mockClear();
+  applyReviewChange.mockClear();
+});
 
 describe("discarding a run's review sandbox", () => {
   it("keeps the sandbox while a change is still waiting on the user", () => {
@@ -148,5 +154,56 @@ describe("retiring proposals a newer run carried forward", () => {
       .messages[0].suggestions;
     expect(first).toMatchObject({ status: "accepted" });
     expect(second).toMatchObject({ status: "rejected" });
+  });
+});
+
+describe("a run over two folders whose changes need no review", () => {
+  const change = (relativePath: string, over: Suggestion = {}): Suggestion => ({
+    workspaceId: "reading",
+    relativePath,
+    kind: "modified",
+    originalText: "a",
+    newText: "b",
+    originalSize: 1,
+    newSize: 1,
+    previewOmitted: false,
+    stale: false,
+    ...over,
+  });
+  const chat = () => ({ id: "ws", files: [], chatThread: { messages: [{ id: "m1", role: "assistant", runId: "r1" }] } });
+
+  async function finish(cancelled = false) {
+    let state = { workspaces: [chat()], saveAllDirtyBuffers: async () => undefined } as never;
+    const set = (update: (current: never) => object) => {
+      state = { ...(state as object), ...update(state) } as never;
+    };
+    const plan = { folders: [], editGuard: "clone", landing: "applied" } as const;
+    await finishReviewRun(set as never, (() => state) as never, { workspaceId: "ws", runId: "r1", plan, cancelled });
+    return (state as { workspaces: ReturnType<typeof chat>[] }).workspaces[0].chatThread.messages[0] as Suggestion;
+  }
+
+  it("puts each in the folder it is of, and shows what it did", async () => {
+    changed = [change("a.md"), change("a.md", { workspaceId: "ws" })];
+    const message = await finish();
+    expect(applyReviewChange.mock.calls).toEqual([["r1", "reading", "a.md"], ["r1", "ws", "a.md"]]);
+    expect(message.appliedChanges).toMatchObject([{ workspaceId: "reading", filePath: "a.md" }, { workspaceId: "ws" }]);
+    expect(reviewCleanup).toHaveBeenCalledWith("r1");
+  });
+
+  it("asks about a file the user changed meanwhile, or that would not take the change", async () => {
+    changed = [change("typed.md", { stale: true }), change("locked.md"), change("fine.md")];
+    applyReviewChange.mockImplementationOnce(() => Promise.reject(new Error("locked")));
+    const message = await finish();
+    expect(message.suggestions).toMatchObject([
+      { filePath: "typed.md", status: "pending", workspaceId: "reading" },
+      { filePath: "locked.md", status: "pending" },
+    ]);
+    expect(message.appliedChanges).toMatchObject([{ filePath: "fine.md" }]);
+    expect(reviewCleanup).not.toHaveBeenCalled();
+  });
+
+  it("keeps what a stopped run did", async () => {
+    changed = [change("a.md")];
+    expect((await finish(true)).appliedChanges).toHaveLength(1);
   });
 });
