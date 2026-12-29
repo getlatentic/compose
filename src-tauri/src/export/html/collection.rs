@@ -1,10 +1,9 @@
 //! Several notes as one document: each note is its own section, starting on a
 //! new page and carrying its title as a heading.
 
-use std::collections::HashMap;
 use std::path::Path;
 
-use super::{escape_html, inline_local_images, markdown_to_body, wrap_document};
+use super::{escape_html, inline_local_images, markdown_to_body, wrap_document, Drawings};
 use crate::export::typeface::ExportTypefaces;
 
 /// One note of a combined document.
@@ -24,7 +23,7 @@ pub fn render_collection(title: &str, sections: &[Section<'_>], typefaces: &Expo
 }
 
 fn render_section(section: &Section<'_>) -> String {
-    let body = inline_local_images(&markdown_to_body(section.markdown, HashMap::new()), section.dir);
+    let body = inline_local_images(&markdown_to_body(section.markdown, Drawings::default()), section.dir);
     let heading = if body.trim_start().starts_with("<h1") {
         String::new()
     } else {

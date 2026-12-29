@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { isTauriRuntime } from "../runtime/desktopRuntime";
 import { formsAsMarkdown } from "../markdown/formsAsMarkdown";
-import { collectMermaidSvgs } from "../export/mermaidSvgs";
+import { collectDrawings } from "../export/drawings";
 import type { DocumentRef } from "../../app/workspace/documents";
 import type { ExportTypefaces } from "../theme/exportTypefaces";
 
@@ -29,14 +29,14 @@ interface ExportArgs {
   typefaces?: ExportTypefaces;
 }
 
-/** Pre-render the document's mermaid diagrams to SVG so the backend can inline
- *  them (there is no Rust mermaid renderer). See {@link collectMermaidSvgs}. */
+/** What a backend command needs, with the diagrams and the HTML of the note
+ *  drawn here: the backend can draw neither. */
 async function exportInvokeArgs(args: ExportArgs) {
   return {
     document: args.document,
     content: formsAsMarkdown(args.content),
     destinationPath: args.destinationPath,
-    mermaidSvgs: await collectMermaidSvgs(args.content),
+    drawings: await collectDrawings(args.content),
     typefaces: args.typefaces ?? null,
   };
 }

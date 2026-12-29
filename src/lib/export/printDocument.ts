@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { isTauriRuntime } from "../runtime/desktopRuntime";
 import { formsAsMarkdown } from "../markdown/formsAsMarkdown";
-import { collectMermaidSvgs } from "./mermaidSvgs";
+import { collectDrawings } from "./drawings";
 import type { DocumentRef } from "../../app/workspace/documents";
 import type { ExportTypefaces } from "../theme/exportTypefaces";
 
@@ -24,7 +24,7 @@ export async function printDocument(args: {
   return await invoke<boolean>("document_print", {
     document: args.document,
     content: formsAsMarkdown(args.content),
-    mermaidSvgs: await collectMermaidSvgs(args.content),
+    drawings: await collectDrawings(args.content),
     typefaces: args.typefaces ?? null,
   });
 }

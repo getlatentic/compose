@@ -30,13 +30,12 @@ pub(crate) mod snapshot;
 mod typeface;
 
 use crate::document_kind::DocumentKind;
-pub(crate) use html::{render_collection, Section};
+pub(crate) use html::{render_collection, Drawings, Section};
 pub(crate) use pdf::html_to_pdf;
 pub(crate) use typeface::ExportTypefaces;
 use crate::external::ExternalFilesRegistry;
 use crate::workspace::WorkspaceRegistry;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use tauri::AppHandle;
 
@@ -83,13 +82,13 @@ pub fn document_export_pdf(
     document: DocumentRef,
     content: String,
     destination_path: String,
-    mermaid_svgs: HashMap<String, String>,
+    drawings: Drawings,
     typefaces: Option<ExportTypefaces>,
     app: AppHandle,
 ) -> Result<ExportArtifact, String> {
     let destination = check_destination(&destination_path, "PDF")?;
     let source = resolve_for(&app, &document)?;
-    let document_html = document_html(&source, &content, mermaid_svgs, &typefaces.unwrap_or_default());
+    let document_html = document_html(&source, &content, drawings, &typefaces.unwrap_or_default());
     let pdf_bytes = pdf::html_to_pdf(&main_thread::MainThread::of_app(&app), &document_html)?;
     crate::files::write_file_atomic(destination, &pdf_bytes)
         .map_err(|error| format!("Could not save the PDF: {error}"))?;
@@ -107,13 +106,13 @@ pub fn document_export_html(
     document: DocumentRef,
     content: String,
     destination_path: String,
-    mermaid_svgs: HashMap<String, String>,
+    drawings: Drawings,
     typefaces: Option<ExportTypefaces>,
     app: AppHandle,
 ) -> Result<ExportArtifact, String> {
     let destination = check_destination(&destination_path, "HTML file")?;
     let source = resolve_for(&app, &document)?;
-    let document_html = document_html(&source, &content, mermaid_svgs, &typefaces.unwrap_or_default());
+    let document_html = document_html(&source, &content, drawings, &typefaces.unwrap_or_default());
     crate::files::write_file_atomic(destination, document_html.as_bytes())
         .map_err(|error| format!("Could not save the HTML file: {error}"))?;
     Ok(ExportArtifact {
@@ -149,12 +148,12 @@ fn write_markdown(content: &str, destination_path: &str) -> Result<ExportArtifac
 pub fn document_print(
     document: DocumentRef,
     content: String,
-    mermaid_svgs: HashMap<String, String>,
+    drawings: Drawings,
     typefaces: Option<ExportTypefaces>,
     app: AppHandle,
 ) -> Result<bool, String> {
     let source = resolve_for(&app, &document)?;
-    let document_html = document_html(&source, &content, mermaid_svgs, &typefaces.unwrap_or_default());
+    let document_html = document_html(&source, &content, drawings, &typefaces.unwrap_or_default());
     print::print_html(&main_thread::MainThread::of_app(&app), &document_html)
 }
 
@@ -206,7 +205,7 @@ fn resolve_document(
 fn document_html(
     source: &Path,
     content: &str,
-    mermaid_svgs: HashMap<String, String>,
+    drawings: Drawings,
     typefaces: &ExportTypefaces,
 ) -> String {
     let title = source
@@ -217,7 +216,7 @@ fn document_html(
         return html::render_plain_text_to_html(content, title, typefaces);
     }
     let doc_dir = source.parent().unwrap_or_else(|| Path::new("."));
-    html::render_markdown_to_html_with_mermaid(content, title, doc_dir, mermaid_svgs, typefaces)
+    html::render_markdown_to_html_with_drawings(content, title, doc_dir, drawings, typefaces)
 }
 
 #[cfg(test)]
@@ -268,7 +267,7 @@ mod tests {
         let html = document_html(
             Path::new("/vault/notes/x.md"),
             "# Hi\n\n**bold**",
-            HashMap::new(),
+            Drawings::default(),
             &ExportTypefaces::default(),
         );
         assert!(html.contains("<h1"));
@@ -279,7 +278,7 @@ mod tests {
 
     #[test]
     fn a_text_file_renders_as_written() {
-        let html = document_html(Path::new("/notes/todo.txt"), "# milk\n**eggs**", HashMap::new(), &ExportTypefaces::default());
+        let html = document_html(Path::new("/notes/todo.txt"), "# milk\n**eggs**", Drawings::default(), &ExportTypefaces::default());
         assert!(html.contains("# milk\n**eggs**"), "{html}");
         assert!(!html.contains("<h1") && !html.contains("<strong>"), "{html}");
         assert!(html.contains("<title>todo</title>"));
