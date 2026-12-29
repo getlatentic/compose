@@ -121,4 +121,29 @@ describe("two folders in one window", () => {
     await expect.poll(() => app.read("Doc.md")).toContain("Y");
     expect(await app.read("Doc.md")).not.toContain("X");
   });
+
+  it("says on each tab which folder its note is from", async () => {
+    const app = await twoFolders({ "Doc.md": "same name\n" });
+    await app.row("Doc.md").nth(1).click();
+    const tabs = app.page.getByRole("tab", { name: /Doc\.md/ });
+    await expect.poll(() => tabs.allInnerTexts()).toEqual(["Doc.md\nworkspace", "Doc.md\nreading"]);
+    await tabs.nth(0).click();
+    await expect.poll(() => editor(app.page).innerText()).toContain("base");
+    await app.page.locator(".editor-tab--active .tab-close").click();
+    await expect.poll(() => editor(app.page).innerText()).toContain("same name");
+    await app.chooseFromRowMenu(named(app, "workspace"), "Remove from this window");
+    await expect.poll(() => tabs.allInnerTexts()).toEqual(["Doc.md"]);
+  });
+
+  it("searches both folders at once", async () => {
+    const app = await twoFolders({ "Doc.md": "the plan of reading\n" });
+    await app.row("Doc.md").nth(1).waitFor();
+    await app.page.keyboard.press("Meta+Shift+F");
+    const dialog = app.page.getByRole("dialog", { name: "Search workspace" });
+    await expect.poll(() => dialog.getByRole("textbox").isEnabled()).toBe(true);
+    await dialog.getByRole("textbox").fill("plan");
+    await expect.poll(async () => (await dialog.locator(".search-popover__result-path").allInnerTexts()).sort()).toEqual(["reading › Doc.md", "workspace › Plan.md"]);
+    await dialog.getByRole("button", { name: /reading › Doc\.md/ }).click();
+    await expect.poll(() => editor(app.page).innerText()).toContain("the plan of reading");
+  });
 });

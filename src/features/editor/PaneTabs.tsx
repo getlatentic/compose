@@ -1,32 +1,27 @@
 import { memo, useCallback, useEffect, useRef, useState, type DragEvent } from "react";
 import { Close } from "@carbon/react/icons";
 import { PanelLeft } from "lucide-react";
-import type { WorkspaceFileEntry } from "../file-tree/fileTreeTypes";
 import { useWorkspaceStore } from "../../app/workspaceStore";
-import { selectLooseWorkspace } from "../../app/store/activeWorkspace";
 import { useWindowDrag } from "../../lib/runtime/useWindowDrag";
 import { markTabSwitchStart } from "../../lib/perf";
 
 /** dataTransfer MIME for a tab dragged to reorder it. */
 const TAB_DRAG_MIME = "application/x-compose-tab-path";
-/** The path + area of the tab being dragged, tracked out-of-band because WebKit
- *  hides a custom dataTransfer type during `dragover` (see the file-tree drag
- *  notes). Reordering stays within one area — workspace tabs and external tabs
- *  don't interleave. */
-let draggedTabPath: string | null = null;
-let draggedTabArea: TabArea | null = null;
+/** The tab being dragged, tracked out-of-band because WebKit hides a custom
+ *  dataTransfer type during `dragover` (see the file-tree drag notes).
+ *  Reordering stays within one folder: the tabs of two don't interleave. */
+let draggedTab: { path: string; folderId: string } | null = null;
 
-/** Which container a tab's file lives in: the active workspace, or the loose
- *  pseudo-workspace of external files. */
-export type TabArea = "workspace" | "loose";
-
-/** A file tab: the file entry plus its container. The dirty flag is deliberately
- * NOT here — it's read per-tab by {@link TabDirtyDot}, so a dirty flip (first
- * edit / autosave) re-renders only that one dot, not the whole strip. That
- * keeps the `files` array reference stable across edits and saves. */
+/** A file tab. The dirty flag is deliberately NOT here — it's read per-tab by
+ * {@link TabDirtyDot}, so a dirty flip (first edit / autosave) re-renders only
+ * that one dot, not the whole strip. That keeps the `files` array reference
+ * stable across edits and saves. */
 export interface EditorTab {
-  entry: WorkspaceFileEntry;
-  area: TabArea;
+  path: string;
+  /** The folder the file is in, or the external files' pseudo-workspace. */
+  folderId: string;
+  /** The folder's name, where the window shows several. */
+  folderName?: string;
 }
 
 /**
@@ -34,14 +29,10 @@ export interface EditorTab {
  * flag (a boolean), so the dirty flip on first-edit / autosave re-renders ONLY
  * this dot — never the tab strip.
  */
-function TabDirtyDot({ path, area }: { path: string; area: TabArea }) {
-  const dirty = useWorkspaceStore((state) => {
-    const ws =
-      area === "loose"
-        ? selectLooseWorkspace(state)
-        : state.workspaces.find((w) => w.id === state.activeWorkspaceId);
-    return Boolean(ws?.fileContents[path]?.dirty);
-  });
+function TabDirtyDot({ path, folderId }: { path: string; folderId: string }) {
+  const dirty = useWorkspaceStore((state) =>
+    Boolean(state.workspaces.find((workspace) => workspace.id === folderId)?.fileContents[path]?.dirty),
+  );
   return dirty ? <span className="dirty-dot" aria-label="Unsaved" /> : null;
 }
 
@@ -54,7 +45,8 @@ function TabDirtyDot({ path, area }: { path: string; area: TabArea }) {
  */
 const EditorTabItem = memo(function EditorTabItem({
   path,
-  area,
+  folderId,
+  folderName,
   fileName,
   active,
   onSelect,
@@ -63,12 +55,13 @@ const EditorTabItem = memo(function EditorTabItem({
   registerActiveEl,
 }: {
   path: string;
-  area: TabArea;
+  folderId: string;
+  folderName?: string;
   fileName: string;
   active: boolean;
-  onSelect: (path: string, area: TabArea) => void;
-  onClose: (path: string, area: TabArea) => void;
-  onReorder: (fromPath: string, toPath: string, area: TabArea) => void;
+  onSelect: (path: string, folderId: string) => void;
+  onClose: (path: string, folderId: string) => void;
+  onReorder: (fromPath: string, toPath: string, folderId: string) => void;
   registerActiveEl: (el: HTMLDivElement | null) => void;
 }) {
   const [dropTarget, setDropTarget] = useState(false);
@@ -76,46 +69,42 @@ const EditorTabItem = memo(function EditorTabItem({
     (event: DragEvent<HTMLDivElement>) => {
       event.dataTransfer.setData(TAB_DRAG_MIME, path);
       event.dataTransfer.effectAllowed = "move";
-      draggedTabPath = path;
-      draggedTabArea = area;
+      draggedTab = { path, folderId };
     },
-    [path, area],
+    [path, folderId],
   );
   const onDragEnd = useCallback(() => {
-    draggedTabPath = null;
-    draggedTabArea = null;
+    draggedTab = null;
   }, []);
   const onDragOver = useCallback(
     (event: DragEvent<HTMLDivElement>) => {
-      if (draggedTabPath === null || draggedTabPath === path || draggedTabArea !== area) {
+      if (!draggedTab || draggedTab.path === path || draggedTab.folderId !== folderId) {
         return;
       }
       event.preventDefault();
       event.dataTransfer.dropEffect = "move";
       setDropTarget(true);
     },
-    [path, area],
+    [path, folderId],
   );
   const onDragLeave = useCallback(() => setDropTarget(false), []);
   const onDrop = useCallback(
     (event: DragEvent<HTMLDivElement>) => {
       event.preventDefault();
       setDropTarget(false);
-      const from = draggedTabPath ?? event.dataTransfer.getData(TAB_DRAG_MIME);
-      const fromArea = draggedTabArea;
-      draggedTabPath = null;
-      draggedTabArea = null;
-      if (from && fromArea === area) {
-        onReorder(from, path, area);
+      const from = draggedTab;
+      draggedTab = null;
+      if (from?.folderId === folderId) {
+        onReorder(from.path, path, folderId);
       }
     },
-    [path, area, onReorder],
+    [path, folderId, onReorder],
   );
   const onSelectClick = useCallback(() => {
     markTabSwitchStart();
-    onSelect(path, area);
-  }, [onSelect, path, area]);
-  const onCloseClick = useCallback(() => onClose(path, area), [onClose, path, area]);
+    onSelect(path, folderId);
+  }, [onSelect, path, folderId]);
+  const onCloseClick = useCallback(() => onClose(path, folderId), [onClose, path, folderId]);
 
   return (
     <div
@@ -127,7 +116,7 @@ const EditorTabItem = memo(function EditorTabItem({
       ]
         .filter(Boolean)
         .join(" ")}
-      title={path}
+      title={folderName ? `${folderName} › ${path}` : path}
       data-tauri-drag-region="false"
       data-no-drag
       draggable
@@ -146,7 +135,8 @@ const EditorTabItem = memo(function EditorTabItem({
         onClick={onSelectClick}
       >
         <span className="truncate">{fileName}</span>
-        <TabDirtyDot path={path} area={area} />
+        {folderName ? <span className="editor-tab__folder truncate">{folderName}</span> : null}
+        <TabDirtyDot path={path} folderId={folderId} />
       </button>
       <button
         type="button"
@@ -175,7 +165,7 @@ const EditorTabItem = memo(function EditorTabItem({
 function PaneTabsInner({
   files,
   activeFilePath,
-  activeArea,
+  activeFolderId,
   onSelectFile,
   onCloseFile,
   onReorderTab,
@@ -184,12 +174,11 @@ function PaneTabsInner({
 }: {
   files: EditorTab[];
   activeFilePath: string;
-  /** Which container the active path belongs to — an external file and a
-   *  workspace file could otherwise never disambiguate. */
-  activeArea: TabArea;
-  onSelectFile: (path: string, area: TabArea) => void;
-  onCloseFile: (path: string, area: TabArea) => void;
-  onReorderTab: (fromPath: string, toPath: string, area: TabArea) => void;
+  /** Where the active path is: two folders can have a file of the same name. */
+  activeFolderId: string;
+  onSelectFile: (path: string, folderId: string) => void;
+  onCloseFile: (path: string, folderId: string) => void;
+  onReorderTab: (fromPath: string, toPath: string, folderId: string) => void;
   /** When set, prepend a non-interactive draggable spacer of this width — used
    * to clear the macOS traffic lights when the sidebar is collapsed. */
   leadingInsetPx?: number;
@@ -211,7 +200,7 @@ function PaneTabsInner({
   }, []);
   useEffect(() => {
     activeTabRef.current?.scrollIntoView({ inline: "nearest", block: "nearest" });
-  }, [activeFilePath, activeArea, files.length]);
+  }, [activeFilePath, activeFolderId, files.length]);
 
   if (files.length === 0 && !hasShow) {
     return null;
@@ -255,25 +244,20 @@ function PaneTabsInner({
         aria-label="Open tabs"
         data-tauri-drag-region
       >
-        {files.map(({ entry, area }) => {
-          const active = area === activeArea && entry.relativePath === activeFilePath;
-          const slash = entry.relativePath.lastIndexOf("/");
-          const fileName = slash >= 0 ? entry.relativePath.slice(slash + 1) : entry.relativePath;
-
-          return (
-            <EditorTabItem
-              key={`${area}:${entry.relativePath}`}
-              path={entry.relativePath}
-              area={area}
-              fileName={fileName}
-              active={active}
-              onSelect={onSelectFile}
-              onClose={onCloseFile}
-              onReorder={onReorderTab}
-              registerActiveEl={registerActiveEl}
-            />
-          );
-        })}
+        {files.map(({ path, folderId, folderName }) => (
+          <EditorTabItem
+            key={`${folderId}:${path}`}
+            path={path}
+            folderId={folderId}
+            folderName={folderName}
+            fileName={path.slice(path.lastIndexOf("/") + 1)}
+            active={folderId === activeFolderId && path === activeFilePath}
+            onSelect={onSelectFile}
+            onClose={onCloseFile}
+            onReorder={onReorderTab}
+            registerActiveEl={registerActiveEl}
+          />
+        ))}
       </div>
     </div>
   );

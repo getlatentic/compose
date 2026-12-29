@@ -55,7 +55,12 @@ export const useIndexStore = create<IndexStoreState>((set) => ({
     })),
 }));
 
-/** Subscribe to one workspace's index entry (a stable IDLE default when none). */
+/** One workspace's index entry (a stable IDLE default when none). */
+export function indexOf(state: Pick<IndexStoreState, "byWorkspace">, workspaceId: string): WorkspaceIndexEntry {
+  return state.byWorkspace[workspaceId] ?? IDLE;
+}
+
+/** Subscribe to one workspace's index entry. */
 export function useWorkspaceIndex(workspaceId: string | null): WorkspaceIndexEntry {
-  return useIndexStore((state) => (workspaceId ? state.byWorkspace[workspaceId] ?? IDLE : IDLE));
+  return useIndexStore((state) => (workspaceId ? indexOf(state, workspaceId) : IDLE));
 }
