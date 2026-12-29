@@ -29,12 +29,22 @@ export interface PagedSaver {
   keepMine(): Promise<void>;
   /** Another program changed the file while it had edits here. */
   conflicted(): void;
-  /** The text was read again. `isSaved`: the file on disk has all of it.
-   *  `refused`: what to say of an edit that was not made. */
-  readAgain(isSaved: boolean, refused?: SaveState): void;
+  /** The user is asked which text to keep. */
+  isAsking(): boolean;
+  /** The text was read again. */
+  readAgain(text: TextReadAgain): void;
   /** No edit is waiting to be written. */
   isClean(): boolean;
   dispose(): void;
+}
+
+export interface TextReadAgain {
+  /** The file on disk has all of it. */
+  isSaved: boolean;
+  /** The user has still to say which text to keep. */
+  isAsking?: boolean;
+  /** What to say of an edit that was not made. */
+  refused?: SaveState;
 }
 
 /** A save rewrites the whole file, so a longer file is saved less often:
@@ -102,10 +112,11 @@ export function createPagedSaver({ sent, save, delayMs, onState }: PagedSaverOpt
       conflict = true;
       onState({ status: "conflict" });
     },
-    readAgain(isSaved, refused) {
+    isAsking: () => conflict,
+    readAgain({ isSaved, isAsking = false, refused }) {
       stopTimer();
       edits = false;
-      if (isSaved) conflict = false;
+      conflict = isAsking;
       if (conflict) return;
       // The window whose edit came first writes it.
       if (refused) onState(refused);

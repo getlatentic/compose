@@ -94,7 +94,7 @@ export function openLargeDocument(
       onState: report,
     });
     shown = { file, view: viewOf(file, saver), saver, unregister: registerLargeDocumentSave(saver.saveNow) };
-    saver.readAgain(file.isSaved());
+    saver.readAgain({ isSaved: file.isSaved() });
   }
 
   /** Shows the text as it now is, whichever window or program changed it.
@@ -103,15 +103,18 @@ export function openLargeDocument(
   async function readAgain(refused?: SaveState, outdated?: PagedMarkdownView): Promise<void> {
     if (!shown) return;
     const { file, saver, view } = shown;
+    // Another window may have settled which text to keep.
+    const isAsking = saver.isAsking() && (await file.changedOnDisk());
     if (outdated === undefined || outdated === view) {
       // An edit that is refused says so itself.
       await view.sent().catch(() => undefined);
       // Gone before the refresh: its edits have places in the old text.
       view.destroy();
       await file.refresh();
+      if (disposed) return;
       shown.view = viewOf(file, saver);
     }
-    saver.readAgain(file.isSaved(), refused);
+    saver.readAgain({ isSaved: file.isSaved(), isAsking, refused });
   }
 
   /** Takes the file off the screen, and saves its edits. The view goes as

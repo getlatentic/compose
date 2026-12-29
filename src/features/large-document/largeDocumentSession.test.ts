@@ -13,6 +13,7 @@ let changedOnDisk = false;
 let reloads = true;
 /** Whether the file on disk has the edits of every window. */
 let isSaved = true;
+let refreshing = Promise.resolve();
 let changeElsewhere = (): void => {};
 let views: { onEditFailed?: (error: unknown) => void; onEdit?: () => void; onMove?: (byte: number) => void; startAt?: number }[] = [];
 
@@ -23,7 +24,10 @@ vi.mock("../../lib/ipc/pagedClient", () => ({
     return {
       source: { size: 3_000_000, window: vi.fn(), windowFrom: vi.fn(), windowBefore: vi.fn() },
       isSaved: () => isSaved,
-      refresh: async () => void log.push("refresh"),
+      refresh: async () => {
+        log.push("refresh");
+        await refreshing;
+      },
       save: async (overChanges) => void log.push(overChanges ? "save over" : "save"),
       changedOnDisk: async () => changedOnDisk,
       reload: async (discard = false) => {
@@ -60,6 +64,7 @@ beforeEach(() => {
   changedOnDisk = false;
   reloads = true;
   isSaved = true;
+  refreshing = Promise.resolve();
 });
 
 describe("a large file on screen", () => {
@@ -203,11 +208,25 @@ describe("a large file on screen", () => {
     views[0].onEditFailed?.(new TextOutdatedError());
     await settled();
     expect(last()).toBe("conflict");
-    // The other window kept its text, which is now on disk.
-    isSaved = true;
-    session.reload();
+    // The other window kept its text, and typed more since.
+    changedOnDisk = false;
+    changeElsewhere();
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    expect(last()).toBe("edited");
+  });
+
+  it("is not drawn again when it left the screen as it was read again", async () => {
+    const { session } = opened();
     await settled();
-    expect(last()).toBe("saved");
+    let refreshed = (): void => {};
+    refreshing = new Promise((resolve) => (refreshed = resolve));
+    views[0].onEditFailed?.(new TextOutdatedError());
+    await settled();
+    session.dispose();
+    refreshed();
+    await settled();
+    expect(views).toHaveLength(1);
+    expect(log.slice(-1)).toEqual(["close"]);
   });
 
   it("stays as it is while another window has edits the file on disk lacks", async () => {
