@@ -237,6 +237,16 @@ export async function moveFolder(workspaceId: string, fromRelative: string, toRe
   return true;
 }
 
+/** Move a note, or a folder with everything in it, to another of the user's
+ *  folders. Refused when the name is taken. False in the browser preview. */
+export async function moveBetweenFolders(from: { workspaceId: string; path: string }, to: { workspaceId: string; path: string }): Promise<boolean> {
+  if (!isTauriRuntime()) {
+    return false;
+  }
+  await invokeFile<void>("workspace_move_between", { from, to });
+  return true;
+}
+
 /** Move a folder and its contents to the trash (recoverable). Returns the name
  *  it took there, which {@link restoreFolder} takes to put it back; null in the
  *  browser preview. */

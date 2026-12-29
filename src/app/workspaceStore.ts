@@ -7,6 +7,7 @@ import { createFileSaveSlice } from "./store/fileSaveSlice";
 import { createLooseFilesSlice } from "./store/looseFilesSlice";
 import { createFsEventsSlice } from "./store/fsEventsSlice";
 import { createDuplicateSlice } from "./store/duplicateSlice";
+import { createMoveBetweenSlice } from "./store/moveBetweenSlice";
 import { createMoveFolderSlice } from "./store/moveFolderSlice";
 import { createCommentsSlice } from "./store/commentsSlice";
 import { createChatSlice } from "./store/chatSlice";
@@ -42,6 +43,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   ...createLooseFilesSlice(set, get),
   ...createFsEventsSlice(set, get),
   ...createDuplicateSlice(set, get),
+  ...createMoveBetweenSlice(set, get),
   ...createMoveFolderSlice(set, get),
   ...createCommentsSlice(set, get),
   ...createChatSlice(set, get),

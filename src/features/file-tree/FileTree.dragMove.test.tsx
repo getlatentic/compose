@@ -20,9 +20,13 @@ const files = [
   { relativePath: "Projects/Plan.md", lastModifiedMs: 1, sizeBytes: 1 },
 ];
 const folders = ["Inbox", "Projects", "Projects/Archive"];
-const shown = [{ id: "w", name: "notes", path: "/notes", files, folders, scan: "done" as const }];
+const shown = [
+  { id: "w", name: "notes", path: "/notes", files, folders, scan: "done" as const },
+  { id: "r", name: "reading", path: "/reading", files: [{ relativePath: "Papers/Survey.md", lastModifiedMs: 1, sizeBytes: 1 }], folders: ["Papers"], scan: "done" as const },
+];
 
 const moveFolder = vi.fn(async () => {});
+const moveBetweenFolders = vi.fn(async () => {});
 const duplicatePath = vi.fn(async () => {});
 const onMoveFile = vi.fn();
 
@@ -69,9 +73,10 @@ function dragOnto(source: Element, target: Element): boolean {
 const realRect = HTMLElement.prototype.getBoundingClientRect;
 beforeEach(() => {
   moveFolder.mockClear();
+  moveBetweenFolders.mockClear();
   duplicatePath.mockClear();
   onMoveFile.mockClear();
-  useWorkspaceStore.setState({ newNoteDir: "", moveFolder, duplicatePath });
+  useWorkspaceStore.setState({ newNoteDir: "", moveFolder, moveBetweenFolders, duplicatePath });
   HTMLElement.prototype.getBoundingClientRect = () => new DOMRect(0, 0, 300, 600);
   Object.defineProperty(HTMLElement.prototype, "offsetHeight", { configurable: true, get: () => 600 });
   Object.defineProperty(HTMLElement.prototype, "offsetWidth", { configurable: true, get: () => 300 });
@@ -119,6 +124,23 @@ describe("dragging a note", () => {
     renderTree();
     expect(dragOnto(fileButton("Projects/Plan.md"), rowOf(folderButton("Inbox")))).toBe(true);
     expect(onMoveFile).toHaveBeenCalledWith("Projects/Plan.md", "Inbox", "w");
+    expect(moveFolder).not.toHaveBeenCalled();
+  });
+});
+
+describe("dragging to another folder of the window", () => {
+  it("moves the note there", () => {
+    renderTree();
+    expect(dragOnto(fileButton("Projects/Plan.md"), rowOf(folderButton("Papers")))).toBe(true);
+    expect(moveBetweenFolders).toHaveBeenCalledWith({ workspaceId: "w", path: "Projects/Plan.md" }, { workspaceId: "r", path: "Papers/Plan.md" });
+    expect(onMoveFile).not.toHaveBeenCalled();
+  });
+
+  it("moves a folder there, to the top from its name", () => {
+    renderTree();
+    const name = screen.getByRole("button", { name: "reading" });
+    expect(dragOnto(folderButton("Archive"), rowOf(name) ?? name)).toBe(true);
+    expect(moveBetweenFolders).toHaveBeenCalledWith({ workspaceId: "w", path: "Projects/Archive" }, { workspaceId: "r", path: "Archive" });
     expect(moveFolder).not.toHaveBeenCalled();
   });
 });

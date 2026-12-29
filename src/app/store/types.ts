@@ -3,6 +3,7 @@ import type { StoreApi } from "zustand";
 import type { ConversationSummary } from "../../lib/ipc/conversationsClient";
 import type { ReasoningEffort } from "../../lib/ipc/harnessRunClient";
 import type { KeptText } from "../../lib/ipc/liveNotesClient";
+import type { FilePlace } from "../workspace/moveBetween";
 import type { Workspace, OnboardingState, SourceRange, WorkspaceCommentThread, WorkspaceFileBuffer, WorkspaceFileEntry, WorkspaceFsEvent, WorkspaceListResult } from "../workspace/types";
 
 /**
@@ -166,6 +167,8 @@ export interface WorkspaceState {
   duplicatePath: (relativePath: string, workspaceId?: string) => Promise<void>;
   /** Move a folder, with everything in it, into `intoFolder` ("" is the workspace's top). */
   moveFolder: (folderPath: string, intoFolder: string, workspaceId?: string) => Promise<void>;
+  /** Move a note or folder to `to`, in another of the user's folders. */
+  moveBetweenFolders: (from: FilePlace, to: FilePlace) => Promise<void>;
   /**
    * Directory a plain "New note" lands in — set by selecting a folder (or a
    * file → its parent) in the tree. `""` = workspace root. Both the sidebar

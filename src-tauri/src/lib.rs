@@ -166,6 +166,7 @@ pub fn run() {
             files::folder_contents::workspace_count_other_files,
             files::duplicate::workspace_duplicate,
             files::unsaved_copy::external_keep_unsaved,
+            files::move_between::workspace_move_between,
             files::move_folder::workspace_move_folder,
             files::workspace_list_versions,
             files::workspace_read_file,

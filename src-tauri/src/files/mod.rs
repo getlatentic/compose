@@ -15,6 +15,7 @@ pub(crate) mod duplicate;
 pub(crate) mod folder_contents;
 pub(crate) mod move_folder;
 pub(crate) mod other_encodings;
+pub mod move_between;
 mod rename_exclusive;
 pub mod diff;
 pub(crate) mod new_note;
@@ -304,12 +305,24 @@ pub(crate) fn rename_note(
 ) -> Result<(), FileError> {
     let root = registry.workspace_root(workspace_id)?;
     ensure_vault_metadata(metadata, workspace_id, &root)?;
-    // The text as it stands goes into history under the old name. A file too
-    // large to read whole has no history, and is renamed all the same.
-    match read_file(registry, workspace_id, from_relative) {
+    record_as_it_is(registry, metadata, workspace_id, from_relative)?;
+    rename_file(registry, workspace_id, from_relative, to_relative)?;
+    metadata.rename_document(workspace_id, from_relative, to_relative)?;
+    Ok(())
+}
+
+/// Puts the text as it stands in the note's history, under the name it is about
+/// to lose. A file too large to read whole has no history.
+pub(crate) fn record_as_it_is(
+    registry: &WorkspaceRegistry,
+    metadata: &MetadataStore,
+    workspace_id: &str,
+    relative: &str,
+) -> Result<(), FileError> {
+    match read_file(registry, workspace_id, relative) {
         Ok(existing) => metadata.record_document_written(
             workspace_id,
-            from_relative,
+            relative,
             &existing.content,
             existing.last_modified_ms,
             existing.content.len() as u64,
@@ -317,8 +330,6 @@ pub(crate) fn rename_note(
         Err(FileError::TooLarge { .. }) => {}
         Err(error) => return Err(error),
     }
-    rename_file(registry, workspace_id, from_relative, to_relative)?;
-    metadata.rename_document(workspace_id, from_relative, to_relative)?;
     Ok(())
 }
 

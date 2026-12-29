@@ -25,8 +25,13 @@ async function workEnded(concerns: (key: string) => boolean): Promise<void> {
 
 /** Runs `work`, which renames, moves or deletes the files or folders at
  *  `paths`, after the work under way there. */
-export async function asOwnWork<T>(workspaceId: string, paths: string[], work: () => Promise<T>): Promise<T> {
-  const keys = paths.map((path) => keyOf(workspaceId, path));
+export function asOwnWork<T>(workspaceId: string, paths: string[], work: () => Promise<T>): Promise<T> {
+  return asOwnWorkAt(paths.map((path) => ({ workspaceId, path })), work);
+}
+
+/** The same, for work in more than one of the user's folders. */
+export async function asOwnWorkAt<T>(places: { workspaceId: string; path: string }[], work: () => Promise<T>): Promise<T> {
+  const keys = places.map(({ workspaceId, path }) => keyOf(workspaceId, path));
   const isHere = (key: string) => keys.includes(key);
   for (let earlier = workAt(isHere); earlier; earlier = workAt(isHere)) await earlier;
   const working = (async () => work())();

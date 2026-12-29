@@ -59,6 +59,7 @@ pub use trash::TrashEntry;
 // the app, and the notes each workspace changed last.
 mod document_changes;
 mod folder_move;
+mod vault_move;
 pub use document_changes::DocumentChange;
 use document_changes::DocumentObserver;
 mod recent;

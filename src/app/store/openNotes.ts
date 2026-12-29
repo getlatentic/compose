@@ -8,6 +8,7 @@ import { editorText } from "../../lib/editor/editorText";
 import { openLiveNote } from "../../lib/ipc/liveNotesClient";
 import type { TextFile } from "../../lib/ipc/textEncodingClient";
 import { applyNote } from "../workspace/files";
+import { isAt } from "../workspace/movePaths";
 import type { Workspace, WorkspaceFileBuffer } from "../workspace/types";
 import { errorMessage } from "./internals";
 import type { WorkspaceState, WorkspaceStoreGet, WorkspaceStoreSet } from "./types";
@@ -83,8 +84,6 @@ export async function settleNotes(get: WorkspaceStoreGet): Promise<void> {
   flushActiveEditor();
   await Promise.all(notesIn(get().workspaces).map((note) => note.document.settle()));
 }
-
-const isAt = (path: string, place: string) => path === place || path.startsWith(`${place}/`);
 
 /** Saves the open notes at `place`, a note or a folder. Gives the paths of those
  *  whose text is still nowhere else. */

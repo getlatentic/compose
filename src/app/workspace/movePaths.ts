@@ -1,6 +1,11 @@
 import { moveWorkspaceComments } from "./comments";
 import type { Workspace, WorkspaceFileBuffer } from "./types";
 
+/** Whether `path` is `place`, a note or folder, or in it. */
+export function isAt(path: string, place: string): boolean {
+  return path === place || path.startsWith(`${place}/`);
+}
+
 /** Where `path` is once `from` (a note or a folder) is at `to`. */
 export function movedPath(path: string, from: string, to: string): string {
   if (path === from) {

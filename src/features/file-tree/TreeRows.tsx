@@ -11,10 +11,10 @@ import { createDragGhost } from "./dragGhost";
 
 export type RowKind = "file" | "folder";
 
-/** Moves the dragged row into `folderPath` ("" is the top) of the shown folder both are in. */
-export type MoveHere = (fromPath: string, folderPath: string, kind: RowKind, folderId: string) => void;
+/** Moves the dragged row into `folderPath` ("" is the top) of a shown folder. */
+export type MoveHere = (row: DraggedRow, folderPath: string, folderId: string) => void;
 
-interface DraggedRow {
+export interface DraggedRow {
   readonly path: string;
   readonly folderId: string;
   readonly kind: RowKind;
@@ -31,9 +31,8 @@ let dragged: DraggedRow | null = null;
 /** Whether the dragged row may land in `targetDir`: not where it already is,
  *  and a folder never in itself or anything inside it. */
 function acceptsDrop(row: DraggedRow, targetDir: string, folderId: string): boolean {
-  if (row.folderId !== folderId || parentDirOf(row.path) === targetDir) {
-    return false;
-  }
+  if (row.folderId !== folderId) return true;
+  if (parentDirOf(row.path) === targetDir) return false;
   return row.kind === "file" || (targetDir !== row.path && !targetDir.startsWith(`${row.path}/`));
 }
 
@@ -90,7 +89,7 @@ function useDropInto(targetDir: string, folderId: string, onMoveHere: MoveHere) 
       const row = dragged;
       dragged = null;
       if (row && acceptsDrop(row, targetDir, folderId)) {
-        onMoveHere(row.path, targetDir, row.kind, folderId);
+        onMoveHere(row, targetDir, folderId);
       }
     },
     [targetDir, folderId, onMoveHere],

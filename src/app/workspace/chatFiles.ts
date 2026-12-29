@@ -79,14 +79,15 @@ export function removeFromChats(workspaces: Workspace[], folderId: string, isGon
   );
 }
 
-/** Names the moved files of a folder by where they are now, in every chat. */
-export function moveInChats(workspaces: Workspace[], folderId: string, moved: (path: string) => string): Workspace[] {
+/** Names the moved files by where they are now, in every chat. `moved` gives back
+ *  a file that stays as it is. */
+export function moveInChats(workspaces: Workspace[], moved: (file: ChatFile) => ChatFile): Workspace[] {
   return withItems(workspaces, (items) =>
     items.map((item) => {
-      const path = item.workspaceId === folderId ? moved(item.path) : item.path;
-      if (path === item.path) return item;
-      if (item.kind === "comment") return { ...item, filePath: path, path };
-      return { ...item, id: createContextId(folderId, path), label: path, path };
+      const { workspaceId, path } = moved(item);
+      if (path === item.path && workspaceId === item.workspaceId) return item;
+      if (item.kind === "comment") return { ...item, filePath: path, path, workspaceId };
+      return { ...item, id: createContextId(workspaceId, path), label: path, path, workspaceId };
     }),
   );
 }

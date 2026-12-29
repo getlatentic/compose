@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { addFileContextItem, setCommentsChatContext } from "./chatContext";
-import { fileProblems, hasFile, moveInChats, removeFromChats } from "./chatFiles";
+import { fileProblems, hasFile, moveInChats, removeFromChats, type ChatFile } from "./chatFiles";
 import type { Workspace } from "./types";
 import { createLooseWorkspace, createWorkspaceFromPath } from "./workspaces";
 
@@ -58,16 +58,17 @@ describe("the problems of a chat's files", () => {
 });
 
 describe("what happens to a file", () => {
+  const into = (folderId: string) => (file: ChatFile) => (file.workspaceId === folderId ? { ...file, path: `Sub/${file.path}` } : file);
   const chats = () => [holding(folder("a"), ["a", "one.md"], ["b", "one.md"]), holding(folder("b"), ["b", "one.md"]), folder("c")];
 
   it("happens in every chat that holds it, and to none of that name elsewhere", () => {
     expect(removeFromChats(chats(), "b", (path) => path === "one.md").map(held)).toEqual([["a/one.md"], [], []]);
-    expect(moveInChats(chats(), "b", (path) => `Sub/${path}`).map(held)).toEqual([["a/one.md", "b/Sub/one.md"], ["b/Sub/one.md"], []]);
+    expect(moveInChats(chats(), into("b")).map(held)).toEqual([["a/one.md", "b/Sub/one.md"], ["b/Sub/one.md"], []]);
   });
 
   it("leaves a chat without it as it was", () => {
     const before = chats();
-    expect(moveInChats(before, "b", (path) => `Sub/${path}`)[2]).toBe(before[2]);
+    expect(moveInChats(before, into("b"))[2]).toBe(before[2]);
     expect(removeFromChats(before, "a", () => true)[1]).toBe(before[1]);
   });
 
@@ -75,7 +76,10 @@ describe("what happens to a file", () => {
     const anchor = { prefix: "", selectedText: "x", suffix: "", range: { start: 0, end: 1 } };
     const comment = { id: "c1", filePath: "old.md", body: "", anchor, status: "open" } as never;
     const chat = { ...folder("a"), chatThread: setCommentsChatContext(folder("a").chatThread, "b", [comment]) };
-    const [moved] = moveInChats([chat], "b", (path) => (path === "old.md" ? "new.md" : path));
-    expect(moved.chatThread.contextItems).toMatchObject([{ kind: "file", path: "new.md" }, { kind: "comment", filePath: "new.md", path: "new.md" }]);
+    const [moved] = moveInChats([chat], () => ({ workspaceId: "c", path: "new.md" }));
+    expect(moved.chatThread.contextItems).toMatchObject([
+      { id: "c:new.md", kind: "file", path: "new.md", workspaceId: "c" },
+      { kind: "comment", filePath: "new.md", path: "new.md", workspaceId: "c" },
+    ]);
   });
 });

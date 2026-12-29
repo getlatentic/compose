@@ -1,11 +1,13 @@
 import type { WindowNews } from "../lib/ipc/windowsClient";
 import { externalList } from "../lib/ipc/externalFilesClient";
 import { listWorkspaces } from "../lib/ipc/workspaceClient";
-import { commentsMovedElsewhere, readComments } from "./store/commentSaves";
-import { followMove } from "./store/moves";
-import { asOwnWork } from "./store/ownWork";
+import { commentsMovedBetween, commentsMovedElsewhere, readComments } from "./store/commentSaves";
+import { followMove, followMoveBetween } from "./store/moves";
+import { asOwnWork, asOwnWorkAt } from "./store/ownWork";
 import type { WorkspaceStoreGet, WorkspaceStoreSet } from "./store/types";
 import { useUiStore } from "./store/uiStore";
+import type { FilePlace } from "./workspace/moveBetween";
+import type { Workspace } from "./workspace/types";
 
 /** Takes in what another window did to something this one may show too. */
 export async function takeInNews(news: WindowNews, set: WorkspaceStoreSet, get: WorkspaceStoreGet): Promise<void> {
@@ -42,10 +44,12 @@ const keyOf = (from: string, to: string) => `${from}\n${to}`;
  *  for a move of this window's own. */
 function moveBegan(set: WorkspaceStoreSet, get: WorkspaceStoreGet, from: string, to: string): void {
   const ended = new Promise<boolean>((end) => underWay.set(keyOf(from, to), end));
-  for (const { id, path } of get().workspaces.filter((item) => item.kind === "real")) {
+  const folders = get().workspaces.filter((item) => item.kind === "real");
+  const within = folders.flatMap(({ id, path }) => {
     const here = { from: pathWithin(path, from), to: pathWithin(path, to) };
-    if (here.from === null || here.to === null) continue;
-    const { from: old, to: next } = { from: here.from, to: here.to };
+    return here.from === null || here.to === null ? [] : [{ id, from: here.from, to: here.to }];
+  });
+  for (const { id, from: old, to: next } of within) {
     void asOwnWork(id, [old, next], async () => {
       if (!(await ended)) return;
       const now = Date.now();
@@ -53,6 +57,24 @@ function moveBegan(set: WorkspaceStoreSet, get: WorkspaceStoreGet, from: string,
       followMove(set, get, id, old, next, now);
     });
   }
+  const [left, came] = [placeOf(folders, from), placeOf(folders, to)];
+  if (within.length > 0 || !left || !came) return;
+  void asOwnWorkAt([left, came], async () => {
+    if (!(await ended)) return;
+    const move = { from: left, to: came, timestamp: Date.now() };
+    commentsMovedBetween(move);
+    followMoveBetween(set, get, move);
+  });
+}
+
+/** Where a file is in the user's folders: one may be inside another, and then it
+ *  is in the inner one. */
+function placeOf(folders: readonly Workspace[], file: string): FilePlace | null {
+  const places = folders.flatMap(({ id, path }) => {
+    const inside = pathWithin(path, file);
+    return inside === null ? [] : [{ workspaceId: id, path: inside }];
+  });
+  return places.sort((one, other) => one.path.length - other.path.length)[0] ?? null;
 }
 
 function moveEnded(from: string, to: string, isDone: boolean): void {

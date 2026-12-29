@@ -2,6 +2,7 @@ import { useMemo, useCallback, useRef, useEffect, memo, type CSSProperties, type
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { removeFolderFromWindow } from "../../lib/ipc/workspaceClient";
 import { errorMessage } from "../../app/store/internals";
+import { basename } from "../../lib/workspace/displayPath";
 import { showErrorToast } from "../toast/toastStore";
 import { placeKey, rowKey, treeRows, type ShownFolder, type TreeRow } from "./shownRows";
 import { useWorkspaceStore } from "../../app/workspaceStore";
@@ -211,16 +212,21 @@ function useTreeKeysAndMoves({
   activateFolder: (path: string, folderId: string) => void;
 }) {
   const moveFolder = useWorkspaceStore((state) => state.moveFolder);
+  const moveBetweenFolders = useWorkspaceStore((state) => state.moveBetweenFolders);
   const lastClicked = useRef<Place | null>(null);
   const moveHere = useCallback<MoveHere>(
-    (fromPath, folderPath, kind, folderId) => {
-      if (kind === "folder") {
-        void moveFolder(fromPath, folderPath, folderId);
+    (row, folderPath, folderId) => {
+      if (row.folderId !== folderId) {
+        const name = basename(row.path);
+        const path = folderPath ? `${folderPath}/${name}` : name;
+        void moveBetweenFolders({ workspaceId: row.folderId, path: row.path }, { workspaceId: folderId, path });
+      } else if (row.kind === "folder") {
+        void moveFolder(row.path, folderPath, folderId);
       } else {
-        onMoveFile(fromPath, folderPath, folderId);
+        onMoveFile(row.path, folderPath, folderId);
       }
     },
-    [moveFolder, onMoveFile],
+    [moveBetweenFolders, moveFolder, onMoveFile],
   );
   const clickFile = useCallback(
     (path: string, folderId: string) => {

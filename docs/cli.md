@@ -140,6 +140,7 @@ in `lib.rs` but missing from this page. Status:
 | now | `workspace ls`, `workspace add`, `workspace rm` | `workspace_list`, `workspace_add`, `workspace_remove`, `workspace_status` |
 | now | `ask` | `run_harness_stream`, `cancel_harness_run`, `spill_chat_input` (a long question comes in on `--stdin`) |
 | now | `chat ls`, `chat show`, `chat rename`, `chat archive`, `chat duplicate`, `chat rm` (`ask` makes and continues conversations) | `conversation_archive`, `conversation_delete`, `conversation_duplicate`, `conversation_list`, `conversation_load`, `conversation_load_active`, `conversation_new`, `conversation_rename`, `conversation_save` |
+| later | `mv` between workspaces | `workspace_move_between` |
 | no | | `conversation_leave`, `conversation_check_deletable`, `conversation_read`, `window_open`, `window_folders_elsewhere`, `window_add_folder`, `window_remove_folder`: which conversation and folders each window shows. |
 | now | `comments ls`, `comments add`, `comments resolve`, `comments reopen`, `comments rm` | `metadata_load_comments`, `metadata_change_comments` |
 | no | | `metadata_load_llm_thread`, `metadata_record_llm_thread`, `metadata_append_llm_message`: the per-note record of what was sent to an agent, written by the chat panel as it sends; `ask` keeps the conversation instead. |

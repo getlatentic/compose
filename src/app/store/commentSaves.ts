@@ -2,7 +2,8 @@ import type { WorkspaceCommentThread } from "../../features/comments/commentMode
 import { showErrorToast } from "../../features/toast/toastStore";
 import { changeWorkspaceComments, loadWorkspaceComments } from "../../lib/ipc/commentsClient";
 import { commentChanges, hasChanges, withChanges } from "../workspace/commentChanges";
-import { moveWorkspacePaths } from "../workspace/movePaths";
+import { commentsThatMove, type MoveBetween } from "../workspace/moveBetween";
+import { isAt, moveWorkspacePaths } from "../workspace/movePaths";
 import { errorMessage, updateWorkspace } from "./internals";
 import type { WorkspaceStoreGet, WorkspaceStoreSet } from "./types";
 
@@ -67,4 +68,19 @@ export function commentsMovedElsewhere(get: WorkspaceStoreGet, workspaceId: stri
   if (workspace && before) {
     stored.set(workspaceId, moveWorkspacePaths({ ...workspace, comments: before }, from, to, timestamp).comments);
   }
+}
+
+/** The comments of what moved to another folder went there with it: there is
+ *  nothing of it to save in either. */
+export function commentsMovedBetween(move: MoveBetween): void {
+  const left = stored.get(move.from.workspaceId) ?? [];
+  const came = stored.get(move.to.workspaceId);
+  stored.set(move.from.workspaceId, left.filter((comment) => !isAt(comment.filePath, move.from.path)));
+  // Not read yet, they all are when it is.
+  if (came) stored.set(move.to.workspaceId, [...came, ...commentsThatMove(left, move)]);
+}
+
+/** Once the comments of the folder that are to be saved are. */
+export async function commentsSaved(workspaceId: string): Promise<void> {
+  await turns.get(workspaceId);
 }
