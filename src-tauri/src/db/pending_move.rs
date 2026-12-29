@@ -21,6 +21,15 @@ struct PendingMove {
     to: Place,
 }
 
+/// What to do with a move whose file is still where it was.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Unbegun {
+    Forget,
+    /// Another thread, or the other of the app and the command line, may be about
+    /// to move it.
+    Keep,
+}
+
 /// How far a move had come.
 #[derive(Debug, PartialEq, Eq)]
 enum Left {
@@ -35,6 +44,8 @@ impl MetadataStore {
     /// Runs `relocate`, which moves the note or folder, then moves its versions
     /// and comments.
     pub(crate) fn moving<E: From<String>>(&self, from: Place, to: Place, relocate: impl FnOnce() -> Result<(), E>) -> Result<(), E> {
+        // This one may start where one that failed late has ended.
+        self.end_moved(Unbegun::Keep)?;
         let pending = PendingMove { from, to };
         let written = self.write_down(&pending)?;
         if let Err(error) = relocate() {
@@ -48,6 +59,11 @@ impl MetadataStore {
 
     /// To be called at launch, before anything looks for the notes there are.
     pub fn end_pending_moves(&self) -> Result<(), String> {
+        self.end_moved(Unbegun::Forget)
+    }
+
+    /// Ends each move whose file has gone to its new place.
+    pub(crate) fn end_moved(&self, unbegun: Unbegun) -> Result<(), String> {
         let folder = self.pending_moves()?;
         let written = match std::fs::read_dir(&folder) {
             Ok(entries) => entries.flatten().map(|entry| entry.path()),
@@ -55,22 +71,26 @@ impl MetadataStore {
             Err(error) => return Err(format!("could not look for moves to end: {error}")),
         };
         for written in written {
-            if let Err(error) = self.end_move(&written) {
+            if let Err(error) = self.end_move(&written, unbegun) {
                 eprintln!("moving: {} stays for the next launch: {error}", written.display());
             }
         }
         Ok(())
     }
 
-    fn end_move(&self, written: &Path) -> Result<(), String> {
-        let text = std::fs::read(written).map_err(|error| error.to_string())?;
-        // One half written was not followed by a move.
-        if let Ok(pending) = serde_json::from_slice::<PendingMove>(&text) {
-            match how_far(&pending.from.file, &pending.to.file) {
-                Left::Unknown => return Ok(()),
-                Left::Moved => self.move_what_is_kept(&pending)?,
-                Left::NotMoved => {}
-            }
+    fn end_move(&self, written: &Path, unbegun: Unbegun) -> Result<(), String> {
+        let text = match std::fs::read(written) {
+            // Its own thread ended it meanwhile.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            read => read.map_err(|error| error.to_string())?,
+        };
+        // One half written was not followed by a move yet.
+        let pending = serde_json::from_slice::<PendingMove>(&text).ok();
+        match pending.as_ref().map_or(Left::NotMoved, |pending| how_far(&pending.from.file, &pending.to.file)) {
+            Left::Unknown => return Ok(()),
+            Left::NotMoved if unbegun == Unbegun::Keep => return Ok(()),
+            Left::NotMoved => {}
+            Left::Moved => pending.iter().try_for_each(|pending| self.move_what_is_kept(pending))?,
         }
         forget(written);
         Ok(())
@@ -232,6 +252,27 @@ mod tests {
         assert_eq!((disk.versions(&from), disk.pending()), (1, 0));
         disk.store.moving(from.clone(), to.clone(), || fs::rename(&from.file, &to.file).map_err(|error| error.to_string())).expect("move");
         assert_eq!((disk.versions(&to), disk.pending()), (1, 0));
+    }
+
+    #[test]
+    fn a_later_move_starts_from_where_the_cut_one_ended() {
+        let disk = disk();
+        let [one, two, three] = ["one.md", "two.md", "three.md"].map(|path| disk.place("a", path));
+        disk.write(&one);
+        disk.store.write_down(&PendingMove { from: one.clone(), to: two.clone() }).unwrap();
+        fs::rename(&one.file, &two.file).unwrap();
+        disk.store.moving(two.clone(), three.clone(), || fs::rename(&two.file, &three.file).map_err(|error| error.to_string())).expect("move");
+        assert_eq!((disk.versions(&three), disk.pending()), (1, 0));
+    }
+
+    #[test]
+    fn one_that_another_is_about_to_make_is_left_to_it() {
+        let disk = disk();
+        let (from, to) = (disk.place("a", "one.md"), disk.place("a", "two.md"));
+        disk.write(&from);
+        disk.store.write_down(&PendingMove { from, to }).unwrap();
+        disk.store.end_moved(Unbegun::Keep).expect("end");
+        assert_eq!(disk.pending(), 1);
     }
 
     #[test]

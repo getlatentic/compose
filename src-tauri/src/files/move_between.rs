@@ -220,6 +220,27 @@ mod tests {
     }
 
     #[test]
+    fn every_kind_of_move_is_written_down_until_what_is_kept_has_moved_too() {
+        use std::sync::{Arc, Mutex};
+        let folders = folders();
+        let written = folders.metadata.trash_root().unwrap().with_file_name("moves");
+        let heard = Arc::<Mutex<Vec<usize>>>::default();
+        let (hears, looked_at) = (Arc::clone(&heard), written.clone());
+        folders.metadata.record_document_written(&folders.ids[0], "F/in.md", "# In", 1, 4).expect("record");
+        folders.metadata.observe_documents(move |_, change| {
+            if !matches!(change, crate::db::DocumentChange::Written(path) if path == "note.md") {
+                hears.lock().unwrap().push(fs::read_dir(&looked_at).map_or(0, Iterator::count));
+            }
+        });
+        let (registry, metadata, id) = (&folders.registry, &folders.metadata, &folders.ids[0]);
+        crate::files::move_folder::move_folder_and_documents(registry, metadata, id, "F", "G").expect("folder");
+        folders.go("G", "G").expect("between");
+        crate::files::rename_note(registry, metadata, id, "note.md", "named.md").expect("rename");
+        assert_eq!(*heard.lock().unwrap(), [1, 1, 1, 1], "the folder, both sides of the move between, the note");
+        assert_eq!(fs::read_dir(written).unwrap().count(), 0);
+    }
+
+    #[test]
     fn a_folder_goes_with_everything_in_it() {
         let folders = folders();
         folders.go("F", "F").expect("move");
