@@ -350,7 +350,7 @@ pub fn workspace_delete_file(
     live: State<'_, LiveNotes>,
 ) -> Result<(), FileError> {
     let note = registry.resolve_workspace_path(&workspace_id, &relative_path)?;
-    live.removing(&note, || large.removing(&note, || trash_note(&registry, &metadata, &workspace_id, &relative_path)))
+    live.changing(&note, || large.changing(&note, || trash_note(&registry, &metadata, &workspace_id, &relative_path)))
 }
 
 /// Move a note to Compose's recoverable trash. Shared by the app's command and
@@ -419,7 +419,7 @@ pub fn workspace_delete_folder(
     live: State<'_, LiveNotes>,
 ) -> Result<String, FileError> {
     let folder = registry.resolve_workspace_path(&workspace_id, &relative_path)?;
-    live.removing(&folder, || large.removing(&folder, || trash_folder(&registry, &metadata, &workspace_id, &relative_path)))
+    live.changing(&folder, || large.changing(&folder, || trash_folder(&registry, &metadata, &workspace_id, &relative_path)))
 }
 
 /// [`delete_folder`] into the metadata store's trash. Shared by the app's
@@ -478,7 +478,7 @@ pub fn workspace_restore_version(
     live: State<'_, LiveNotes>,
 ) -> Result<WorkspaceWriteResult, FileError> {
     let note = registry.resolve_workspace_path(&workspace_id, &relative_path)?;
-    live.writing(&note, || restore_version(&registry, &metadata, &workspace_id, &relative_path, &revision_id))
+    live.changing(&note, || restore_version(&registry, &metadata, &workspace_id, &relative_path, &revision_id))
 }
 
 /// [`workspace_restore_version`]'s steps, shared with the command line.

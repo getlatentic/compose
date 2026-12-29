@@ -401,7 +401,7 @@ fn a_deleted_note_goes_with_its_last_typing_and_stays_gone() {
     let opened = desk.open(&path);
     desk.type_at(&opened, 0, "typed ");
     let trash = desk.folder.join("trash");
-    desk.notes.removing(&path, || fs::rename(&path, &trash)).unwrap();
+    desk.notes.changing(&path, || fs::rename(&path, &trash)).unwrap();
     assert_eq!(text(&trash), "typed one\n");
     desk.type_at(&opened, 0, "later ");
     std::thread::sleep(Duration::from_millis(150));
@@ -436,7 +436,7 @@ fn a_new_file_where_a_closed_note_was_deleted_is_another_note() {
     let desk = Desk::new(NEVER);
     let path = desk.write("Untitled.md", "old\n");
     let opened = desk.open(&path);
-    desk.notes.removing(&path, || fs::remove_file(&path)).unwrap();
+    desk.notes.changing(&path, || fs::remove_file(&path)).unwrap();
     desk.type_at(&opened, 0, "late ");
     desk.notes.close(opened.note, opened.view);
     desk.write("Untitled.md", "new\n");
@@ -472,7 +472,7 @@ fn typing_that_cannot_go_in_the_file_is_on_the_disk() {
     assert_eq!(text(&path), "more of my one\n");
     assert_eq!(drafts(&desk), [""; 0]);
 
-    desk.notes.removing(&path, || fs::remove_file(&path)).unwrap();
+    desk.notes.changing(&path, || fs::remove_file(&path)).unwrap();
     desk.type_at(&opened, 0, "still ");
     eventually(|| drafts(&desk) == ["still more of my one\n"]);
     assert_eq!(desk.notes.save_all().len(), 1);
@@ -597,7 +597,7 @@ fn a_question_nobody_sees_is_handed_over_when_its_file_goes() {
         desk.notes.close(opened.note, opened.view);
         assert!(desk.notes.state(opened.note).is_some(), "it is still to be answered");
         if is_ours {
-            desk.notes.removing(&path, || fs::remove_file(&path)).unwrap();
+            desk.notes.changing(&path, || fs::remove_file(&path)).unwrap();
         } else {
             fs::remove_file(&path).unwrap();
             desk.notes.file_changed(&path);

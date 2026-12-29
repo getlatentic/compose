@@ -209,7 +209,7 @@ describe("a run over two folders whose changes need no review", () => {
 
   it("warns of a file that is another by the time it is put there, or that has moved", async () => {
     changed = [change("typed.md"), change("moved.md", { kind: "created", originalText: null, stale: true })];
-    applyReviewChange.mockImplementationOnce(async () => ({ outcome: "changedSince" }));
+    applyReviewChange.mockImplementationOnce(async () => ({ outcome: "changedSince", renamed: [] }));
     const message = await finish();
     expect(message.suggestions).toMatchObject([
       { filePath: "typed.md", kind: "rewrite", stale: true },
@@ -238,7 +238,7 @@ it("a change accepted for a file that is another by now goes on waiting, with a 
   };
   applyReviewChange.mockImplementationOnce(async () => {
     expect(saveAllDirtyBuffers).toHaveBeenCalled();
-    return { outcome: "changedSince" };
+    return { outcome: "changedSince", renamed: [] };
   });
   await applyFileReviewChange(set as never, (() => state) as never, "ws", suggestion() as never);
   expect(findWorkspaceSuggestion((state as never as { workspaces: never[] }).workspaces[0], "s1")).toMatchObject({ status: "pending", stale: true });

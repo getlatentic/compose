@@ -139,13 +139,13 @@ impl PagedDocuments {
         })
     }
 
-    /// Runs `work`, which deletes the file or folder at `path`. The edits are
-    /// saved first, so that they are in what is deleted, and a write under way
-    /// ends first, so none brings the file back.
-    pub fn removing<T, E>(&self, path: &Path, work: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
+    /// Runs `work`, which writes or deletes the file or folder at `path`. The edits
+    /// are saved first, so that `work` finds them, and a write under way ends
+    /// first, so none brings a deleted file back.
+    pub fn changing<T, E>(&self, path: &Path, work: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
         for leaving in self.inside(path, |_| true).into_values() {
             if let Err(error) = leaving.keep_text() {
-                eprintln!("a large file was not saved before it was deleted: {error}");
+                eprintln!("a large file was not saved before it was changed: {error}");
             }
         }
         let done = self.moving(path, path, work)?;
@@ -154,7 +154,7 @@ impl PagedDocuments {
         for (id, leaving) in self.inside(path, |held| held.holders.is_empty()) {
             match leaving.keep_text() {
                 Ok(()) => drop(self.forget(id)),
-                Err(error) => eprintln!("a deleted large file: its unsaved text was not kept: {error}"),
+                Err(error) => eprintln!("a changed large file: its unsaved text was not kept: {error}"),
             }
         }
         Ok(done)
@@ -521,7 +521,7 @@ mod tests {
             held.edit(0, 0, 0, "more ").expect("edit");
             let trash = tempfile::tempdir().expect("trash");
             let trashed = trash.path().join("Big.md");
-            documents.removing(&path, || std::fs::rename(&path, &trashed)).expect("delete");
+            documents.changing(&path, || std::fs::rename(&path, &trashed)).expect("delete");
             assert_eq!(std::fs::read_to_string(&trashed).expect("trashed"), "more text\n");
             if quits {
                 documents.save_all();
@@ -545,7 +545,7 @@ mod tests {
         std::fs::write(&theirs, "theirs\n").expect("write");
         std::fs::rename(&theirs, &path).expect("rename");
         assert!(documents.close("main", id).is_err());
-        documents.removing(&path, || std::fs::remove_file(&path)).expect("delete");
+        documents.changing(&path, || std::fs::remove_file(&path)).expect("delete");
         assert_eq!(std::fs::read_to_string(dir.path().join("Big (unsaved changes).md")).expect("copy"), "more text\n");
 
         std::fs::write(&path, "new\n").expect("write");

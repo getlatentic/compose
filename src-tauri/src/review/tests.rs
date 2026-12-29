@@ -52,18 +52,41 @@ fn prepare(h: &Harness, guard: EditGuard) -> PathBuf {
 }
 
 fn apply(h: &Harness, workspace_id: &str, relative_path: &str) -> Result<Accepted, String> {
+    apply_after(h, workspace_id, relative_path, &|| {})
+}
+
+/// Accepts the change, with `before` done the moment before the file is changed.
+fn apply_after(h: &Harness, workspace_id: &str, relative_path: &str, before: &dyn Fn()) -> Result<Accepted, String> {
     let change = AcceptedChange { workspace_id: workspace_id.to_owned(), relative_path: relative_path.to_owned() };
     let rename = |workspace_id: &str, renamed: &Renamed| {
         respell(&h.registry, &h.metadata, workspace_id, renamed).map_err(|error| error.to_string())
     };
-    let real = RealFolders { registry: &h.registry, metadata: &h.metadata, rename: &rename };
+    let real = RealFolders { registry: &h.registry, metadata: &h.metadata, rename: &rename, change: &|_, _, work| {
+        before();
+        work()
+    } };
     apply_review_change(&h.review, &real, "run-1", &change)
 }
 
+const CHANGED_SINCE: Accepted = Accepted::ChangedSince { renamed: Vec::new() };
 const DONE: Accepted = Accepted::Applied { renamed: Vec::new() };
 
 fn versions(h: &Harness, path: &str) -> usize {
     h.metadata.list_document_versions(&h.workspace_id, path, None, 10).expect("versions").len()
+}
+
+#[test]
+fn a_note_saved_the_moment_it_is_accepted_is_not_replaced() {
+    let h = setup(&[("edited.md", "before"), ("removed.md", "before")]);
+    let copy = prepare(&h, EditGuard::Clone);
+    fs::write(copy.join("edited.md"), "after").unwrap();
+    fs::remove_file(copy.join("removed.md")).unwrap();
+    for name in ["edited.md", "removed.md"] {
+        let typed = || fs::write(h.root.join(name), "typed").unwrap();
+        assert_eq!(apply_after(&h, &h.workspace_id, name, &typed), Ok(CHANGED_SINCE), "{name}");
+        assert_eq!(fs::read_to_string(h.root.join(name)).unwrap(), "typed");
+        assert_eq!(apply(&h, &h.workspace_id, name), Ok(DONE), "the user was told");
+    }
 }
 
 #[test]
@@ -328,7 +351,7 @@ fn a_change_to_a_note_that_is_another_by_now_is_asked_about_again() {
     fs::write(h.root.join("gone.md"), "typed since").unwrap();
     fs::rename(h.root.join("moved.md"), h.root.join("elsewhere.md")).unwrap();
     for path in ["typed.md", "moved.md", "gone.md"] {
-        assert_eq!(apply(&h, &h.workspace_id, path), Ok(Accepted::ChangedSince), "{path}");
+        assert_eq!(apply(&h, &h.workspace_id, path), Ok(CHANGED_SINCE), "{path}");
     }
     assert_eq!(fs::read_to_string(h.root.join("typed.md")).unwrap(), "typed since");
     assert!(!h.root.join("moved.md").exists() && h.root.join("gone.md").exists());

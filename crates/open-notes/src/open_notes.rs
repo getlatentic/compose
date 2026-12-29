@@ -202,10 +202,11 @@ impl<H: Host> OpenNotes<H> {
         }
     }
 
-    /// Runs `work`, which deletes the file or folder at `path`, once the notes
-    /// in it are saved. What is typed in them later stays unsaved until the
-    /// user saves it.
-    pub fn removing<T, E>(&self, path: &Path, work: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
+    /// Runs `work`, which writes or deletes the file or folder at `path`, once the
+    /// notes in it are saved, and with none being saved meanwhile. What is typed
+    /// in them later is put together with what `work` wrote, and stays unsaved
+    /// until the user saves it where it deleted the file.
+    pub fn changing<T, E>(&self, path: &Path, work: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
         let notes = self.0.inside(path);
         for note in &notes {
             self.0.save(note, IfGone::Leave);
@@ -222,6 +223,7 @@ impl<H: Host> OpenNotes<H> {
         drop(turns);
         for (note, before) in notes.iter().zip(&before) {
             self.0.tell_state(note, before);
+            self.0.look_at_file(note.id);
             self.0.let_go_if_gone(note);
         }
         done

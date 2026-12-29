@@ -62,9 +62,11 @@ export interface AcceptedChange {
 
 /** `changedSince`: nothing was done, as the file is not the one the change was
  *  shown to replace. Accepting again replaces it as it is now. */
-export type Accepted =
-  | { readonly outcome: "applied"; readonly renamed: readonly { readonly from: string; readonly to: string }[] }
-  | { readonly outcome: "changedSince" };
+export interface Accepted {
+  readonly outcome: "applied" | "changedSince";
+  /** The notes and folders renamed on the way, in order. */
+  readonly renamed: readonly { readonly from: string; readonly to: string }[];
+}
 
 /** Apply one approved change to the real workspace (write / create / trash). */
 export async function applyReviewChange(runId: string, change: AcceptedChange): Promise<Accepted> {

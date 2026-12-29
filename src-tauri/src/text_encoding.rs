@@ -67,7 +67,7 @@ pub fn text_convert_to_utf8(
     live: State<'_, LiveNotes>,
 ) -> Result<WorkspaceWriteResult, FileError> {
     let absolute = file.resolve(&workspaces, &external)?;
-    let (content, written) = live.writing(&absolute, || convert(&absolute, &encoding, expected_last_modified_ms))?;
+    let (content, written) = live.changing(&absolute, || convert(&absolute, &encoding, expected_last_modified_ms))?;
     if let TextFile::Workspace { workspace_id, relative_path } = &file {
         ensure_vault_metadata(&metadata, workspace_id, &workspaces.workspace_root(workspace_id)?)?;
         metadata.record_document_written(workspace_id, relative_path, &content, written.last_modified_ms, content.len() as u64)?;

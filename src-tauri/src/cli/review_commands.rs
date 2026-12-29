@@ -35,7 +35,7 @@ pub fn review_clone_run(
         let rename = |workspace_id: &str, renamed: &Renamed| {
             respell(&profile.registry, &profile.metadata, workspace_id, renamed).map_err(|error| error.to_string())
         };
-        let real = RealFolders { registry: &profile.registry, metadata: &profile.metadata, rename: &rename };
+        let real = RealFolders { registry: &profile.registry, metadata: &profile.metadata, rename: &rename, change: &|_, _, work| work() };
         apply_review_change(reviews, &real, run_id, &accepted)
     };
     review(&changes, policy, input, out, apply)
@@ -139,7 +139,7 @@ pub fn review(
                 applied += 1;
                 continue;
             }
-            Some(Ok(Accepted::ChangedSince)) => "it was changed or moved since it was shown".to_owned(),
+            Some(Ok(Accepted::ChangedSince { .. })) => "it was changed or moved since it was shown".to_owned(),
             Some(Err(error)) => error,
         };
         failed += 1;
@@ -300,7 +300,7 @@ mod tests {
         let mut out = Vec::new();
         let reviewed = review(&three(), Applying::Ask, &mut "y\ny\ny\n".as_bytes(), &mut out, |change| match change.relative_path.as_str() {
             "a.md" => Err("disk full".to_owned()),
-            "b.md" => Ok(Accepted::ChangedSince),
+            "b.md" => Ok(Accepted::ChangedSince { renamed: Vec::new() }),
             _ => Ok(Accepted::Applied { renamed: Vec::new() }),
         })
         .unwrap();

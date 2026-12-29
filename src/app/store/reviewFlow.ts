@@ -228,7 +228,7 @@ async function putInPlace(
 ): Promise<Accepted["outcome"]> {
   const accept = async () => {
     const accepted = await applyReviewChange(runId, { workspaceId, relativePath });
-    if (accepted.outcome === "applied" && accepted.renamed.length > 0) {
+    if (accepted.renamed.length > 0) {
       for (const { from, to } of accepted.renamed) followMove(set, get, workspaceId, from, to, Date.now());
       persistComments(get, workspaceId);
     }

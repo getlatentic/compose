@@ -140,16 +140,10 @@ impl LiveNotes {
         self.notes.look_at_files();
     }
 
-    /// Runs `work`, which writes the file at `path` itself.
-    pub fn writing<T, E>(&self, path: &Path, work: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
-        let done = work()?;
-        self.notes.file_changed(&real(path));
-        Ok(done)
-    }
-
-    /// Runs `work`, which deletes the file or folder at `path`.
-    pub fn removing<T, E>(&self, path: &Path, work: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
-        self.notes.removing(&real(path), work)
+    /// Runs `work`, which writes or deletes the file or folder at `path`. What is
+    /// typed there meanwhile is kept.
+    pub fn changing<T, E>(&self, path: &Path, work: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
+        self.notes.changing(&real(path), work)
     }
 
     /// Runs `work`, which moves the file or folder `from` to `to`.

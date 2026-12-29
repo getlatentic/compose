@@ -131,7 +131,7 @@ fn quitting_keeps_what_could_not_be_saved_beside_the_note_once() {
     let desk = desk();
     let path = desk.write("a.md", "one\n");
     let opened = desk.live.open("main", &path).unwrap();
-    desk.live.removing(&path, || std::fs::remove_file(&path)).unwrap();
+    desk.live.changing(&path, || std::fs::remove_file(&path)).unwrap();
     desk.type_first(&opened, "typed ");
     desk.live.save_for_quit();
     desk.live.save_for_quit();
@@ -318,4 +318,22 @@ fn what_a_crash_left_beside_the_file_of_a_link_is_found() {
     desk.live.open("main", &link).unwrap();
     assert!(!left.exists());
     assert_eq!(desk.versions(0, "link.md"), 1);
+}
+
+#[test]
+fn what_is_typed_while_a_file_is_changed_is_put_together_with_the_change() {
+    let desk = desk();
+    let path = desk.write("a.md", "one\n\ntwo\n\nthree\n");
+    let opened = desk.live.open("main", &path).unwrap();
+    desk.live
+        .changing(&path, || {
+            desk.type_first(&opened, "typed ");
+            // Long enough for a save, which waits.
+            std::thread::sleep(Duration::from_millis(150));
+            assert_eq!(std::fs::read_to_string(&path)?, "one\n\ntwo\n\nthree\n");
+            std::fs::write(&path, "one\n\ntwo\n\nthree, changed\n")
+        })
+        .unwrap();
+    desk.live.save_for_quit();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "typed one\n\ntwo\n\nthree, changed\n");
 }

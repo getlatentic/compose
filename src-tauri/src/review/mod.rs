@@ -29,7 +29,7 @@ mod strays;
 #[cfg(test)]
 mod tests;
 
-pub use accept::{apply_review_change, Accepted, AcceptedChange, RealFolders};
+pub use accept::{apply_review_change, Accepted, AcceptedChange, Change, RealFolders};
 pub use folders::RunFolder;
 pub use overlay::{apply_sandbox_overlay, SandboxFile};
 pub use session::ReviewSessionStore;
@@ -42,13 +42,14 @@ use crate::files::diff::{diff_run, FileChange, FileChangeKind};
 use crate::files::respell::{respell, Renamed};
 use crate::files::FileError;
 use crate::main_windows::moving;
+use crate::paged::PagedDocuments;
 use crate::workspace::WorkspaceRegistry;
 use serde::{Deserialize, Serialize};
 use session::{ReviewSession, ReviewedFolder, SnapshotBaseline};
 use snapshot::{capture_baseline_manifest, snapshot_baseline};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use tauri::{Runtime, State, WebviewWindow};
+use tauri::{Manager, Runtime, State, WebviewWindow};
 
 /// How a run's edits should be guarded. Chosen by the frontend per harness.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Default)]
@@ -204,7 +205,11 @@ pub fn workspace_apply_review_change<R: Runtime>(
         moving(&window, &from, &to, || live.moving(&from, &to, || respell(&registry, &metadata, workspace_id, renamed)))
     };
     let rename = |workspace_id: &str, renamed: &Renamed| rename(workspace_id, renamed).map_err(|error: FileError| error.to_string());
-    let real = RealFolders { registry: &registry, metadata: &metadata, rename: &rename };
+    let change_file = |workspace_id: &str, path: &str, work: &Change<'_>| {
+        let file = registry.resolve_workspace_path(workspace_id, path).map_err(|error| error.to_string())?;
+        live.changing(&file, || window.state::<PagedDocuments>().changing(&file, work))
+    };
+    let real = RealFolders { registry: &registry, metadata: &metadata, rename: &rename, change: &change_file };
     let accepted = apply_review_change(&review, &real, &run_id, &change)?;
     live.look_at_files();
     Ok(accepted)
