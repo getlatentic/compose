@@ -38,7 +38,7 @@ pub use snapshot::snapshot_diff;
 use crate::live_notes::LiveNotes;
 use crate::db::MetadataStore;
 use crate::files::clone::clone_workspace;
-use crate::files::diff::{diff_run, FileChange};
+use crate::files::diff::{diff_run, FileChange, FileChangeKind};
 use crate::files::respell::{respell, Renamed};
 use crate::files::FileError;
 use crate::main_windows::moving;
@@ -163,6 +163,8 @@ pub fn review_diff(store: &ReviewSessionStore, run_id: &str) -> Result<Vec<RunCh
             all.push(RunChange { workspace_id: workspace_id.clone(), change });
         }
     }
+    // A note moved to another folder is there before it goes from its own.
+    all.sort_by_key(|found| found.change.kind == FileChangeKind::Deleted);
     Ok(all)
 }
 

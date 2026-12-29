@@ -742,8 +742,8 @@ mod tests {
         assert_eq!(
             request.sandbox_files,
             vec![
-                SandboxFile { workspace_id: "w".to_owned(), relative_path: "a.md".to_owned(), content: Some("new".to_owned()) },
-                SandboxFile { workspace_id: "w".to_owned(), relative_path: "b.md".to_owned(), content: None },
+                SandboxFile { workspace_id: "w".to_owned(), relative_path: "a.md".to_owned(), content: Some("new".to_owned()), is_respelled: false },
+                SandboxFile { workspace_id: "w".to_owned(), relative_path: "b.md".to_owned(), content: None, is_respelled: false },
             ]
         );
     }

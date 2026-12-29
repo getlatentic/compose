@@ -29,6 +29,8 @@ export interface SandboxFile {
   workspaceId: string;
   relativePath: string;
   content: string | null;
+  /** The earlier run changed how a name on the path is spelled. */
+  isRespelled?: boolean;
 }
 
 /** A folder of a run over several: what the agent calls it. */

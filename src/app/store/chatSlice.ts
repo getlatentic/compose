@@ -4,6 +4,7 @@ import { addFileContextItem, removeContextItem } from "../workspace/chatContext"
 import { appendUserChatMessage, finalizeRun } from "../workspace/chatRun";
 import {
   applyFileReviewChange,
+  isBeingApplied,
   findWorkspaceSuggestion,
   maybeCleanupReview,
 } from "./reviewFlow";
@@ -65,7 +66,7 @@ export const createChatSlice = (
   },
   rejectSuggestedEdit: (suggestionId: string) => {
     const workspace = get().chatWorkspace();
-    if (!workspace) {
+    if (!workspace || isBeingApplied(suggestionId)) {
       return;
     }
     const suggestion = findWorkspaceSuggestion(workspace, suggestionId);

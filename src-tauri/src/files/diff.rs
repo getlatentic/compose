@@ -7,7 +7,7 @@
 //! is by SHA-256 content hash, so unchanged files are skipped without ever
 //! looking at their bytes a second time.
 
-use super::find::{find_file, FoundFile};
+use super::find::{find_file, find_live, FoundFile};
 use super::{is_ignored_segment, FileError};
 use crate::db::content_hash_file;
 use serde::Serialize;
@@ -73,7 +73,7 @@ pub(crate) fn diff_run(copy: &Path, start: &Path, live: &Path) -> Result<Vec<(Fi
         if made.map(|file| &file.hash) == hash_before && !is_respelled {
             continue;
         }
-        let there = find_file(live, path)?;
+        let there = find_live(live, path, before.as_ref())?;
         let renamed_from = before.as_ref().filter(|_| is_respelled && there.as_ref().is_some_and(|file| &file.path != path));
         let hash_there = there.as_ref().map(|file| &file.hash);
         let kind = match (made, &there) {
@@ -84,7 +84,7 @@ pub(crate) fn diff_run(copy: &Path, start: &Path, live: &Path) -> Result<Vec<(Fi
             (Some(_), Some(_)) => FileChangeKind::Modified,
         };
         let sizes = (there.as_ref().map_or(0, |file| file.size), made.map_or(0, |file| file.size));
-        let mut change = build_change(kind, path, copy, live, sizes.0, sizes.1)?;
+        let mut change = build_change(kind, path, &copy.join(path), &live.join(there.as_ref().map_or(path, |file| &file.path)), sizes)?;
         change.renamed_from = renamed_from.map(|file| file.path.clone());
         change.stale = hash_there != hash_before;
         if let (Some(made), None) = (made, &before) {
@@ -164,18 +164,17 @@ fn index_tree(root: &Path) -> Result<BTreeMap<String, IndexedFile>, FileError> {
 fn build_change(
     kind: FileChangeKind,
     relative_path: &str,
-    clone_root: &Path,
-    real_root: &Path,
-    original_size: u64,
-    new_size: u64,
+    made: &Path,
+    replaced: &Path,
+    (original_size, new_size): (u64, u64),
 ) -> Result<FileChange, FileError> {
     let (original_text, original_omitted) = match kind {
         FileChangeKind::Created => (None, false),
-        _ => read_preview(&real_root.join(relative_path), original_size)?,
+        _ => read_preview(replaced, original_size)?,
     };
     let (new_text, new_omitted) = match kind {
         FileChangeKind::Deleted => (None, false),
-        _ => read_preview(&clone_root.join(relative_path), new_size)?,
+        _ => read_preview(made, new_size)?,
     };
     Ok(FileChange {
         relative_path: relative_path.to_owned(),

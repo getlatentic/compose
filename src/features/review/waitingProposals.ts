@@ -75,14 +75,19 @@ interface Waiting {
   readonly folder: Workspace;
 }
 
+/** Where the note is until the proposal is accepted. */
+function livePath(suggestion: WorkspaceDocumentSuggestion): string {
+  return (suggestion.kind === "rewrite" ? suggestion.renamedFrom : undefined) ?? suggestion.filePath;
+}
+
 /** Null for one that is not carried: the new run would start from a file that is
  *  not the one the proposal was made for. */
 function sandboxFile({ suggestion, folder }: Waiting, notes: NoteTexts): SandboxFile | null {
-  // One in doubt would lose its warning. And a new spelling is not in a text.
+  // One in doubt would lose its warning.
   if (suggestion.kind === "replace" || suggestion.stale) return null;
-  if (suggestion.kind === "rewrite" && suggestion.renamedFrom) return null;
   const file = { workspaceId: folder.id, relativePath: suggestion.filePath };
-  const live = folder.fileContents[file.relativePath]?.content ?? notes.get(fileKey({ workspaceId: folder.id, path: file.relativePath }));
+  const path = livePath(suggestion);
+  const live = folder.fileContents[path]?.content ?? notes.get(fileKey({ workspaceId: folder.id, path }));
   switch (suggestion.kind) {
     case "create": {
       const isTaken = live !== undefined || folder.files.some(({ relativePath }) => relativePath === file.relativePath);
@@ -94,7 +99,8 @@ function sandboxFile({ suggestion, folder }: Waiting, notes: NoteTexts): Sandbox
     }
     case "rewrite": {
       const content = rewriteContent(suggestion, live);
-      return content === null ? null : { ...file, content };
+      if (content === null) return null;
+      return { ...file, content, ...(suggestion.renamedFrom ? { isRespelled: true } : {}) };
     }
   }
 }
@@ -120,28 +126,27 @@ export function notesToRead(chat: Workspace, folders: readonly Workspace[] = [ch
   return newestWaiting(chat, folders)
     .filter(({ suggestion, folder }) => {
       const hasText = suggestion.kind === "create" ? suggestion.newText !== null : suggestion.originalText !== null;
-      return hasText && folder.fileContents[suggestion.filePath] === undefined;
+      return hasText && folder.fileContents[livePath(suggestion)] === undefined;
     })
-    .map(({ suggestion, folder }) => ({ workspaceId: folder.id, path: suggestion.filePath }));
+    .map(({ suggestion, folder }) => ({ workspaceId: folder.id, path: livePath(suggestion) }));
 }
 
 /**
  * One waiting proposal per file, the newest: a new run's proposal carries
  * it forward. An older one for the same file is left as it is rather than
- * merged, so nothing is lost if the two overlap.
+ * merged, so nothing is lost if the two overlap. A deletion may be the other half
+ * of a move, and is carried only with everything else its run made.
  */
 export function waitingProposals(
   chat: Workspace,
   notes: NoteTexts = new Map(),
   folders: readonly Workspace[] = [chat],
 ): WaitingProposals {
-  const files: SandboxFile[] = [];
-  const suggestionIds: string[] = [];
-  for (const waiting of newestWaiting(chat, folders)) {
-    const file = sandboxFile(waiting, notes);
-    if (!file) continue;
-    files.push(file);
-    suggestionIds.push(waiting.suggestion.id);
-  }
-  return files.length > 0 ? { files, suggestionIds } : NO_WAITING_PROPOSALS;
+  const all = newestWaiting(chat, folders).map(({ suggestion, folder }) => ({ suggestion, file: sandboxFile({ suggestion, folder }, notes) }));
+  const partial = new Set(all.filter(({ suggestion, file }) => !file && suggestion.kind !== "delete").map(({ suggestion }) => suggestion.runId));
+  const carried = all.flatMap(({ suggestion, file }) =>
+    file && !(suggestion.kind === "delete" && partial.has(suggestion.runId)) ? [{ id: suggestion.id, file }] : [],
+  );
+  if (carried.length === 0) return NO_WAITING_PROPOSALS;
+  return { files: carried.map(({ file }) => file), suggestionIds: carried.map(({ id }) => id) };
 }

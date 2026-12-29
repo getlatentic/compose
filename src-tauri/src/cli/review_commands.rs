@@ -110,8 +110,11 @@ pub fn review(
         show(change, out)?;
         let take = match (policy, stopped) {
             (_, true) | (Applying::Nothing, _) => false,
-            // The other half of a move that is not done yet.
-            (Applying::All, _) if left + failed > 0 && change.kind == FileChangeKind::Deleted => false,
+            (Applying::All, _) if left + failed > 0 && change.kind == FileChangeKind::Deleted => {
+                writeln!(out, "kept: {}: what was left out may be the new copy of it", change.relative_path)
+                    .map_err(|error| error.to_string())?;
+                false
+            }
             (Applying::All, _) => !change.stale,
             (Applying::Ask, _) if rest_all && !change.stale => true,
             (Applying::Ask, _) => match question(change, input, out)? {

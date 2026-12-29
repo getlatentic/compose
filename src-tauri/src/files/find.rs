@@ -32,6 +32,25 @@ pub(crate) fn find_file(root: &Path, path: &str) -> Result<Option<FoundFile>, Fi
     }
 }
 
+/// The file in the user's folder at `root` that a run's `path` is of. A disk that
+/// tells `Foo.md` from `foo.md` has it only under the name it had `before`.
+pub(crate) fn find_live(root: &Path, path: &str, before: Option<&FoundFile>) -> Result<Option<FoundFile>, FileError> {
+    match (find_file(root, path)?, before) {
+        (None, Some(before)) if before.path != path => find_file(root, &before.path),
+        (found, _) => Ok(found),
+    }
+}
+
+/// The path for a new file at `path`, with the folders already there as the disk
+/// spells them.
+pub(crate) fn place_for_new(root: &Path, path: &str) -> String {
+    let around = Path::new(path).ancestors().skip(1).find(|folder| !folder.as_os_str().is_empty() && root.join(folder).is_dir());
+    match around.and_then(Path::to_str) {
+        Some(folder) => format!("{}{}", spelled_on_disk(root, folder), &path[folder.len()..]),
+        None => path.to_owned(),
+    }
+}
+
 /// `path` as given where a link is on the way: its real place is elsewhere.
 fn spelled_on_disk(root: &Path, path: &str) -> String {
     let is_link = |place: &Path| std::fs::symlink_metadata(place).is_ok_and(|metadata| metadata.is_symlink());
@@ -58,5 +77,14 @@ mod tests {
         assert_eq!(found("ideas/caf\u{e9}.md").as_deref(), Some("Ideas/Cafe\u{301}.md"));
         assert_eq!(found("Ideas"), None, "a folder is no file");
         assert_eq!(found("Ideas/other.md"), None);
+    }
+
+    #[test]
+    fn a_file_the_disk_has_only_under_its_old_name_is_found_by_it() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("old.md"), "x").unwrap();
+        let before = find_file(dir.path(), "old.md").unwrap();
+        assert_eq!(find_live(dir.path(), "new.md", before.as_ref()).unwrap(), before);
+        assert_eq!(find_live(dir.path(), "new.md", None).unwrap(), None);
     }
 }

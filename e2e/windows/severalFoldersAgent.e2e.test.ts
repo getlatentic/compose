@@ -136,6 +136,7 @@ describe("the assistant of a window with two folders", () => {
     await ask(app, "Capitalise it", "Renamed it.");
     await app.row("PLAN.md").waitFor();
     await expect.poll(() => app.row("Plan.md").count()).toBe(0);
+    await expect.poll(() => app.page.getByRole("tab").allInnerTexts()).toContainEqual(expect.stringContaining("PLAN"));
     await editor(app.page).click();
     await app.page.keyboard.press("Meta+ArrowDown");
     await app.page.keyboard.type("typed after");

@@ -1,7 +1,6 @@
 use super::*;
 #[cfg(target_os = "macos")]
 mod spelling;
-use crate::files::diff::FileChangeKind;
 use std::fs;
 use tempfile::tempdir;
 
@@ -385,7 +384,7 @@ fn a_folder_the_agent_renamed_is_not_a_folder_of_deleted_notes() {
 #[test]
 fn a_waiting_proposal_starts_in_the_copy_of_its_own_folder() {
     let h = setup(&[("same.md", "thesis")]);
-    let waiting = SandboxFile { workspace_id: String::new(), relative_path: "same.md".to_owned(), content: Some("waiting".to_owned()) };
+    let waiting = SandboxFile { workspace_id: String::new(), relative_path: "same.md".to_owned(), content: Some("waiting".to_owned()), is_respelled: false };
     let (cwd, _second, _) = prepare_two(&h, &[("same.md", "notes")], &[waiting]);
     assert_eq!(fs::read_to_string(cwd.join("Notes/same.md")).unwrap(), "waiting");
     assert_eq!(fs::read_to_string(cwd.join("Thesis/same.md")).unwrap(), "thesis");

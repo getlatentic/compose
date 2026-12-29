@@ -68,3 +68,31 @@ fn a_capitalised_note_the_user_typed_in_is_in_doubt() {
     fs::write(h.root.join("Foo.md"), "typed").unwrap();
     assert!(found(&h).iter().all(|(_, _, stale)| *stale));
 }
+
+#[test]
+fn a_waiting_new_spelling_is_in_the_next_runs_copy() {
+    let h = setup(&[("ideas/a.md", "a"), ("ideas/b.md", "b")]);
+    let waiting = |path: &str, content: &str| SandboxFile {
+        workspace_id: h.workspace_id.clone(),
+        relative_path: path.to_owned(),
+        content: Some(content.to_owned()),
+        is_respelled: true,
+    };
+    let files = [waiting("Ideas/a.md", "a"), waiting("Ideas/b.md", "b, edited")];
+    let folders = [RunFolder::alone(&h.workspace_id)];
+    let copy = prepare_edit_guard(EditGuard::Clone, "run-1", &folders, &files, &h.registry, &h.metadata, &h.review).expect("prepare").cwd;
+    assert_eq!((names(&copy), names(&copy.join("Ideas"))), (vec!["Ideas".to_owned()], vec!["a.md".to_owned(), "b.md".to_owned()]));
+    let changes = review_diff(&h.review, "run-1").expect("diff");
+    let told: Vec<_> = changes.iter().map(|found| (found.change.renamed_from.as_deref(), found.change.new_text.as_deref())).collect();
+    assert_eq!(told, [(Some("ideas/a.md"), Some("a")), (Some("ideas/b.md"), Some("b, edited"))]);
+}
+
+#[test]
+fn a_new_note_goes_in_its_folder_as_that_is_spelled() {
+    let h = setup(&[("ideas/a.md", "a")]);
+    let copy = prepare(&h, EditGuard::Clone);
+    fs::rename(copy.join("ideas"), copy.join("Ideas")).unwrap();
+    fs::write(copy.join("Ideas/new.md"), "new").unwrap();
+    assert_eq!(apply(&h, &h.workspace_id, "Ideas/new.md"), Ok(DONE));
+    assert_eq!((versions(&h, "ideas/new.md"), versions(&h, "Ideas/new.md")), (1, 0));
+}

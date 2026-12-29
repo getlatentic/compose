@@ -195,7 +195,7 @@ async function finishCloneReview(
 /**
  * Put what a run did on its copies in the real files, as the user asked for no
  * review. One whose file the user changed meanwhile is left for them to decide,
- * and with it every deletion in that folder: it may be the other half of a move.
+ * and with it every deletion, which come last: it may be the other half of a move.
  * A stopped run keeps what it did so far, as one that edits in place does.
  */
 async function applySandbox(set: WorkspaceStoreSet, get: WorkspaceStoreGet, workspaceId: string, runId: string): Promise<void> {
@@ -206,7 +206,7 @@ async function applySandbox(set: WorkspaceStoreSet, get: WorkspaceStoreGet, work
   const applied: SandboxChange[] = [];
   const left: SandboxChange[] = [];
   for (const change of changes) {
-    const isHeld = change.kind === "deleted" && left.some(({ workspaceId: folderId }) => folderId === change.workspaceId);
+    const isHeld = change.kind === "deleted" && left.length > 0;
     const outcome = change.stale ? "changedSince" : isHeld ? "failed" : await putInPlace(set, get, runId, change).catch(() => "failed" as const);
     if (outcome === "applied") applied.push(change);
     else left.push({ ...change, stale: outcome === "changedSince" });
@@ -284,6 +284,7 @@ async function finishSnapshotReview(
 }
 
 const beingApplied = new Set<string>();
+export const isBeingApplied = (suggestionId: string) => beingApplied.has(suggestionId);
 /** Too soon after a warning for it to have been read, as in a double click. */
 const UNREAD_MS = 1000;
 
@@ -325,7 +326,7 @@ export async function applyFileReviewChange(
     const message = errorMessage(error, "Could not apply this change");
     set((state) => ({
       workspaces: updateWorkspace(state.workspaces, workspaceId, (workspace) =>
-        markWorkspaceSuggestion(workspace, suggestion.id, "stale", message, Date.now()),
+        markWorkspaceSuggestion(workspace, suggestion.id, "pending", message, Date.now()),
       ),
     }));
   } finally {

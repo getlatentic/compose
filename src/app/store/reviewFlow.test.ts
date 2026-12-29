@@ -217,15 +217,11 @@ describe("a run over two folders whose changes need no review", () => {
     ]);
   });
 
-  it("deletes nothing in a folder while another change there waits", async () => {
-    changed = [
-      change("taken.md", { stale: true }),
-      change("old.md", { kind: "deleted" }),
-      change("old.md", { kind: "deleted", workspaceId: "ws" }),
-    ];
+  it("deletes nothing while another change waits: a note may have moved to another folder", async () => {
+    changed = [change("taken.md", { stale: true }), change("fine.md"), change("old.md", { kind: "deleted", workspaceId: "ws" })];
     const message = await finish();
-    expect(message.suggestions).toMatchObject([{ filePath: "taken.md" }, { filePath: "old.md", kind: "delete", workspaceId: "reading" }]);
-    expect(message.appliedChanges).toMatchObject([{ filePath: "old.md", workspaceId: "ws" }]);
+    expect(message.suggestions).toMatchObject([{ filePath: "taken.md" }, { filePath: "old.md", kind: "delete", workspaceId: "ws" }]);
+    expect(message.appliedChanges).toMatchObject([{ filePath: "fine.md" }]);
   });
 
   it("keeps what a stopped run did", async () => {
@@ -255,4 +251,18 @@ it("a change accepted for a file that is another by now goes on waiting, with a 
   expect(applyReviewChange).not.toHaveBeenCalled();
   await applyFileReviewChange(set as never, (() => state) as never, "ws", { ...warned, updatedAt: Date.now() - 2000 });
   expect(applyReviewChange).toHaveBeenCalledOnce();
+});
+
+it("a change that could not be put in place can be tried again", async () => {
+  let state = { ...(storeWith([suggestion()])() as object), saveAllDirtyBuffers: async () => undefined };
+  const set = (update: (current: never) => object) => {
+    state = { ...state, ...update(state as never) };
+  };
+  applyReviewChange.mockImplementationOnce(() => Promise.reject(new Error("disk full")));
+  await applyFileReviewChange(set as never, (() => state) as never, "ws", suggestion() as never);
+  expect(findWorkspaceSuggestion((state as never as { workspaces: never[] }).workspaces[0], "s1")).toMatchObject({
+    status: "pending",
+    statusMessage: "disk full",
+  });
+  expect(reviewCleanup).not.toHaveBeenCalled();
 });

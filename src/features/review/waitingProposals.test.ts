@@ -98,10 +98,20 @@ describe("waitingProposals", () => {
     expect(waitingProposals(chat)).toEqual({ files: [], suggestionIds: [] });
   });
 
-  it("leaves one in doubt waiting, whose warning the next would not have, and a new spelling", () => {
+  it("leaves one in doubt waiting, whose warning the next would not have, and the deletion that came with it", () => {
     const inDoubt = { ...rewrite("s1"), stale: true } as WorkspaceDocumentSuggestion;
+    const deleted: WorkspaceDocumentSuggestion = { ...base, id: "d1", runId: "run-s1", filePath: "old.md", status: "pending", kind: "delete", originalText: "Old.\n", originalSize: 5, stale: false };
+    const open = { "a.md": BEFORE, "old.md": "Old.\n" };
+    expect(waitingProposals(workspaceWith([inDoubt, deleted], open)).files).toEqual([]);
+    expect(waitingProposals(workspaceWith([rewrite("s1"), deleted], open)).suggestionIds).toEqual(["s1", "d1"]);
+  });
+
+  it("carries a new spelling, with the text of the note under its old one", () => {
     const renamed = { ...rewrite("s2", "pending", "B.md"), renamedFrom: "b.md" } as WorkspaceDocumentSuggestion;
-    expect(waitingProposals(workspaceWith([inDoubt, renamed], { "a.md": BEFORE, "B.md": BEFORE })).files).toEqual([]);
+    expect(notesToRead(workspaceWith([renamed]))).toEqual([{ workspaceId: FOLDER, path: "b.md" }]);
+    expect(waitingProposals(workspaceWith([renamed], { "b.md": BEFORE })).files).toEqual([
+      { workspaceId: FOLDER, relativePath: "B.md", content: AFTER, isRespelled: true },
+    ]);
   });
 
   it("carries a change of the front matter, unless the writer changed it too", () => {

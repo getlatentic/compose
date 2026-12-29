@@ -2,7 +2,7 @@
 
 use super::ReviewSessionStore;
 use crate::db::MetadataStore;
-use crate::files::find::{find_file, FoundFile};
+use crate::files::find::{find_file, find_live, place_for_new, FoundFile};
 use crate::files::respell::{respellings, Renamed};
 use crate::workspace::WorkspaceRegistry;
 use serde::{Deserialize, Serialize};
@@ -50,26 +50,28 @@ pub fn apply_review_change(
         .find(|folder| &folder.workspace_id == workspace_id)
         .ok_or_else(|| "the run was not over that folder".to_owned())?;
     let find = |root| find_file(root, relative_path).map_err(|error| error.to_string());
-    let (made, before, there) = (find(&folder.copy)?, find(&folder.start)?, find(&folder.real_root)?);
+    let (made, before) = (find(&folder.copy)?, find(&folder.start)?);
+    let there = find_live(&folder.real_root, relative_path, before.as_ref()).map_err(|error| error.to_string())?;
     let shown = store.shown(run_id, workspace_id, relative_path)?.unwrap_or_else(|| before.clone());
     if is_another(shown.as_ref(), made.as_ref(), there.as_ref()) {
         store.show(run_id, workspace_id, relative_path, there)?;
         return Ok(Accepted::ChangedSince);
     }
     let is_respelled = before.is_some_and(|file| &file.path != relative_path);
-    let at = there.as_ref().map_or(relative_path, |file| &file.path);
+    let at = there.as_ref().map_or_else(|| place_for_new(&folder.real_root, relative_path), |file| file.path.clone());
     if made.is_none() {
         if there.is_some() {
-            crate::files::soft_delete(real.registry, real.metadata, workspace_id, at).map_err(|error| error.to_string())?;
+            crate::files::soft_delete(real.registry, real.metadata, workspace_id, &at).map_err(|error| error.to_string())?;
         }
         return Ok(Accepted::Applied { renamed: Vec::new() });
     }
-    let renamed = if is_respelled { respellings(at, relative_path) } else { Vec::new() };
+    // Read first: nothing is renamed for a text that cannot be had.
+    let bytes = std::fs::read(folder.copy.join(relative_path)).map_err(|error| error.to_string())?;
+    let renamed = if is_respelled { respellings(&at, relative_path) } else { Vec::new() };
     for rename in &renamed {
         (real.rename)(workspace_id, rename)?;
     }
-    let bytes = std::fs::read(folder.copy.join(relative_path)).map_err(|error| error.to_string())?;
-    write(real, workspace_id, if is_respelled { relative_path } else { at }, bytes)?;
+    write(real, workspace_id, if is_respelled { relative_path } else { &at }, bytes)?;
     Ok(Accepted::Applied { renamed })
 }
 

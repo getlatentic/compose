@@ -4,6 +4,8 @@
 //! for review found its own edit missing, though its conversation said it
 //! had made it.
 
+use crate::files::find::find_file;
+use crate::files::respell::{respellings, Renamed};
 use serde::Deserialize;
 use std::path::{Component, Path};
 
@@ -16,6 +18,10 @@ pub struct SandboxFile {
     pub workspace_id: String,
     pub relative_path: String,
     pub content: Option<String>,
+    /// The earlier run changed how a name on the path is spelled. The path has it
+    /// the new way.
+    #[serde(default)]
+    pub is_respelled: bool,
 }
 
 /// A conversation's waiting proposals are a handful of notes; past these the
@@ -50,6 +56,9 @@ pub fn apply_sandbox_overlay(clone_root: &Path, files: &[SandboxFile]) -> Result
         let target = clone_root.join(&file.relative_path);
         match &file.content {
             Some(content) => {
+                if file.is_respelled {
+                    respell_copy(clone_root, &file.relative_path)?;
+                }
                 if let Some(parent) = target.parent() {
                     std::fs::create_dir_all(parent)
                         .map_err(|error| format!("could not prepare {}: {error}", file.relative_path))?;
@@ -67,13 +76,24 @@ pub fn apply_sandbox_overlay(clone_root: &Path, files: &[SandboxFile]) -> Result
     Ok(())
 }
 
+/// Spells the names of the copied file as `path` has them.
+fn respell_copy(clone_root: &Path, path: &str) -> Result<(), String> {
+    let Some(copied) = find_file(clone_root, path).map_err(|error| error.to_string())? else {
+        return Ok(());
+    };
+    for Renamed { from, to } in respellings(&copied.path, path) {
+        std::fs::rename(clone_root.join(&from), clone_root.join(&to)).map_err(|error| format!("could not rename {from} in the run: {error}"))?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
 
     fn file(path: &str, content: Option<&str>) -> SandboxFile {
-        SandboxFile { workspace_id: String::new(), relative_path: path.to_owned(), content: content.map(str::to_owned) }
+        SandboxFile { workspace_id: String::new(), relative_path: path.to_owned(), content: content.map(str::to_owned), is_respelled: false }
     }
 
     #[test]
