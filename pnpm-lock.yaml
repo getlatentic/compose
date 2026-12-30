@@ -50,8 +50,8 @@ importers:
         specifier: 5.3.0
         version: 5.3.0
       '@latentic/live-markdown':
-        specifier: ^0.9.0
-        version: 0.9.0(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+        specifier: ^0.10.0
+        version: 0.10.0(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
       '@tanstack/react-virtual':
         specifier: ^3.14.3
         version: 3.14.3(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
@@ -902,11 +902,11 @@ packages:
   '@latentic/lezer-markdown@1.0.1':
     resolution: {integrity: sha512-91lkuUgZYeAMyCeRbsMJA6dSvnxlQ4s6IR3Whs/NstsRSZxHGVLzlYsKrBvYaoFHHnb88QzShi8EKGgtVAiRBQ==}
 
-  '@latentic/live-markdown-core@0.9.0':
-    resolution: {integrity: sha512-EpntQer+Xbb3ry09Y//WENNp/l1bRNYvIZln7jPKk423yho09A3PtnLcvXvoxLwNDHTIU4CayETUeJ0yidM6Fg==}
+  '@latentic/live-markdown-core@0.10.0':
+    resolution: {integrity: sha512-VWKHk0hnN9uOzC4yIfWoHBTBtgBhNN5weF43toFqbi/FPI18N7aAceeEM4zA3eOX1wC45TTGa5UohLb/OzVE6Q==}
 
-  '@latentic/live-markdown@0.9.0':
-    resolution: {integrity: sha512-ZSpm2fPuqF1o1u22zV2qdNTH+/bF27bn/GsLFbbDPrMsFFRfaZrsSPjRYSaONpKCzkBWJ5deVeZCNUiMPkFFyw==}
+  '@latentic/live-markdown@0.10.0':
+    resolution: {integrity: sha512-pFaNHgzU4CXIaecDqpnqK/IY/3yodRSnF9CFQ+5gH3+WOAsrVFsKRni/Q351pgVsiq6NdVaZor+jbUg9xWFejg==}
     peerDependencies:
       react: ^18.0.0 || ^19.0.0
       react-dom: ^18.0.0 || ^19.0.0
@@ -5240,7 +5240,7 @@ snapshots:
       '@lezer/common': 1.5.7
       '@lezer/highlight': '@latentic/lezer-highlight@1.0.1'
 
-  '@latentic/live-markdown-core@0.9.0':
+  '@latentic/live-markdown-core@0.10.0':
     dependencies:
       '@codemirror/collab': 6.1.1
       '@codemirror/commands': 6.10.3
@@ -5259,9 +5259,9 @@ snapshots:
       turndown: 7.2.4
       yaml: 2.9.0
 
-  '@latentic/live-markdown@0.9.0(react-dom@18.3.1(react@18.3.1))(react@18.3.1)':
+  '@latentic/live-markdown@0.10.0(react-dom@18.3.1(react@18.3.1))(react@18.3.1)':
     dependencies:
-      '@latentic/live-markdown-core': 0.9.0
+      '@latentic/live-markdown-core': 0.10.0
       react: 18.3.1
       react-dom: 18.3.1(react@18.3.1)
 
