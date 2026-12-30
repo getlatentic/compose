@@ -1,6 +1,7 @@
 import { toHtml } from "hast-util-to-html";
 
 import { enrichClipboardTree } from "./clipboardRich";
+import { formsAsMarkdown } from "./formsAsMarkdown";
 import { createMarkdownProcessor } from "./processor";
 
 /**
@@ -16,7 +17,7 @@ const processor = createMarkdownProcessor();
 
 export function markdownToClipboardHtml(markdown: string): string | null {
   try {
-    const mdast = processor.parse(markdown);
+    const mdast = processor.parse(formsAsMarkdown(markdown));
     demoteMetaMermaidFences(mdast as MdastParent);
     const tree = processor.runSync(mdast);
     enrichClipboardTree(tree);

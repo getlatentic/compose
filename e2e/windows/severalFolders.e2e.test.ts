@@ -43,6 +43,7 @@ describe("two folders in one window", () => {
     await app.row("Else.md").waitFor();
     await tree(app).getByRole("button", { name: "New note in reading" }).click();
     await expect.poll(() => app.list("../reading")).toEqual(["Else.md", "Sub", "untitled-1.md"]);
+    await expect.poll(() => editor(app.page).innerText()).toContain("Untitled");
     await app.emit("menu://new-note", null);
     await expect.poll(() => app.list("../reading")).toEqual(["Else.md", "Sub", "untitled-1.md", "untitled-2.md"]);
     await app.row("Doc.md").click();

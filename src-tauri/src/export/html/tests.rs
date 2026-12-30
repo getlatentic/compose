@@ -2,7 +2,7 @@
 /// (possibly empty) SVG map to pass. Keeps one public entry point rather
 /// than two that must be kept in step.
 fn render_markdown_to_html(markdown: &str, title: &str, doc_dir: &Path) -> String {
-    render_markdown_to_html_with_mermaid(markdown, title, doc_dir, HashMap::new(), &ExportTypefaces::default())
+    render_markdown_to_html_with_drawings(markdown, title, doc_dir, Drawings::default(), &ExportTypefaces::default())
 }
 
 use super::math::*;
@@ -131,11 +131,12 @@ fn mermaid_tag_with_leading_space_still_renders_the_diagram() {
     // matches the tag case-insensitively — the export must agree.
     let mut svgs = HashMap::new();
     svgs.insert("graph TD; A-->B".to_string(), "<svg id=\"s\"></svg>".to_string());
-    let html = render_markdown_to_html_with_mermaid(
+    let html = render_markdown_to_html_with_drawings(
         "``` Mermaid\ngraph TD; A-->B\n```",
         "doc",
         &doc_dir(),
-        svgs, &ExportTypefaces::default(),
+        Drawings { mermaid_svgs: svgs, ..Drawings::default() },
+        &ExportTypefaces::default(),
     );
     assert!(
         html.contains("<figure class=\"mermaid-diagram\"><svg id=\"s\">"),
@@ -149,11 +150,12 @@ fn mermaid_fence_with_meta_exports_as_source_like_the_editor() {
     // "mermaid title=x" shows as source there and must export as source.
     let mut svgs = HashMap::new();
     svgs.insert("graph TD; A-->B".to_string(), "<svg id=\"m\"></svg>".to_string());
-    let html = render_markdown_to_html_with_mermaid(
+    let html = render_markdown_to_html_with_drawings(
         "```mermaid title=x\ngraph TD; A-->B\n```",
         "doc",
         &doc_dir(),
-        svgs, &ExportTypefaces::default(),
+        Drawings { mermaid_svgs: svgs, ..Drawings::default() },
+        &ExportTypefaces::default(),
     );
     assert!(!html.contains("<figure"), "meta fence must stay source: {html:.400}");
     assert!(html.contains("language-mermaid"), "{html:.400}");
@@ -165,11 +167,12 @@ fn list_nested_mermaid_fence_normalizes_its_tag_too() {
     // marks sit past 3 absolute columns.
     let mut svgs = HashMap::new();
     svgs.insert("graph LR; A-->B".to_string(), "<svg id=\"n\"></svg>".to_string());
-    let html = render_markdown_to_html_with_mermaid(
+    let html = render_markdown_to_html_with_drawings(
         "- item\n\n  ```Mermaid\n  graph LR; A-->B\n  ```",
         "doc",
         &doc_dir(),
-        svgs, &ExportTypefaces::default(),
+        Drawings { mermaid_svgs: svgs, ..Drawings::default() },
+        &ExportTypefaces::default(),
     );
     assert!(html.contains("<svg id=\"n\">"), "{html:.400}");
 }
@@ -180,11 +183,12 @@ fn mermaid_fence_language_is_matched_case_insensitively() {
     // exact-match, so the info token is normalized before parsing.
     let mut svgs = HashMap::new();
     svgs.insert("graph TD; A-->B".to_string(), "<svg id=\"c\"></svg>".to_string());
-    let html = render_markdown_to_html_with_mermaid(
+    let html = render_markdown_to_html_with_drawings(
         "```Mermaid\ngraph TD; A-->B\n```",
         "doc",
         &doc_dir(),
-        svgs, &ExportTypefaces::default(),
+        Drawings { mermaid_svgs: svgs, ..Drawings::default() },
+        &ExportTypefaces::default(),
     );
     assert!(
         html.contains("<figure class=\"mermaid-diagram\"><svg id=\"c\">"),
@@ -282,11 +286,12 @@ fn mermaid_fence_without_svg_falls_back_to_source() {
 fn mermaid_fence_with_svg_is_inlined_as_a_diagram() {
     let mut svgs = HashMap::new();
     svgs.insert("graph TD; A-->B".to_string(), "<svg id=\"d\"></svg>".to_string());
-    let html = render_markdown_to_html_with_mermaid(
+    let html = render_markdown_to_html_with_drawings(
         "```mermaid\ngraph TD; A-->B\n```",
         "doc",
         &doc_dir(),
-        svgs, &ExportTypefaces::default(),
+        Drawings { mermaid_svgs: svgs, ..Drawings::default() },
+        &ExportTypefaces::default(),
     );
     assert!(
         html.contains("<figure class=\"mermaid-diagram\"><svg id=\"d\">"),
@@ -415,4 +420,49 @@ fn a_mermaid_fence_is_recognised_however_it_is_written() {
     assert_eq!(normalized("```rust"), "```rust");
     assert_eq!(normalized("```mermaidish"), "```mermaidish", "a prefix is not a match");
     assert_eq!(normalized("plain text"), "plain text");
+}
+
+fn with_html(markdown: &str, drawn: &[(&str, &str)]) -> String {
+    let html = drawn.iter().map(|(source, html)| ((*source).to_owned(), (*html).to_owned())).collect();
+    let drawings = Drawings { html, ..Drawings::default() };
+    render_markdown_to_html_with_drawings(markdown, "doc", &doc_dir(), drawings, &ExportTypefaces::default())
+}
+
+#[test]
+fn html_goes_in_as_the_front_end_cleaned_it() {
+    let drawn = [("<p>\na</p>", "<p>clean</p>")];
+    for note in ["<p>\na</p>", "> <p>\n> a</p>", "- b\n\n  <p>\n  a</p>"] {
+        let html = with_html(note, &drawn);
+        assert!(html.contains("<p>clean</p>"), "{note:?}: {html}");
+    }
+}
+
+#[test]
+fn html_no_one_cleaned_shows_as_its_source() {
+    let html = with_html("<div>\n<script>run()</script>\nwords</div>", &[]);
+    assert!(!html.contains("<script>"), "{html}");
+    assert!(html.contains("&lt;script&gt;run()"), "{html}");
+}
+
+#[test]
+fn a_break_in_the_text_goes_in_and_comments_stay_out() {
+    let html = with_html("a<br>b <b onclick=\"run()\">c</b>\n\n<!-- secret -->", &[("<br>", "<br>")]);
+    assert!(html.contains("a<br>b"), "{html}");
+    assert!(!html.contains("onclick") && !html.contains("secret"), "{html}");
+}
+
+#[test]
+fn code_in_html_is_told_apart_by_its_spaces() {
+    let html = with_html("- b\n\n  <pre>\n    a</pre>\n\nc\n\n<pre>\n      a</pre>", &[("<pre>\n  a</pre>", "ONE"), ("<pre>\n      a</pre>", "TWO")]);
+    assert!(html.contains("ONE") && html.contains("TWO"), "{html}");
+}
+
+#[test]
+fn words_behind_a_comment_stay() {
+    assert!(with_html("<!-- a --> Words", &[]).contains("Words"));
+}
+
+#[test]
+fn the_page_runs_no_script() {
+    assert!(with_html("a", &[]).contains("script-src 'none'"));
 }

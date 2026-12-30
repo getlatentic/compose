@@ -6,8 +6,8 @@
 //!   footnotes).
 //! - **YAML frontmatter is dropped** — it is document metadata, not body, so
 //!   comrak's `front_matter_delimiter` recognizes and skips it.
-//! - **Raw inline HTML is escaped** (comrak's safe default), so the export
-//!   webview never executes scripts embedded in a document.
+//! - **HTML in the note** goes in only as the front end cleaned it
+//!   ([`html_drawn`]), and the page's policy runs no script.
 //! - **Local images are inlined** as base64 `data:` URIs, so the rendered HTML
 //!   has no external/file dependencies and the PDF webview needs no filesystem
 //!   access (which sidesteps WKWebView's file-subresource sandboxing).
@@ -20,6 +20,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 mod collection;
+mod html_drawn;
 mod images;
 mod math;
 mod preprocess;
@@ -30,20 +31,30 @@ use super::mermaid::{MermaidRenderer, MERMAID_LANG};
 use super::typeface::ExportTypefaces;
 pub(crate) use collection::{render_collection, Section};
 pub(in crate::export) use images::inline_local_images;
+use html_drawn::put_html_drawn;
 use math::render_math_to_mathml;
 use preprocess::preprocess_markdown;
 
-/// Like [`render_markdown_to_html`], but inlines front-end-rendered mermaid
-/// diagrams: `mermaid_svgs` maps a fence's (trimmed) source to its SVG. A fence
-/// without an entry degrades to its source as a code block.
-pub fn render_markdown_to_html_with_mermaid(
+/// The parts of a note that only the front end can draw, by their source. One
+/// without an entry shows as its source.
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Drawings {
+    /// SVG by the trimmed source of a mermaid fence.
+    pub mermaid_svgs: HashMap<String, String>,
+    /// Clean HTML by the HTML of the note.
+    pub html: HashMap<String, String>,
+}
+
+/// A note as a standalone page, with `drawings` in their places.
+pub fn render_markdown_to_html_with_drawings(
     markdown: &str,
     title: &str,
     doc_dir: &Path,
-    mermaid_svgs: HashMap<String, String>,
+    drawings: Drawings,
     typefaces: &ExportTypefaces,
 ) -> String {
-    let body = markdown_to_body(markdown, mermaid_svgs);
+    let body = markdown_to_body(markdown, drawings);
     let body = inline_local_images(&body, doc_dir);
     wrap_document(title, &body, typefaces)
 }
@@ -51,7 +62,7 @@ pub fn render_markdown_to_html_with_mermaid(
 /// A note's markdown as HTML body content only (no document, no images
 /// inlined), for a card that lays it out itself.
 pub fn markdown_fragment(markdown: &str) -> String {
-    markdown_to_body(markdown, HashMap::new())
+    markdown_to_body(markdown, Drawings::default())
 }
 
 /// A plain-text document as a standalone page: its text exactly as written,
@@ -61,13 +72,13 @@ pub fn render_plain_text_to_html(text: &str, title: &str, typefaces: &ExportType
 }
 
 /// comrak GFM render of the body: syntax-highlighted code fences, mermaid fences
-/// swapped for their SVG. Frontmatter skipped; raw HTML escaped.
-fn markdown_to_body(markdown: &str, mermaid_svgs: HashMap<String, String>) -> String {
+/// swapped for their SVG, HTML for its clean form. Frontmatter skipped.
+fn markdown_to_body(markdown: &str, drawings: Drawings) -> String {
     // Syntax-highlight fenced code so the export matches the editor. A
     // `mermaid` fence is intercepted first by the per-language renderer below
     // (it wins over the highlighter), so it becomes its diagram; every other
     // language is highlighted.
-    let mermaid = MermaidRenderer::new(mermaid_svgs);
+    let mermaid = MermaidRenderer::new(drawings.mermaid_svgs);
     let mut plugins = comrak::options::Plugins::default();
     plugins.render.codefence_syntax_highlighter = Some(syntect_adapter());
     plugins
@@ -76,7 +87,12 @@ fn markdown_to_body(markdown: &str, mermaid_svgs: HashMap<String, String>) -> St
         .insert(MERMAID_LANG.to_string(), &mermaid);
 
     let prepared = preprocess_markdown(markdown);
-    let html = comrak::markdown_to_html_with_plugins(&prepared, &comrak_options(), &plugins);
+    let options = comrak_options();
+    let arena = comrak::Arena::new();
+    let root = comrak::parse_document(&arena, &prepared, &options);
+    put_html_drawn(root, &drawings.html);
+    let mut html = String::new();
+    comrak::format_html_with_plugins(root, &options, &mut html, &plugins).expect("a String takes all that is written to it");
     render_math_to_mathml(&html)
 }
 
@@ -99,9 +115,8 @@ fn comrak_options() -> comrak::Options<'static> {
     options.extension.math_dollars = true;
     // Recognize and skip a leading `---\n…\n---` YAML block.
     options.extension.front_matter_delimiter = Some("---".to_string());
-    // `render.unsafe_` stays false: raw inline HTML is escaped rather than
-    // passed through, so a document can never inject a runnable <script> into
-    // the export webview.
+    // `render.unsafe_` stays false: HTML as the note has it never reaches the
+    // page, so a document can not put a <script> in the export webview.
     options
 }
 
@@ -123,6 +138,7 @@ fn syntect_adapter() -> &'static comrak::plugins::syntect::SyntectAdapter {
 fn wrap_document(title: &str, body: &str, typefaces: &ExportTypefaces) -> String {
     format!(
         "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
+         <meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'none'; object-src 'none'\">\n\
          <title>{title}</title>\n<style>{fonts}{body_css}{css}{families}</style>\n</head>\n\
          <body class=\"compose-export\">\n{body}\n</body>\n</html>",
         title = escape_html(title),
