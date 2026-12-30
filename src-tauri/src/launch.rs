@@ -2,12 +2,13 @@
 //! its setup hook does once the app exists, and what it does on the events
 //! the run loop delivers.
 
-use tauri::{App, AppHandle, Emitter, Manager, RunEvent, Wry};
+use tauri::{App, AppHandle, Manager, RunEvent, Wry};
 
+use crate::live_notes::LiveNotes;
 use crate::open_with::PendingOpenUrls;
 use crate::{
-    app_group, autocorrect, boot_native_mark, capture, clipboard, data_reset, db, deep_link, external,
-    files, harness, index, logging, login_item, main_window, menu, open_with, paged, profile_migration, quit, review,
+    app_group, autocorrect, boot_native_mark, capture, clipboard, conversations, data_reset, db, deep_link, external,
+    files, harness, index, logging, login_item, main_window, main_windows, menu, open_with, paged, profile_migration, quit, review,
     services, share_inbox, spotlight, stale_state, user_tool_dirs, workspace,
 };
 #[cfg(target_os = "macos")]
@@ -62,6 +63,8 @@ pub(crate) fn builder() -> tauri::Builder<Wry> {
         .manage(paged::PagedDocuments::default())
         .manage(PendingOpenUrls::default())
         .manage(quit::Quitting::default())
+        .manage(main_windows::MainWindows::default())
+        .manage(conversations::OpenConversations::default())
         .manage(services::PendingServiceText::default())
         .manage(share_inbox::ShareInboxState::default())
         .manage(clipboard::ClipboardHistory::default())
@@ -96,6 +99,7 @@ pub(crate) fn setup(app: &mut App, boot_script: String) -> Result<(), Box<dyn st
     boot_native_mark("setup-entered");
     boot_native_mark("setup-start");
     let app_handle = app.handle().clone();
+    app.manage(LiveNotes::new(&app_handle));
     // Opened at login, or started by the shortcuts helper for the quick
     // note, Compose starts with only the quick note: its window waits
     // until the user comes to it. The login is asked now, while the
@@ -109,6 +113,9 @@ pub(crate) fn setup(app: &mut App, boot_script: String) -> Result<(), Box<dyn st
     route_menu_events(app);
     quit::install(&app_handle);
     init_stores(&app_handle);
+    if !windowless {
+        main_window::open_the_others(&app_handle);
+    }
     start_extension_feeds(&app_handle);
     start_capture(&app_handle, windowless, quick_note);
     start_background_work(&app_handle);
@@ -139,13 +146,17 @@ fn route_menu_events(app: &mut App) {
     // File → Print (⌘P) lives on the builder menu (set at construction so
     // there's no menu-bar flash). Here we only route its event: Print emits
     // `menu://print`, which the editor turns into a system print-panel run.
-    // Every item the menu builds forwards as `menu://<id>`; the front
-    // end decides what each one means. Driven off the same list the
+    // Every item the menu builds forwards as `menu://<id>` to the window the
+    // user is in; its page decides what each one means. Driven off the same list the
     // menu is built from, so an item can't ship with nothing listening.
     app.on_menu_event(|app, event| {
+        if event.id() == menu::NEW_WINDOW {
+            main_window::open_another(app);
+            return;
+        }
         for id in menu::MENU_EVENT_IDS {
             if event.id() == id {
-                let _ = app.emit(&format!("menu://{id}"), ());
+                main_window::emit_menu_choice(app, &format!("menu://{id}"));
                 return;
             }
         }
@@ -208,6 +219,8 @@ fn init_stores(app_handle: &AppHandle) {
     let metadata = app_handle.state::<db::MetadataStore>();
     if let Err(error) = metadata.init_from_app(app_handle) {
         eprintln!("metadata store init failed: {error}");
+    } else if let Err(error) = metadata.end_pending_moves() {
+        eprintln!("{error}");
     }
 }
 
@@ -302,8 +315,8 @@ pub(crate) fn handle_run_event(app_handle: &AppHandle, event: RunEvent) {
                 }
             }
         }
-        // The Dock icon of a Compose running without its window, as after a
-        // login launch or once the window was closed.
+        // The Dock icon: the window used last, or a new one of a Compose running
+        // without any, as after a login launch or once they were closed.
         #[cfg(target_os = "macos")]
         RunEvent::Reopen { .. } => main_window::ensure(app_handle),
         // The app is going, however it was told to: signal every in-flight agent
@@ -313,17 +326,23 @@ pub(crate) fn handle_run_event(app_handle: &AppHandle, event: RunEvent) {
             app_handle
                 .state::<harness::runner::RunnerState>()
                 .cancel_all();
+            app_handle.state::<LiveNotes>().save_for_quit();
             app_handle.state::<paged::PagedDocuments>().save_all();
         }
         RunEvent::WindowEvent { label, event: tauri::WindowEvent::Destroyed, .. } => {
+            app_handle.state::<LiveNotes>().window_left(&label);
+            // A large file takes a while to write.
+            let (app, closed) = (app_handle.clone(), label.clone());
+            std::thread::spawn(move || app.state::<paged::PagedDocuments>().window_left(&closed));
             quit::window_closed(app_handle, &label);
-            // Closing the window while the quick note keeps Compose running
-            // leaves an agent's edits with nothing to show or stop them.
-            if label == main_window::LABEL {
-                app_handle
-                    .state::<harness::runner::RunnerState>()
-                    .cancel_all();
-            }
+            app_handle.state::<conversations::OpenConversations>().window_left(&label);
+            app_handle.state::<harness::runner::RunnerState>().cancel_of_window(&label);
+            app_handle.state::<main_windows::MainWindows>().closed(&label);
+            main_windows::remember(app_handle);
+        }
+        RunEvent::WindowEvent { label, event: tauri::WindowEvent::Focused(true), .. } if main_windows::is_main(&label) => {
+            app_handle.state::<main_windows::MainWindows>().came_to_front(&label);
+            main_windows::remember(app_handle);
         }
         _ => {}
     }

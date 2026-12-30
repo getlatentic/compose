@@ -22,6 +22,7 @@ use serde::Serialize;
 use crate::db::MetadataStore;
 use crate::external::ExternalFilesRegistry;
 use crate::files::{WorkspaceFileContent, WorkspaceFileEntry};
+use crate::main_windows::Shown;
 use crate::workspace::WorkspaceRegistry;
 
 /// How long the web view is willing to wait for its own data. The reads below
@@ -41,9 +42,20 @@ const MAX_INLINE_DOCUMENT_BYTES: u64 = 2 * 1024 * 1024;
 pub struct BootPayload {
     workspaces: Option<crate::workspace::WorkspaceList>,
     external_files: Option<crate::external::ExternalFilesList>,
+    trees: Vec<Tree>,
+    active_file: Option<ActiveFile>,
+}
+
+/// A shown workspace's tree as the last scan recorded it: its files, and the
+/// folders those files can't reveal. A folder holding no markdown file is
+/// invisible to the document inventory, and those are precisely the rows that
+/// would appear a beat after the rest of the tree.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Tree {
+    workspace_id: String,
     files: Vec<WorkspaceFileEntry>,
     folders: Vec<String>,
-    active_file: Option<ActiveFile>,
 }
 
 #[derive(Debug, Serialize)]
@@ -61,11 +73,11 @@ struct ActiveFile {
 /// state with it rather than fetch it. Read for each main window, so one made
 /// again later starts from the notes as they are then. An empty string when
 /// there is nothing useful to say, which injects nothing.
-pub fn init_script(profile_dir: Option<PathBuf>) -> String {
+pub fn init_script(profile_dir: Option<PathBuf>, shown: Shown) -> String {
     let Some(profile_dir) = profile_dir else {
         return String::new();
     };
-    let payload = read_within_deadline(profile_dir);
+    let payload = read_within_deadline(profile_dir, shown);
     if payload.workspaces.is_none() {
         return String::new();
     }
@@ -94,22 +106,23 @@ fn js_string(value: &str) -> String {
 /// Run the reads on their own thread and take whatever is done in time. The
 /// thread is left to finish into a dropped channel rather than being waited on,
 /// so a stalled vault delays nothing.
-fn read_within_deadline(profile_dir: PathBuf) -> BootPayload {
+fn read_within_deadline(profile_dir: PathBuf, shown: Shown) -> BootPayload {
     let (sender, receiver) = mpsc::channel();
     std::thread::spawn(move || {
-        let _ = sender.send(read(&profile_dir));
+        let _ = sender.send(read(&profile_dir, &shown));
     });
     receiver.recv_timeout(READ_DEADLINE).unwrap_or_default()
 }
 
-pub(crate) fn read(profile_dir: &Path) -> BootPayload {
+pub(crate) fn read(profile_dir: &Path, shown: &Shown) -> BootPayload {
     let registry = WorkspaceRegistry::default();
     if registry.init_from_dir(profile_dir).is_err() {
         return BootPayload::default();
     }
-    let Ok(list) = registry.list() else {
+    let Ok(mut list) = registry.list() else {
         return BootPayload::default();
     };
+    shown.activate_in(&mut list);
 
     let external_registry = ExternalFilesRegistry::default();
     let external_files = external_registry
@@ -117,39 +130,31 @@ pub(crate) fn read(profile_dir: &Path) -> BootPayload {
         .ok()
         .and_then(|_| external_registry.list().ok());
 
-    let active_id = list.active_workspace_id.clone();
-    let (files, folders) = active_id
-        .as_deref()
-        .map(|id| inventory(profile_dir, id))
-        .unwrap_or_default();
-    let active_file = active_id
+    let trees = trees(profile_dir, &list.shown_workspace_ids);
+    let active_file = list
+        .active_workspace_id
         .as_deref()
         .and_then(|id| open_document(&registry, &list, id));
 
     BootPayload {
         workspaces: Some(list),
         external_files,
-        files,
-        folders,
+        trees,
         active_file,
     }
 }
 
-/// The active vault's tree as the last scan recorded it — its files, and the
-/// folders those files can't reveal. A folder holding no markdown file is
-/// invisible to the document inventory, and those are precisely the rows that
-/// used to appear a beat after the rest of the tree.
-fn inventory(profile_dir: &Path, workspace_id: &str) -> (Vec<WorkspaceFileEntry>, Vec<String>) {
+fn trees(profile_dir: &Path, workspace_ids: &[String]) -> Vec<Tree> {
     let metadata = MetadataStore::default();
-    if metadata.init_from_dir(profile_dir).is_err() {
-        return (Vec::new(), Vec::new());
+    if workspace_ids.is_empty() || metadata.init_from_dir(profile_dir).is_err() {
+        return Vec::new();
     }
-    let files = metadata
-        .document_inventory(workspace_id)
-        .map(crate::files::inventory_entries)
-        .unwrap_or_default();
-    let folders = metadata.folder_inventory(workspace_id).unwrap_or_default();
-    (files, folders)
+    let tree_of = |workspace_id: &String| Tree {
+        workspace_id: workspace_id.clone(),
+        files: metadata.document_inventory(workspace_id).map(crate::files::inventory_entries).unwrap_or_default(),
+        folders: metadata.folder_inventory(workspace_id).unwrap_or_default(),
+    };
+    workspace_ids.iter().map(tree_of).collect()
 }
 
 /// The document the last session left open, read through the same path the
@@ -259,23 +264,35 @@ mod tests {
     fn the_payload_carries_the_whole_first_screen() {
         let profile = launched_once("# Note\n\nBody");
 
-        let payload = read(&profile.dir);
+        let payload = read(&profile.dir, &Shown::LastUsed);
 
         let workspaces = payload.workspaces.expect("the workspace list");
         assert_eq!(workspaces.workspaces.len(), 1, "the registered workspace");
         assert_eq!(
-            payload.files.iter().map(|entry| entry.relative_path.as_str()).collect::<Vec<_>>(),
+            payload.trees[0].files.iter().map(|entry| entry.relative_path.as_str()).collect::<Vec<_>>(),
             vec!["note.md"],
             "the tree, from the inventory the last scan wrote"
         );
         assert_eq!(
-            payload.folders,
+            payload.trees[0].folders,
             vec!["images".to_owned()],
             "a folder with no markdown file in it can only come from here"
         );
         let active = payload.active_file.expect("the open document");
         assert_eq!(active.relative_path, "note.md");
         assert_eq!(active.content, "# Note\n\nBody", "the text, not just the path");
+    }
+
+    #[test]
+    fn a_window_that_asks_for_a_folder_is_given_the_list_and_no_folder() {
+        let profile = launched_once("# Note");
+
+        let payload = read(&profile.dir, &Shown::Choosing);
+
+        let list = payload.workspaces.expect("the workspace list");
+        assert_eq!(list.workspaces.len(), 1);
+        assert_eq!(list.active_workspace_id, None);
+        assert!(payload.trees.is_empty() && payload.active_file.is_none());
     }
 
     #[test]
@@ -289,7 +306,7 @@ mod tests {
             .expect("clear tabs");
 
         assert!(
-            read(&profile.dir).active_file.is_none(),
+            read(&profile.dir, &Shown::LastUsed).active_file.is_none(),
             "no open tab means there is no document to inline"
         );
     }
@@ -298,10 +315,10 @@ mod tests {
     fn an_oversized_document_is_left_to_the_normal_read() {
         let profile = launched_once(&"x".repeat(MAX_INLINE_DOCUMENT_BYTES as usize + 1));
 
-        let payload = read(&profile.dir);
+        let payload = read(&profile.dir, &Shown::LastUsed);
 
         assert!(payload.active_file.is_none(), "past the cap, the round-trip is cheaper");
-        assert_eq!(payload.files.len(), 1, "the tree is still worth carrying");
+        assert_eq!(payload.trees[0].files.len(), 1, "the tree is still worth carrying");
     }
 
     /// The document is arbitrary user text going into a JavaScript source
@@ -312,7 +329,7 @@ mod tests {
         let hostile = "quote \" backslash \\ newline \n </script> sep \u{2028}\u{2029} done";
         let profile = launched_once(hostile);
 
-        let script = init_script(Some(profile.dir.clone()));
+        let script = init_script(Some(profile.dir.clone()), Shown::LastUsed);
 
         let literal = script
             .strip_prefix("window.__COMPOSE_BOOT__ = JSON.parse(")
@@ -337,7 +354,7 @@ mod tests {
     fn a_profile_with_no_workspaces_still_answers() {
         let profile = tempdir().expect("profile dir");
 
-        let script = init_script(Some(profile.path().to_owned()));
+        let script = init_script(Some(profile.path().to_owned()), Shown::LastUsed);
 
         assert!(script.starts_with("window.__COMPOSE_BOOT__ ="), "got: {script}");
         assert!(script.contains("workspaces"), "an empty list is still a list");
@@ -345,6 +362,6 @@ mod tests {
 
     #[test]
     fn no_profile_directory_injects_nothing() {
-        assert_eq!(init_script(None), "");
+        assert_eq!(init_script(None, Shown::LastUsed), "");
     }
 }

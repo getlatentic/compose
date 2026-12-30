@@ -3,15 +3,15 @@ import { showErrorToast } from "../../features/toast/toastStore";
 import { saveLargeDocuments } from "../../lib/editor/largeDocumentSaves";
 import { duplicatePath as duplicatePathIpc } from "../../lib/ipc/filesClient";
 import { addTreeEntries } from "../workspace/files";
-import { updateWorkspace } from "./internals";
+import { folderFor, updateWorkspace } from "./internals";
 
 /** Duplicate a note or a folder from the tree. */
 export const createDuplicateSlice = (
   set: WorkspaceStoreSet,
   get: WorkspaceStoreGet,
 ): Pick<WorkspaceState, "duplicatePath"> => ({
-  duplicatePath: async (relativePath) => {
-    const workspace = get().activeWorkspace();
+  duplicatePath: async (relativePath, workspaceId) => {
+    const workspace = folderFor(get, workspaceId);
     if (!workspace) {
       return;
     }

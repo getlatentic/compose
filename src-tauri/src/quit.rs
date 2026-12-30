@@ -10,6 +10,8 @@ use std::time::Duration;
 
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
+use crate::live_notes::LiveNotes;
+
 /// Sent to each window that has something to save; it answers `quit_saved`.
 pub const SAVE_BEFORE_QUIT: &str = "save-before-quit";
 
@@ -107,7 +109,9 @@ fn ask_windows(app: &AppHandle) -> bool {
     true
 }
 
+/// The windows have handed over what was typed: it is saved, and the app ends.
 fn finish(app: &AppHandle) {
+    app.state::<LiveNotes>().save_for_quit();
     if let Err(error) = app.run_on_main_thread(platform::allow) {
         eprintln!("quit: {error}");
     }

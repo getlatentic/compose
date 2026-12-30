@@ -7,12 +7,12 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager, Runtime, State, WebviewWindow};
 
 use crate::db::now_ms;
 use crate::document_kind::DocumentKind;
-use crate::files::unsaved_copy::keep_replaced_external;
-use crate::files::{read_at, write_at, FileError, WorkspaceFileContent, WorkspaceWriteResult};
+use crate::files::{read_at, FileError, WorkspaceFileContent};
+use crate::main_windows::{tell_others, News};
 use crate::workspace::WorkspaceRegistry;
 
 const PERSIST_VERSION: u32 = 1;
@@ -128,7 +128,7 @@ impl ExternalFilesRegistry {
             .map_err(|error| format!("could not open {}: {error}", path.display()))?;
         // Canonicalization follows symlinks, so the policy checks must hold on
         // the TARGET: a `note.md` symlink must not smuggle an arbitrary file
-        // into the registry (and into external_write_file's reach).
+        // into the registry (and so may be written).
         if !canonical.is_file() {
             return Err(format!("{} is not a file", canonical.display()));
         }
@@ -321,19 +321,25 @@ pub fn external_list(
 }
 
 #[tauri::command(async)]
-pub fn external_add(
+pub fn external_add<R: Runtime>(
     path: String,
+    window: WebviewWindow<R>,
     registry: State<'_, ExternalFilesRegistry>,
 ) -> Result<ExternalAddResult, String> {
-    registry.add(&path)
+    let added = registry.add(&path)?;
+    tell_others(&window, News::OutsideFiles);
+    Ok(added)
 }
 
 #[tauri::command(async)]
-pub fn external_remove(
+pub fn external_remove<R: Runtime>(
     path: String,
+    window: WebviewWindow<R>,
     registry: State<'_, ExternalFilesRegistry>,
 ) -> Result<ExternalFilesList, String> {
-    registry.remove(&path)
+    let left = registry.remove(&path)?;
+    tell_others(&window, News::OutsideFiles);
+    Ok(left)
 }
 
 #[tauri::command(async)]
@@ -364,28 +370,13 @@ pub fn external_read_file(
 /// has no root, so its own folder stands in: the scope is additive and covers
 /// only folders holding a file the user opened. Failing to widen it costs the
 /// images, not the file, so it must not fail the read.
-fn allow_images_beside(app: &AppHandle, file: &Path) {
+pub(crate) fn allow_images_beside<R: Runtime>(app: &AppHandle<R>, file: &Path) {
     let Some(dir) = file.parent() else {
         return;
     };
     if let Err(error) = app.asset_protocol_scope().allow_directory(dir, true) {
         eprintln!("asset scope allow failed for {}: {error}", dir.display());
     }
-}
-
-#[tauri::command(async)]
-pub fn external_write_file(
-    path: String,
-    content: String,
-    expected_last_modified_ms: Option<i64>,
-    registry: State<'_, ExternalFilesRegistry>,
-) -> Result<WorkspaceWriteResult, FileError> {
-    require_registered(&registry, &path)?;
-    // Expecting no time is the user's choice of their text over the file's.
-    if expected_last_modified_ms.is_none() {
-        keep_replaced_external(Path::new(&path), &content)?;
-    }
-    write_at(Path::new(&path), &content, expected_last_modified_ms)
 }
 
 #[tauri::command(async)]
@@ -405,6 +396,7 @@ pub fn resolve_open_path(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::files::write_at;
 
     fn registry_in(dir: &Path) -> ExternalFilesRegistry {
         let registry = ExternalFilesRegistry::default();

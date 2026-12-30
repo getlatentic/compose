@@ -7,6 +7,7 @@ fn main() {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
 
+    use compose_lib::live_notes::LiveNotes;
     use compose_lib::quit::{self, Quitting, SAVE_BEFORE_QUIT};
     use objc2::runtime::AnyObject;
     use objc2::{msg_send, sel, MainThreadMarker};
@@ -20,6 +21,7 @@ fn main() {
         .manage(Quitting::default())
         .build(mock_context(noop_assets()))
         .expect("the app builds");
+    app.manage(LiveNotes::new(app.handle()));
     app.set_activation_policy(tauri::ActivationPolicy::Prohibited);
 
     // Stands in for the page: it answers from outside the main thread, a moment later.

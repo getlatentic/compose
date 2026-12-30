@@ -1,10 +1,12 @@
 //! Moving a folder, with everything in it, to another place in its workspace.
 
-use tauri::State;
+use tauri::{Runtime, State, WebviewWindow};
 
 use super::rename_exclusive::rename_exclusive;
-use super::{already_exists_as, ensure_vault_metadata, FileError};
+use super::{already_exists_as, ensure_vault_metadata, place, same_file, FileError};
 use crate::db::MetadataStore;
+use crate::live_notes::LiveNotes;
+use crate::main_windows::moving;
 use crate::workspace::WorkspaceRegistry;
 
 /// Move the folder at `from_relative` to `to_relative`, a free name in a
@@ -33,18 +35,24 @@ pub(crate) fn move_folder(
             message: format!("there is no folder to move {from_relative} into"),
         });
     }
-    rename_exclusive(&from, &to).map_err(|error| already_exists_as(error, to_relative))
+    // Only spelled another way, it is there already, and is itself.
+    let moved = if same_file(&from, &to) { std::fs::rename(&from, &to) } else { rename_exclusive(&from, &to) };
+    moved.map_err(|error| already_exists_as(error, to_relative))
 }
 
 #[tauri::command(async)]
-pub fn workspace_move_folder(
+pub fn workspace_move_folder<R: Runtime>(
     workspace_id: String,
     from_relative: String,
     to_relative: String,
+    window: WebviewWindow<R>,
     registry: State<'_, WorkspaceRegistry>,
     metadata: State<'_, MetadataStore>,
+    live: State<'_, LiveNotes>,
 ) -> Result<(), FileError> {
-    move_folder_and_documents(&registry, &metadata, &workspace_id, &from_relative, &to_relative)
+    let from = registry.resolve_workspace_path(&workspace_id, &from_relative)?;
+    let to = registry.resolve_workspace_path(&workspace_id, &to_relative)?;
+    moving(&window, &from, &to, || live.moving(&from, &to, || move_folder_and_documents(&registry, &metadata, &workspace_id, &from_relative, &to_relative)))
 }
 
 /// [`move_folder`], then the metadata of every note inside follows it. Shared
@@ -58,9 +66,8 @@ pub(crate) fn move_folder_and_documents(
 ) -> Result<(), FileError> {
     let root = registry.workspace_root(workspace_id)?;
     ensure_vault_metadata(metadata, workspace_id, &root)?;
-    move_folder(registry, workspace_id, from_relative, to_relative)?;
-    metadata.rename_folder_documents(workspace_id, from_relative, to_relative)?;
-    Ok(())
+    let [from, to] = [from_relative, to_relative].map(|path| place(registry, workspace_id, path));
+    metadata.moving(from?, to?, || move_folder(registry, workspace_id, from_relative, to_relative))
 }
 
 #[cfg(test)]
@@ -87,6 +94,16 @@ mod tests {
 
     fn read(dir: &TempDir, relative: &str) -> String {
         fs::read_to_string(dir.path().join(relative)).unwrap()
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_folder_can_be_only_capitalised() {
+        let (dir, registry, id) = workspace();
+        write(&dir, "projects/plan.md", "# Plan");
+        move_folder(&registry, &id, "projects", "Projects").expect("move");
+        let names: Vec<_> = fs::read_dir(dir.path()).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+        assert_eq!(names, ["Projects"]);
     }
 
     #[test]

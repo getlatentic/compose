@@ -6,8 +6,9 @@
  *
  * Plain JavaScript in a string: it runs in the page before the app's scripts.
  */
-export const TAURI_SHIM = String.raw`
+export const tauriShim = (label: string): string => String.raw`
 (() => {
+  const label = ${JSON.stringify(label)};
   const callbacks = new Map();
   const listeners = new Map();
   const register = (callback, once = false) => {
@@ -82,7 +83,7 @@ export const TAURI_SHIM = String.raw`
     runCallback: run,
     callbacks,
     convertFileSrc: (path, protocol = "asset") => protocol + "://localhost/" + encodeURIComponent(path),
-    metadata: { currentWindow: { label: "main" }, currentWebview: { windowLabel: "main", label: "main" } },
+    metadata: { currentWindow: { label }, currentWebview: { windowLabel: label, label } },
   };
   window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: (_event, id) => callbacks.delete(id) };
   window.__e2e = { emit, chooseMenuItem, menuLabels: () => poppedUp.map((entry) => entry.label) };

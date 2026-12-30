@@ -228,8 +228,8 @@ mod tests {
     use super::*;
     use crate::db::snapshot::SNAPSHOT_RETENTION_LIMIT;
     use crate::db::{
-        content_hash, DocumentEdit, DocumentInventoryEntry, DocumentTextChange,
-        LlmContextSnapshotRequest, LlmThreadRecordRequest, SourceRange,
+        content_hash, DocumentInventoryEntry,
+        LlmContextSnapshotRequest, LlmThreadRecordRequest,
     };
     use std::path::Path;
     use tempfile::tempdir;
@@ -449,28 +449,21 @@ mod tests {
     fn pruning_removes_revision_and_transaction_rows_not_just_blobs() {
         let (_dir, store, vault_id) = store_with_doc();
 
-        // An early edit recorded as a transaction (so a `transactions` row
-        // exists) — it should be pruned whole once it ages out, taking its
-        // revision and transaction rows with it, not just its blob.
+        // Older versions of Compose wrote a `transactions` row for each edit. One
+        // is pruned with its revision, not only its blob.
         store
             .record_document_written(vault_id, "note.md", "base", 1, 4)
             .expect("v0");
         store
-            .record_document_transaction(
-                vault_id,
-                "note.md",
-                DocumentEdit {
-                    base_text: "base",
-                    resulting_text: "base!",
-                    changes: vec![DocumentTextChange {
-                        range: SourceRange { start: 4, end: 4 },
-                        text: "!".to_owned(),
-                    }],
-                },
-                2,
-                5,
+            .vault_connection(vault_id)
+            .expect("connection")
+            .execute(
+                "insert into transactions
+                 (transaction_id, doc_id, origin, base_revision_id, resulting_revision_id, changes_json, inverse_changes_json, created_at)
+                 select 't1', doc_id, 'local_edit', null, revision_id, '[]', '[]', 1 from document_revisions",
+                [],
             )
-            .expect("tx edit");
+            .expect("transaction");
 
         // Bury those old revisions well past the retention bound.
         let writes = SNAPSHOT_RETENTION_LIMIT + 5;

@@ -16,15 +16,14 @@
 //!   come later.
 //!
 //! The store methods live here as a second `impl MetadataStore` block (the
-//! struct itself is defined in [`super`]); the Tauri command wrappers that
-//! expose them across the IPC boundary sit at the bottom of the file. Schema
+//! struct itself is defined in [`super`]); what a window asks of them is in
+//! [`crate::conversations`]. Schema
 //! evolution for the `conversations` table is [`ensure_conversation_columns`],
 //! called once from `migrate_vault_database`.
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
-use tauri::State;
 use uuid::Uuid;
 
 use super::{now_ms, validate_storage_id, MetadataStore};
@@ -111,12 +110,14 @@ impl MetadataStore {
     /// `last_opened_at` (newest first, NULLs last) with `updated_at` as a
     /// tiebreak so pre-migration rows (no `last_opened_at`) still resolve.
     /// Read-only: restoring does **not** count as opening, so it never
-    /// reshuffles the ordering.
+    /// reshuffles the ordering. Those in `taken` are passed over.
     pub fn load_active_conversation(
         &self,
         workspace_id: &str,
+        taken: &[String],
     ) -> Result<Option<ConversationSnapshot>, String> {
         validate_storage_id(workspace_id, "workspace id")?;
+        let taken = serde_json::to_string(taken).map_err(|error| format!("could not encode conversation ids: {error}"))?;
         let connection = self.vault_connection(workspace_id)?;
         let head = connection
             .query_row(
@@ -124,10 +125,11 @@ impl MetadataStore {
                         created_at, updated_at
                  from conversations
                  where archived_at is null and deleted_at is null
+                   and conversation_id not in (select value from json_each(?1))
                  order by (last_opened_at is null), last_opened_at desc,
                           updated_at desc, conversation_id desc
                  limit 1",
-                [],
+                params![taken],
                 read_conversation_head,
             )
             .optional()
@@ -146,16 +148,21 @@ impl MetadataStore {
     ) -> Result<Option<ConversationSnapshot>, String> {
         validate_storage_id(workspace_id, "workspace id")?;
         validate_storage_id(conversation_id, "conversation id")?;
-        let now = now_ms();
-        let connection = self.vault_connection(workspace_id)?;
-        connection
+        self.vault_connection(workspace_id)?
             .execute(
                 "update conversations set last_opened_at = ?2
                  where conversation_id = ?1 and deleted_at is null",
-                params![conversation_id, now],
+                params![conversation_id, now_ms()],
             )
             .map_err(|error| format!("could not mark conversation opened: {error}"))?;
+        self.read_conversation(workspace_id, conversation_id)
+    }
 
+    /// The conversation as it is saved, whoever has it open.
+    pub fn read_conversation(&self, workspace_id: &str, conversation_id: &str) -> Result<Option<ConversationSnapshot>, String> {
+        validate_storage_id(workspace_id, "workspace id")?;
+        validate_storage_id(conversation_id, "conversation id")?;
+        let connection = self.vault_connection(workspace_id)?;
         let head = connection
             .query_row(
                 "select conversation_id, title, harness_id, context_files_json,
@@ -169,6 +176,24 @@ impl MetadataStore {
             .map_err(|error| format!("could not load conversation: {error}"))?;
 
         self.snapshot_from_head(&connection, head)
+    }
+
+    /// [`Self::read_conversation`], or none for an archived one.
+    pub fn unarchived_conversation(&self, workspace_id: &str, conversation_id: &str) -> Result<Option<ConversationSnapshot>, String> {
+        validate_storage_id(workspace_id, "workspace id")?;
+        let is_archived = self
+            .vault_connection(workspace_id)?
+            .query_row(
+                "select archived_at is not null from conversations where conversation_id = ?1",
+                params![conversation_id],
+                |row| row.get::<_, bool>(0),
+            )
+            .optional()
+            .map_err(|error| format!("could not load conversation: {error}"))?;
+        if is_archived == Some(true) {
+            return Ok(None);
+        }
+        self.read_conversation(workspace_id, conversation_id)
     }
 
     /// Every non-deleted conversation as a history-list summary, newest
@@ -716,90 +741,6 @@ pub(super) fn ensure_conversation_columns(connection: &Connection) -> Result<(),
 // off the UI thread (see docs/ipc-guide.md). Registered in lib.rs as
 // `db::conversations::conversation_*`.
 
-#[tauri::command(async)]
-pub fn conversation_list(
-    workspace_id: String,
-    include_archived: bool,
-    store: State<'_, MetadataStore>,
-) -> Result<Vec<ConversationSummary>, String> {
-    store.list_conversations(&workspace_id, include_archived)
-}
-
-#[tauri::command(async)]
-pub fn conversation_load_active(
-    workspace_id: String,
-    store: State<'_, MetadataStore>,
-) -> Result<Option<ConversationSnapshot>, String> {
-    store.load_active_conversation(&workspace_id)
-}
-
-#[tauri::command(async)]
-pub fn conversation_load(
-    workspace_id: String,
-    conversation_id: String,
-    store: State<'_, MetadataStore>,
-) -> Result<Option<ConversationSnapshot>, String> {
-    store.load_conversation(&workspace_id, &conversation_id)
-}
-
-#[tauri::command(async)]
-pub fn conversation_save(
-    workspace_id: String,
-    conversation_id: String,
-    messages: Vec<ConversationMessageRecord>,
-    context_files: Vec<String>,
-    store: State<'_, MetadataStore>,
-) -> Result<(), String> {
-    store.save_conversation(&workspace_id, &conversation_id, messages, context_files)
-}
-
-#[tauri::command(async)]
-pub fn conversation_new(
-    workspace_id: String,
-    harness_id: String,
-    store: State<'_, MetadataStore>,
-) -> Result<String, String> {
-    store.new_conversation(&workspace_id, &harness_id)
-}
-
-#[tauri::command(async)]
-pub fn conversation_rename(
-    workspace_id: String,
-    conversation_id: String,
-    title: Option<String>,
-    store: State<'_, MetadataStore>,
-) -> Result<(), String> {
-    store.rename_conversation(&workspace_id, &conversation_id, title)
-}
-
-#[tauri::command(async)]
-pub fn conversation_archive(
-    workspace_id: String,
-    conversation_id: String,
-    archived: bool,
-    store: State<'_, MetadataStore>,
-) -> Result<(), String> {
-    store.set_conversation_archived(&workspace_id, &conversation_id, archived)
-}
-
-#[tauri::command(async)]
-pub fn conversation_delete(
-    workspace_id: String,
-    conversation_id: String,
-    store: State<'_, MetadataStore>,
-) -> Result<(), String> {
-    store.delete_conversation(&workspace_id, &conversation_id)
-}
-
-#[tauri::command(async)]
-pub fn conversation_duplicate(
-    workspace_id: String,
-    conversation_id: String,
-    store: State<'_, MetadataStore>,
-) -> Result<String, String> {
-    store.duplicate_conversation(&workspace_id, &conversation_id)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -872,7 +813,7 @@ mod tests {
             .expect("save conversation");
 
         let loaded = store
-            .load_active_conversation(vault)
+            .load_active_conversation(vault, &[])
             .expect("load")
             .expect("an active conversation");
         assert_eq!(loaded.conversation_id, id);
@@ -912,7 +853,7 @@ mod tests {
             )
             .expect("save 2");
         let loaded = store
-            .load_active_conversation(vault)
+            .load_active_conversation(vault, &[])
             .expect("load")
             .expect("active");
         assert_eq!(loaded.messages.len(), 2);
@@ -930,7 +871,7 @@ mod tests {
 
         // The newest conversation is active (most-recently-opened)…
         let loaded = store
-            .load_active_conversation(vault)
+            .load_active_conversation(vault, &[])
             .expect("load")
             .expect("active");
         assert_eq!(loaded.conversation_id, second);
@@ -949,9 +890,31 @@ mod tests {
     fn load_active_conversation_is_none_when_empty() {
         let (_dir, store, vault) = store();
         assert!(store
-            .load_active_conversation(vault)
+            .load_active_conversation(vault, &[])
             .expect("load")
             .is_none());
+    }
+
+    #[test]
+    fn a_conversation_taken_by_another_window_is_passed_over() {
+        let (_dir, store, vault) = store();
+        let first = store.new_conversation(vault, "bob").expect("first");
+        let second = store.new_conversation(vault, "bob").expect("second");
+        let but = |taken: &[&String]| {
+            let taken: Vec<String> = taken.iter().map(|id| (*id).clone()).collect();
+            store.load_active_conversation(vault, &taken).expect("load").map(|found| found.conversation_id)
+        };
+        assert_eq!(but(&[&second]), Some(first.clone()));
+        assert_eq!(but(&[&first, &second]), None);
+    }
+
+    #[test]
+    fn an_archived_conversation_is_not_gone_back_to() {
+        let (_dir, store, vault) = store();
+        let id = store.new_conversation(vault, "bob").expect("new");
+        assert!(store.unarchived_conversation(vault, &id).expect("read").is_some());
+        store.set_conversation_archived(vault, &id, true).expect("archive");
+        assert!(store.unarchived_conversation(vault, &id).expect("read").is_none());
     }
 
     #[test]
@@ -962,7 +925,7 @@ mod tests {
 
         // `second` is newest, so it's active by default.
         assert_eq!(
-            store.load_active_conversation(vault).unwrap().unwrap().conversation_id,
+            store.load_active_conversation(vault, &[]).unwrap().unwrap().conversation_id,
             second
         );
 
@@ -973,7 +936,7 @@ mod tests {
             .expect("found");
         assert_eq!(opened.conversation_id, first);
         assert_eq!(
-            store.load_active_conversation(vault).unwrap().unwrap().conversation_id,
+            store.load_active_conversation(vault, &[]).unwrap().unwrap().conversation_id,
             first
         );
     }
@@ -1076,7 +1039,7 @@ mod tests {
 
         // Archiving the active one means the other becomes active.
         assert_eq!(
-            store.load_active_conversation(vault).unwrap().unwrap().conversation_id,
+            store.load_active_conversation(vault, &[]).unwrap().unwrap().conversation_id,
             keep
         );
 
@@ -1104,7 +1067,7 @@ mod tests {
         // It can't be opened, and the surviving one is active.
         assert!(store.load_conversation(vault, &gone).expect("load").is_none());
         assert_eq!(
-            store.load_active_conversation(vault).unwrap().unwrap().conversation_id,
+            store.load_active_conversation(vault, &[]).unwrap().unwrap().conversation_id,
             keep
         );
     }

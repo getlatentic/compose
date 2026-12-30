@@ -3,7 +3,6 @@ import { isTauriRuntime } from "../runtime/desktopRuntime";
 import {
   invokeFile,
   type WorkspaceFileContent,
-  type WorkspaceWriteResult,
 } from "./filesClient";
 
 /**
@@ -63,19 +62,8 @@ export async function externalReadFile(path: string): Promise<WorkspaceFileConte
   return invokeFile<WorkspaceFileContent>("external_read_file", { path });
 }
 
-export async function externalWriteFile(
-  path: string,
-  content: string,
-  expectedLastModifiedMs: number | null,
-): Promise<WorkspaceWriteResult> {
-  return invokeFile<WorkspaceWriteResult>("external_write_file", {
-    path,
-    content,
-    expectedLastModifiedMs,
-  });
-}
-
-/** {@link keepUnsaved} for a file outside every workspace. */
+/** Keep text typed in a file outside every workspace, that another program
+ *  changed too, in a new file beside it. */
 export async function externalKeepUnsaved(path: string, content: string): Promise<void> {
   await invokeFile<null>("external_keep_unsaved", { path, content });
 }

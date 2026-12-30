@@ -34,8 +34,8 @@ impl MainThread {
         }
     }
 
-    /// The app's main thread: Tauri's event loop, with the main window as the
-    /// print sheet's parent.
+    /// The app's main thread: Tauri's event loop, with the window the user is
+    /// in as the print sheet's parent.
     pub fn of_app(app: &AppHandle) -> Self {
         let runner = app.clone();
         let mut host = Self::new(move |task| {
@@ -43,10 +43,9 @@ impl MainThread {
         });
         #[cfg(target_os = "macos")]
         {
-            use tauri::Manager;
             let windows = app.clone();
             host.sheet_window = Some(Arc::new(move || {
-                let pointer = windows.get_webview_window("main")?.ns_window().ok()?;
+                let pointer = crate::main_window::front(&windows)?.ns_window().ok()?;
                 unsafe { objc2::rc::Retained::retain(pointer.cast::<objc2_app_kit::NSWindow>()) }
             }));
         }

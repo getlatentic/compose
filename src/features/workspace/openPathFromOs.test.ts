@@ -32,13 +32,13 @@ const NOTES = { id: "notes-id", name: "Notes", path: "/Users/me/Notes", lastOpen
 
 beforeEach(() => {
   vi.clearAllMocks();
-  useWorkspaceStore.getState().hydrateWorkspaces({ activeWorkspaceId: NOTES.id, onboarding: {}, workspaces: [NOTES] });
+  useWorkspaceStore.getState().hydrateWorkspaces({ activeWorkspaceId: NOTES.id, shownWorkspaceIds: [NOTES.id], onboarding: {}, workspaces: [NOTES] });
 });
 
 describe("a path the OS hands Compose", () => {
   it("opens a folder as a workspace and shows it", async () => {
     externalFiles.resolveOpenPath.mockResolvedValue({ kind: "folder", path: VAULT.path });
-    workspaces.addWorkspace.mockResolvedValue({ activeWorkspaceId: VAULT.id, onboarding: {}, workspaces: [NOTES, VAULT] });
+    workspaces.addWorkspace.mockResolvedValue({ activeWorkspaceId: VAULT.id, shownWorkspaceIds: [VAULT.id], onboarding: {}, workspaces: [NOTES, VAULT] });
 
     await openPathFromOs(VAULT.path);
 

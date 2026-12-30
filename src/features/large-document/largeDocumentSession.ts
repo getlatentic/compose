@@ -2,6 +2,8 @@ import { createPagedMarkdownView, type PagedMarkdownView, type PagedViewOptions 
 
 import { registerLargeDocumentSave } from "../../lib/editor/largeDocumentSaves";
 import { openPagedFile, type OpenedPagedFile } from "../../lib/ipc/pagedClient";
+import type { TextFile } from "../../lib/ipc/textEncodingClient";
+import { TextOutdatedError } from "../../lib/workspace/fileErrors";
 import { autosaveDelayMs, createPagedSaver, type PagedSaver, type SaveState } from "./pagedSaver";
 
 /** A large file on screen. */
@@ -35,66 +37,105 @@ interface Shown {
  *  the app runs. */
 const lastPlace = new Map<string, number>();
 
+/** How long the text must be left alone in another window before it is read
+ *  again here. */
+const CHANGED_ELSEWHERE_MS = 300;
+
 const messageOf = (error: unknown, fallback: string): string => (error instanceof Error ? error.message : fallback);
 
 /**
- * Shows the large file at `relativePath` in `parent`: opens it without
+ * Shows a large file in `parent`: opens it without
  * reading it, lets the user edit it a window at a time, and writes it some
  * time after each run of edits.
  */
 export function openLargeDocument(
   parent: HTMLElement,
-  workspaceId: string,
-  relativePath: string,
+  textFile: TextFile,
   viewOptions: PagedViewOptions,
   onState: (state: LargeDocumentState) => void,
 ): LargeDocumentSession {
   let shown: Shown | null = null;
   let disposed = false;
-  const place = `${workspaceId}\n${relativePath}`;
+  const place = JSON.stringify(textFile);
   /** Each open and each close waits for the one before: the backend is
    *  never asked to open a file it is still closing. */
   let work: Promise<void> = Promise.resolve();
+  let changedElsewhere: ReturnType<typeof setTimeout> | undefined;
 
   const report = (save: SaveState): void => {
     if (!disposed) onState({ status: "open", save });
   };
 
-  async function show(): Promise<void> {
-    if (disposed) return;
-    onState({ status: "opening" });
-    const file = await openPagedFile(workspaceId, relativePath);
-    if (disposed) return file.close();
-    const saver = createPagedSaver({ sent: () => view.sent(), save: file.save, delayMs: autosaveDelayMs(file.source.size), onState: report });
+  /** The view on the file as it is now, at the place it was left at. */
+  function viewOf(file: OpenedPagedFile, saver: PagedSaver): PagedMarkdownView {
     const view = createPagedMarkdownView(parent, file.source, {
       ...viewOptions,
       startAt: lastPlace.get(place),
       onMove: (byte) => void lastPlace.set(place, byte),
       onEdit: saver.edited,
-      onEditFailed: (error) => report({ status: "failed", message: messageOf(error, "An edit could not be made") }),
+      onEditFailed: (error) => {
+        const failed: SaveState = { status: "failed", message: messageOf(error, "An edit could not be made") };
+        if (error instanceof TextOutdatedError) then(() => readAgain(failed, view));
+        else report(failed);
+      },
     });
-    shown = { file, view, saver, unregister: registerLargeDocumentSave(saver.saveNow) };
-    report({ status: "saved" });
+    return view;
   }
 
-  /** Takes the file off the screen. Its edits are saved first, unless they
-   *  are being dropped. The view goes as soon as its edits are at the
-   *  backend: the write of a long file is not waited for with it on screen. */
-  async function hide(discard: boolean): Promise<void> {
+  async function show(): Promise<void> {
+    if (disposed) return;
+    onState({ status: "opening" });
+    const file = await openPagedFile(textFile, readAgainSoon);
+    if (disposed) return file.close();
+    const saver = createPagedSaver({
+      sent: async () => shown?.view.sent(),
+      save: file.save,
+      delayMs: autosaveDelayMs(file.source.size),
+      onState: report,
+    });
+    shown = { file, view: viewOf(file, saver), saver, unregister: registerLargeDocumentSave(saver.saveNow) };
+    saver.readAgain({ isSaved: file.isSaved() });
+  }
+
+  /** Shows the text as it now is, whichever window or program changed it.
+   *  `refused` is what to say of an edit made in `outdated`: with that view
+   *  gone already, the text was read again since. */
+  async function readAgain(refused?: SaveState, outdated?: PagedMarkdownView): Promise<void> {
+    if (!shown) return;
+    const { file, saver, view } = shown;
+    if (outdated === undefined || outdated === view) {
+      // An edit that is refused says so itself.
+      await view.sent().catch(() => undefined);
+      // Gone before the refresh: its edits have places in the old text.
+      view.destroy();
+      await file.refresh();
+      if (disposed) return;
+      shown.view = viewOf(file, saver);
+    }
+    const text = { isSaved: file.isSaved(), refused };
+    saver.readAgain(text);
+    // Another window may have settled which text to keep.
+    if (saver.isAsking() && !(await file.changedOnDisk())) saver.settledElsewhere(text);
+  }
+
+  /** Takes the file off the screen, and saves its edits. The view goes as
+   *  soon as they are at the backend: the write of a long file is not waited
+   *  for with it on screen. */
+  async function hide(): Promise<void> {
     const leaving = shown;
-    shown = null;
     if (!leaving) return;
     leaving.saver.dispose();
     try {
-      if (!discard) await leaving.view.sent();
+      await leaving.view.sent();
     } finally {
       leaving.view.destroy();
     }
     try {
-      if (!discard) await leaving.saver.saveNow();
+      await leaving.saver.saveNow();
     } finally {
+      shown = null;
       leaving.unregister();
-      await leaving.file.close(discard);
+      await leaving.file.close();
     }
   }
 
@@ -104,21 +145,31 @@ export function openLargeDocument(
     });
   };
 
+  function readAgainSoon(): void {
+    clearTimeout(changedElsewhere);
+    changedElsewhere = setTimeout(() => then(() => readAgain()), CHANGED_ELSEWHERE_MS);
+  }
+
   then(show);
 
   return {
     keepMine: () => void shown?.saver.keepMine(),
-    reload: () => then(() => hide(true).then(show)),
+    reload: () =>
+      then(async () => {
+        await shown?.file.reload(true);
+        await readAgain();
+      }),
     diskMayHaveChanged: () =>
       then(async () => {
         if (!shown || !(await shown.file.changedOnDisk())) return;
         if (!shown.saver.isClean()) return shown.saver.conflicted();
-        await hide(true);
-        await show();
+        // Another window may have edits that are not saved, and is asked.
+        if (await shown.file.reload()) await readAgain();
       }),
     dispose: () => {
       disposed = true;
-      then(() => hide(false));
+      clearTimeout(changedElsewhere);
+      then(hide);
     },
   };
 }

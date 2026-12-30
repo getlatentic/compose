@@ -1,5 +1,5 @@
 import type { WorkspaceCommentThread } from "../../features/comments/commentModel";
-import type { LlmContextSnapshotInput, WorkspaceChatThread, WorkspaceContextItem, WorkspaceFileContextItem, WorkspaceFileEntry } from "./types";
+import type { LlmContextSnapshotInput, WorkspaceChatThread, WorkspaceContextItem, WorkspaceFileContextItem } from "./types";
 
 /**
  * What the chat is told about: files and comments added as context.
@@ -28,77 +28,6 @@ export function setCurrentTabContext(
         workspaceId,
       },
     ],
-  };
-}
-
-/**
- * File context items whose path is no longer in the tree — an external
- * deletion or a sync eviction. Mark-not-remove: the chips stay (the user
- * pinned them; the file may return), but render a "missing" state and the
- * send surfaces a notice. Callers gate on `scanState === "ready"` so a
- * mid-boot scan can't flash every chip missing. Derived from the file list,
- * so it self-heals the moment the file reappears.
- */
-export function missingFileContextPaths(
-  contextItems: WorkspaceContextItem[],
-  files: WorkspaceFileEntry[],
-  looseFiles: WorkspaceFileEntry[] = [],
-): string[] {
-  const present = new Set(files.map((entry) => entry.relativePath));
-  const loosePresent = new Set(looseFiles.map((entry) => entry.relativePath));
-  return contextItems
-    .filter((item): item is WorkspaceFileContextItem => item.kind === "file")
-    .filter((item) => {
-      // External chips are judged against the external-files list.
-      if (item.origin === "external") {
-        return !loosePresent.has(item.path);
-      }
-      // Other absolute paths are spilled attachments in app scratch — outside
-      // any tree by design, never "missing".
-      if (item.path.startsWith("/")) {
-        return false;
-      }
-      return !present.has(item.path);
-    })
-    .map((item) => item.path);
-}
-
-/** Remove a file from the chat context by path (e.g. when it's deleted), leaving
- *  any other attached context untouched. */
-export function removeFileContext(
-  chatThread: WorkspaceChatThread,
-  filePath: string,
-): WorkspaceChatThread {
-  return {
-    ...chatThread,
-    contextItems: chatThread.contextItems.filter(
-      (item) => !(item.kind === "file" && item.path === filePath),
-    ),
-  };
-}
-
-/** Re-point a file already in the chat context to its new path on rename, so a
- *  pinned context survives the rename instead of dangling or being replaced. */
-export function renameContextItemPath(
-  chatThread: WorkspaceChatThread,
-  workspaceId: string,
-  from: string,
-  to: string,
-): WorkspaceChatThread {
-  return {
-    ...chatThread,
-    contextItems: chatThread.contextItems.map((item) => {
-      if (item.kind === "file" && item.path === from) {
-        return { ...item, id: createContextId(workspaceId, to), label: to, path: to };
-      }
-      // A comment excerpt in chat references its file by path too (the prompt
-      // emits `File: <filePath>`); re-point it so the agent never reads the old,
-      // now-missing path.
-      if (item.kind === "comment" && item.filePath === from) {
-        return { ...item, filePath: to, path: item.path === from ? to : item.path };
-      }
-      return item;
-    }),
   };
 }
 
@@ -230,6 +159,6 @@ export function chatThreadContextFileLabels(thread: WorkspaceChatThread): string
   return Array.from(new Set(labels));
 }
 
-function createContextId(workspaceId: string, filePath: string) {
+export function createContextId(workspaceId: string, filePath: string) {
   return `${workspaceId}:${filePath}`;
 }

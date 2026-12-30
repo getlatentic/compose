@@ -1,8 +1,7 @@
-import { useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import { useWorkspaceStore } from "../../app/workspaceStore";
 import {
   parseFrontmatter,
-  serializeMarkdown,
   type Frontmatter,
 } from "@latentic/live-markdown";
 import { PropertiesPanel } from "./PropertiesPanel";
@@ -56,18 +55,12 @@ export function useCanEditActiveFileProperties(): boolean {
 
 export function ActiveFileProperties() {
   const frontmatter = useActiveFileFrontmatter();
+  const setActiveProperties = useWorkspaceStore((state) => state.setActiveProperties);
+  const commit = useCallback((next: Frontmatter | null) => void setActiveProperties(next), [setActiveProperties]);
   // While an external file is focused the editor shows a DIFFERENT document
-  // than this workspace-scoped panel, and `updateActiveContent` writes to the
-  // focused one, so a commit here would cross-write into it.
+  // than this workspace-scoped panel, and a commit writes to the focused one.
   if (!useCanEditActiveFileProperties()) {
     return null;
   }
-  const commit = (next: Frontmatter | null) => {
-    // Re-serialize with the LIVE body (read at commit time, not closed over) so
-    // a frontmatter edit never clobbers concurrent body edits.
-    const state = useWorkspaceStore.getState();
-    const parsed = parseFrontmatter(activeContent(activeWorkspace(state)));
-    state.updateActiveContent(serializeMarkdown({ ...parsed, frontmatter: next }));
-  };
   return <PropertiesPanel frontmatter={frontmatter} onCommitFrontmatter={commit} />;
 }

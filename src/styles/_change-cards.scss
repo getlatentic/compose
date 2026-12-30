@@ -153,6 +153,10 @@
   background: var(--pill-gray-bg, #e0e0e0);
 }
 
+.suggestion__stale {
+  color: var(--cds-text-primary);
+}
+
 /* Collapsible unified diff (replaces the side-by-side before/after). */
 .diff {
   border: 1px solid var(--cds-border-subtle-01);
@@ -272,6 +276,7 @@
   color: var(--cds-support-error);
 }
 
+.suggestion__stale,
 .suggestion__message {
   color: var(--cds-text-secondary);
   font-size: 0.75rem;

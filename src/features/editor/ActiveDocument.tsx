@@ -18,8 +18,7 @@ import { EMPTY_COMMENTS } from "./useShownDocument";
  * file. Nothing else writes the note until one is chosen.
  */
 function ConflictBanner({ filePath }: { readonly filePath: string }) {
-  const saveActiveFile = useWorkspaceStore((state) => state.saveActiveFile);
-  const reloadActiveFile = useWorkspaceStore((state) => state.reloadActiveFile);
+  const resolveConflict = useWorkspaceStore((state) => state.resolveConflict);
   const confirm = useConfirm();
   const reload = useCallback(async () => {
     const confirmed = await confirm({
@@ -29,10 +28,10 @@ function ConflictBanner({ filePath }: { readonly filePath: string }) {
       cancelLabel: "Keep editing",
       danger: true,
     });
-    if (confirmed) void reloadActiveFile();
-  }, [confirm, reloadActiveFile, filePath]);
+    if (confirmed) void resolveConflict("theirs");
+  }, [confirm, resolveConflict, filePath]);
   const reloadClick = useCallback(() => void reload(), [reload]);
-  const keepClick = useCallback(() => void saveActiveFile(), [saveActiveFile]);
+  const keepClick = useCallback(() => void resolveConflict("mine"), [resolveConflict]);
   return (
     <div className="conflict-banner" role="alert">
       <span>{filePath} was changed on disk since you opened it.</span>
@@ -75,10 +74,14 @@ function useActiveBuffer(filePath: string): { loaded: boolean; inConflict: boole
     return Boolean(workspace?.activeFilePath && workspace.fileContents[workspace.activeFilePath]?.conflict);
   });
   const notUtf8 = useWorkspaceStore((state) => selectActiveRefusals(state) > 0);
+  const hasNote = useWorkspaceStore((state) => {
+    const workspace = selectFocusedWorkspace(state);
+    return Boolean(workspace?.fileContents[workspace.activeFilePath]?.note);
+  });
   const ensureActiveBuffer = useWorkspaceStore((state) => state.ensureActiveBuffer);
   useEffect(() => {
-    if (filePath && !loaded) void ensureActiveBuffer();
-  }, [filePath, loaded, ensureActiveBuffer]);
+    if (filePath && !hasNote) void ensureActiveBuffer();
+  }, [filePath, hasNote, ensureActiveBuffer]);
   return { loaded, inConflict, notUtf8 };
 }
 
@@ -109,7 +112,6 @@ export function ActiveDocument() {
   const commentsEnabled = useWorkspaceStore((state) => documentCapabilities(selectFocusedWorkspace(state)).comments);
   const historyEnabled = useWorkspaceStore((state) => documentCapabilities(selectFocusedWorkspace(state)).versionHistory);
   const filePath = useWorkspaceStore((state) => selectFocusedWorkspace(state)?.activeFilePath ?? "");
-  const reloadActiveFile = useWorkspaceStore((state) => state.reloadActiveFile);
   const commentsOpen = useUiStore((state) => state.commentsOpen);
   // Focus mode hides the comments panel too; `commentsOpen` is left as it
   // is, so leaving focus mode brings the panel back.
@@ -119,7 +121,6 @@ export function ActiveDocument() {
   const [historyOpen, setHistoryOpen] = useState(false);
   const showHistory = useCallback(() => setHistoryOpen(true), []);
   const closeHistory = useCallback(() => setHistoryOpen(false), []);
-  const restored = useCallback(() => void reloadActiveFile(), [reloadActiveFile]);
 
   if (!loaded) return notUtf8 ? <OtherEncodingDocument key={`${activeWorkspaceId}\n${filePath}`} /> : <LoadingNote />;
 
@@ -138,7 +139,6 @@ export function ActiveDocument() {
         filePath={filePath}
         open={historyOpen}
         onClose={closeHistory}
-        onRestored={restored}
       />
     </>
   );

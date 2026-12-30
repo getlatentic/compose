@@ -1,11 +1,14 @@
-import type { Workspace } from "../../app/workspace/types";
+import type { Workspace, WorkspaceFileBuffer } from "../../app/workspace/types";
 
-/**
- * How many of a workspace's open buffers hold unsaved edits. Removing a
- * workspace drops its in-memory `fileContents`, so a dirty buffer's edits are
- * lost with it — callers use this to warn before discarding unsaved work, and
- * the quit-time `beforeunload` guard uses it to decide whether to prompt.
- */
-export function countUnsavedBuffers(workspace: Pick<Workspace, "fileContents">): number {
-  return Object.values(workspace.fileContents).filter((buffer) => buffer.dirty).length;
+/** Whether closing the file would lose what is typed in it: the user has not
+ *  said which text to keep, the file is gone, saving failed, or the file could
+ *  not be opened after a launch showed its text. */
+export function isStuck({ note, dirty }: WorkspaceFileBuffer): boolean {
+  return note ? note.isStuck : dirty;
+}
+
+/** The files of a workspace that are {@link isStuck}: the user is asked before
+ *  they close. */
+export function stuckBuffers({ fileContents }: Pick<Workspace, "fileContents">): WorkspaceFileBuffer[] {
+  return Object.values(fileContents).filter(isStuck);
 }

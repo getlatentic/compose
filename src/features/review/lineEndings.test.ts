@@ -73,7 +73,7 @@ describe("reviewing a note with Windows line endings", () => {
     const workspace = createWorkspaceFromPath("/tmp/notes");
     const start: Workspace = {
       ...workspace,
-      fileContents: { "a.md": { content: before, conflict: false, dirty: false, lastModifiedMs: 1, pendingChanges: [] } },
+      fileContents: { "a.md": { content: before, conflict: false, dirty: false } },
       chatThread: {
         ...workspace.chatThread,
         messages: [{ id: "m1", role: "assistant", content: "Done.", activity: null, runId: "run-1", suggestions: [rewrite(before, after)] }],
@@ -82,6 +82,6 @@ describe("reviewing a note with Windows line endings", () => {
     const year = liveEdits(reviewOf(before, after, "pending"), reviewBody(before)).find((edit) => edit.added.includes("2019"));
     const decided = recordReviewDecision(start, "s1", year!.key, false).workspace;
 
-    expect(waitingProposals(decided).files).toEqual([{ relativePath: "a.md", content: after.replace(" (2019)", "") }]);
+    expect(waitingProposals(decided).files).toMatchObject([{ relativePath: "a.md", content: after.replace(" (2019)", "") }]);
   });
 });

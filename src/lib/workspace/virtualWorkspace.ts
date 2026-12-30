@@ -14,7 +14,6 @@
  */
 
 import { seedWorkspaceFiles } from "../../app/seedWorkspace";
-import { FileConflictError } from "./fileErrors";
 import {
   createWorkspacePersistence,
   type PersistedFile,
@@ -83,17 +82,8 @@ export async function vwWrite(
   workspaceId: string,
   relativePath: string,
   content: string,
-  expectedLastModifiedMs: number | null,
 ): Promise<{ lastModifiedMs: number }> {
   const files = await ensure(workspaceId);
-  const existing = files.get(relativePath);
-  if (
-    expectedLastModifiedMs != null &&
-    existing &&
-    existing.lastModifiedMs > expectedLastModifiedMs
-  ) {
-    throw new FileConflictError(existing.lastModifiedMs);
-  }
   const file: PersistedFile = { content, lastModifiedMs: Date.now() };
   files.set(relativePath, file);
   await backend.put(workspaceId, relativePath, file);

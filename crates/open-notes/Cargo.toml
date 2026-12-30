@@ -1,0 +1,21 @@
+[package]
+name = "open-notes"
+version = "0.1.0"
+edition = "2021"
+description = "The notes open now, each with its one live copy and its file: when it is saved, and what another program's write to it means. No Tauri."
+# Compose-internal; not part of the published harness family.
+publish = false
+
+[lib]
+name = "open_notes"
+
+[dependencies]
+live-note = { path = "../live-note" }
+serde = { version = "1", features = ["derive"] }
+
+[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+serde_json = "1"
+tempfile = "3"

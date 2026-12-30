@@ -23,7 +23,7 @@ use crate::db::{
 };
 use crate::workspace::WorkspaceRegistry;
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use tauri::State;
 use workspace_index::search_snapshot;
 
@@ -34,15 +34,13 @@ pub use workspace_index::{
     TagKind, TagRecord, WorkspaceIndexSnapshot,
 };
 
-/// Stable error string for a rebuild declined because one is already running.
-/// The frontend matches on it to keep showing "indexing" rather than "failed".
-pub const INDEX_BUILD_IN_PROGRESS: &str = "workspace index build already in progress";
-
 #[derive(Default)]
 pub struct WorkspaceIndexStore {
     /// Shared, not copied, out to readers: a snapshot holds every note's text.
     snapshots: Mutex<HashMap<String, Arc<WorkspaceIndexSnapshot>>>,
     building: Mutex<HashSet<String>>,
+    /// A build ended.
+    built: Condvar,
 }
 
 /// Releases a workspace's build slot when the rebuild leaves scope — success,
@@ -58,6 +56,7 @@ impl Drop for BuildSlot<'_> {
         if let Ok(mut building) = self.store.building.lock() {
             building.remove(&self.workspace_id);
         }
+        self.store.built.notify_all();
     }
 }
 
@@ -71,7 +70,8 @@ pub fn workspace_rebuild_index(
     // Single-flight per workspace: rebuilds are triggered from many
     // places (every save/rename/delete, watcher events, opening search) and a
     // crawl over a big vault takes real time — concurrent rebuilds multiply
-    // the I/O and contend on the metadata store that history and saves need.
+    // the I/O and contend on the metadata store that history and saves need. A
+    // page asks for one at a time, so this waits only for another window's.
     let _slot = store.begin_build(&workspace_id)?;
     let snapshot = build::build_workspace_snapshot(&registry, &metadata, workspace_id)?;
     // Cache the in-memory snapshot FIRST — search reads this, not the SQLite
@@ -117,16 +117,12 @@ pub fn workspace_search_index(
 }
 
 impl WorkspaceIndexStore {
-    /// Claim the workspace's build slot, or decline with
-    /// [`INDEX_BUILD_IN_PROGRESS`] when a build already holds it.
+    /// Claim the workspace's build slot, once the build that holds it has ended.
     fn begin_build(&self, workspace_id: &str) -> Result<BuildSlot<'_>, String> {
-        let mut building = self
-            .building
-            .lock()
-            .map_err(|_| "workspace index lock was poisoned".to_owned())?;
-        if !building.insert(workspace_id.to_owned()) {
-            return Err(INDEX_BUILD_IN_PROGRESS.to_owned());
-        }
+        let poisoned = |_| "workspace index lock was poisoned".to_owned();
+        let building = self.building.lock().map_err(poisoned)?;
+        let mut building = self.built.wait_while(building, |building| building.contains(workspace_id)).map_err(poisoned)?;
+        building.insert(workspace_id.to_owned());
         Ok(BuildSlot {
             store: self,
             workspace_id: workspace_id.to_owned(),
@@ -228,7 +224,7 @@ fn file_error_message(error: crate::files::FileError) -> String {
         crate::files::FileError::Conflict {
             latest_last_modified_ms,
         } => format!("file changed on disk at {latest_last_modified_ms}"),
-        other @ (crate::files::FileError::TooLarge { .. } | crate::files::FileError::NotUtf8) => other.to_string(),
+        other @ (crate::files::FileError::TooLarge { .. } | crate::files::FileError::NotUtf8 | crate::files::FileError::Outdated) => other.to_string(),
     }
 }
 
@@ -356,18 +352,21 @@ mod tests {
     }
 
     #[test]
-    fn second_build_is_declined_while_the_first_holds_the_slot() {
-        let store = WorkspaceIndexStore::default();
+    fn a_second_build_waits_for_the_first() {
+        let store = Arc::new(WorkspaceIndexStore::default());
         let slot = store.begin_build("ws-1").expect("first build claims");
-        let declined = match store.begin_build("ws-1") {
-            Ok(_) => panic!("second concurrent build must be declined"),
-            Err(message) => message,
-        };
-        assert_eq!(declined, INDEX_BUILD_IN_PROGRESS);
+        let (began, begins) = std::sync::mpsc::channel();
+        let second = std::thread::spawn({
+            let store = Arc::clone(&store);
+            move || {
+                let _slot = store.begin_build("ws-1").expect("second build claims");
+                began.send(()).expect("told");
+            }
+        });
+        assert!(begins.recv_timeout(std::time::Duration::from_millis(50)).is_err(), "it began beside the first");
         drop(slot);
-        store
-            .begin_build("ws-1")
-            .expect("slot frees when the build ends");
+        begins.recv_timeout(std::time::Duration::from_secs(5)).expect("it begins when the first ends");
+        second.join().expect("second build");
     }
 
     #[test]

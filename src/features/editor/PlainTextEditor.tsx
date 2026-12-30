@@ -1,13 +1,8 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { defaultKeymap, history, historyKeymap, indentLess, insertTab } from "@codemirror/commands";
-import { Annotation, EditorState } from "@codemirror/state";
+import { EditorState, type Extension } from "@codemirror/state";
 import { drawSelection, EditorView, keymap } from "@codemirror/view";
-import { editorBaseTheme, fileText, keepLineEndings, lineEndingsOf } from "@latentic/live-markdown";
-
-/** The Markdown editor's buffer debounce, so autosave and flush behave the same. */
-export const PLAIN_TEXT_BUFFER_DEBOUNCE_MS = 500;
-
-const replacedFromOutside = Annotation.define<boolean>();
+import { editorBaseTheme, type SharedDocument } from "@latentic/live-markdown";
 
 /** Monospace, so text laid out in columns keeps its columns. */
 const plainTextTheme = EditorView.theme({
@@ -17,115 +12,99 @@ const plainTextTheme = EditorView.theme({
   },
 });
 
+const LOOK: Extension = [EditorView.lineWrapping, editorBaseTheme, plainTextTheme];
+
+const editing = (): Extension[] => [
+  history(),
+  drawSelection(),
+  keymap.of([{ key: "Tab", run: insertTab, shift: indentLess }, ...defaultKeymap, ...historyKeymap]),
+  LOOK,
+];
+
+/** What {@link editing} gives never changes, so a file shown again keeps its undo. */
+const EDITING_BUILD = {};
+
+/** The text of a file whose live copy is not there yet. */
+function paintedView(parent: HTMLElement, text: string, onChange: (text: string) => void): EditorView {
+  const told = EditorView.updateListener.of(({ docChanged, state }) => {
+    if (docChanged) onChange(state.doc.toString());
+  });
+  return new EditorView({ parent, state: EditorState.create({ doc: text, extensions: [editing(), told] }) });
+}
+
+function sharedView(parent: HTMLElement, document: SharedDocument): EditorView {
+  const view = new EditorView({ parent, state: document.stateFor(EDITING_BUILD, editing) });
+  document.shownIn(view);
+  return view;
+}
+
+/** Puts the caret of the painted text, and the keyboard, in the live copy. */
+function goOnIn(view: EditorView, painted: EditorView): void {
+  const { anchor, head } = painted.state.selection.main;
+  const within = (at: number) => Math.min(at, view.state.doc.length);
+  view.dispatch({ selection: { anchor: within(anchor), head: within(head) } });
+  if (painted.hasFocus) view.focus();
+}
+
 export interface PlainTextEditorProps {
-  value: string;
-  onChange: (text: string) => void;
-  /** Receives the flush the store calls before it reads the buffer; `null` on unmount. */
+  /** The live copy the user types in. */
+  document?: SharedDocument;
+  /** Shown while there is no {@link document}. */
+  text: string;
+  filePath?: string;
+  /** What is typed in {@link text}. */
+  onChange?: (text: string) => void;
+  /** Receives the flush the store calls before it reads the text; `null` on unmount. */
   onFlushReady?: (flush: (() => void) | null) => void;
   onAfterContentSwap?: () => void;
   toolbar?: ReactNode;
 }
 
+/** All that is typed is in the document at once. */
+const nothingHeld = () => {};
+
 /**
  * A plain-text file, shown and saved exactly as written. Nothing here parses
  * Markdown — no shortcuts, no front matter, no pairing of `**` — so no keystroke
- * or save can change a character the user did not type. Mounted once per file.
+ * or save can change a character the user did not type.
  */
-function PlainTextEditorInner({
-  value,
-  onChange,
-  onFlushReady,
-  onAfterContentSwap,
-  toolbar,
-}: PlainTextEditorProps) {
+function PlainTextEditorInner({ document, text, filePath, onChange, onFlushReady, onAfterContentSwap, toolbar }: PlainTextEditorProps) {
   const hostRef = useRef<HTMLDivElement>(null);
-  const viewRef = useRef<EditorView | null>(null);
-  const emittedRef = useRef(value);
-  const timerRef = useRef<number | null>(null);
-  const onChangeRef = useRef(onChange);
-  const onAfterContentSwapRef = useRef(onAfterContentSwap);
-  useLayoutEffect(function syncLatestCallbacks() {
-    onChangeRef.current = onChange;
-    onAfterContentSwapRef.current = onAfterContentSwap;
+  const latest = useRef({ text, onChange, onAfterContentSwap });
+  const painted = useRef<{ view: EditorView; filePath?: string } | null>(null);
+  useLayoutEffect(function syncLatest() {
+    latest.current = { text, onChange, onAfterContentSwap };
   });
 
-  const flush = useCallback(function flushToBuffer() {
-    if (timerRef.current !== null) {
-      window.clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
-    const view = viewRef.current;
-    if (!view) return;
-    const text = fileText(view.state);
-    if (text === emittedRef.current) return;
-    emittedRef.current = text;
-    onChangeRef.current(text);
-  }, []);
-
   useLayoutEffect(
-    function mountPlainTextView() {
-      const host = hostRef.current;
-      if (!host) return;
-      const view = new EditorView({
-        parent: host,
-        state: EditorState.create({
-          doc: emittedRef.current,
-          extensions: [
-            keepLineEndings(emittedRef.current),
-            history(),
-            drawSelection(),
-            keymap.of([
-              { key: "Tab", run: insertTab, shift: indentLess },
-              ...defaultKeymap,
-              ...historyKeymap,
-            ]),
-            EditorView.lineWrapping,
-            editorBaseTheme,
-            plainTextTheme,
-            EditorView.updateListener.of((update) => {
-              if (!update.docChanged) return;
-              if (update.transactions.every((tr) => tr.annotation(replacedFromOutside))) return;
-              if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-              timerRef.current = window.setTimeout(flush, PLAIN_TEXT_BUFFER_DEBOUNCE_MS);
-            }),
-          ],
-        }),
-      });
-      viewRef.current = view;
-      requestAnimationFrame(() => onAfterContentSwapRef.current?.());
-      return function destroyPlainTextView() {
-        if (timerRef.current !== null) {
-          window.clearTimeout(timerRef.current);
-          timerRef.current = null;
-        }
+    function showDocument() {
+      if (!hostRef.current) return;
+      const before = painted.current;
+      const view = document
+        ? sharedView(hostRef.current, document)
+        : paintedView(hostRef.current, latest.current.text, (typed) => latest.current.onChange?.(typed));
+      if (document && before?.filePath === filePath && before) goOnIn(view, before.view);
+      before?.view.destroy();
+      painted.current = document ? null : { view, filePath };
+      requestAnimationFrame(() => latest.current.onAfterContentSwap?.());
+      return function hideDocument() {
+        // The painted one goes once the next has its caret.
+        if (!document) return;
+        document.hide(view);
         view.destroy();
-        viewRef.current = null;
       };
     },
-    [flush],
+    [document, filePath],
   );
 
-  useEffect(
-    function acceptContentFromOutside() {
-      const view = viewRef.current;
-      if (!view || value === emittedRef.current) return;
-      emittedRef.current = value;
-      if (value === fileText(view.state)) return;
-      view.dispatch({
-        changes: { from: 0, to: view.state.doc.length, insert: value },
-        effects: lineEndingsOf(value),
-        annotations: replacedFromOutside.of(true),
-      });
-    },
-    [value],
-  );
+  useEffect(() => () => painted.current?.view.destroy(), []);
 
   useEffect(
     function registerFlush() {
-      onFlushReady?.(flush);
+      onFlushReady?.(nothingHeld);
       return () => onFlushReady?.(null);
     },
-    [flush, onFlushReady],
+    [onFlushReady],
   );
 
   return (

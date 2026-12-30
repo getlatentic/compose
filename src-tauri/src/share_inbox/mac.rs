@@ -8,7 +8,7 @@ use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use objc2::rc::Retained;
 use objc2::runtime::{NSObjectProtocol, ProtocolObject};
 use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
 
 use super::awake::{Awake, MAX_AWAKE};
 use super::inbox::Inbox;
@@ -64,7 +64,7 @@ fn watch(app: AppHandle, dir: &Path, awake: Arc<Awake<Activity>>) -> Option<Reco
             // Before the event is sent: delivering it is the first thing a
             // napping app would hold back.
             awake.hold();
-            let _ = app.emit(SHARE_INBOX_EVENT, ());
+            crate::main_windows::emit_to_front(&app, SHARE_INBOX_EVENT);
         }
     })
     .and_then(|mut watcher| {

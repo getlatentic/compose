@@ -1,6 +1,6 @@
-import { PositionMapper, type SourceRange } from "../../features/comments/commentModel";
+import { PositionMapper } from "../../features/comments/commentModel";
 import { ensureAssistantMessage } from "./chatRun";
-import { applyWorkspaceDocumentChanges } from "./comments";
+import { shiftWorkspaceComments } from "./comments";
 import type { SuggestedEditInput, Workspace, WorkspaceAppliedChange, WorkspaceChatThread, WorkspaceDocumentSuggestion, WorkspaceReviewSuggestionDraft, WorkspaceSuggestionDraft, WorkspaceSuggestionPreparation, WorkspaceSuggestionStatus } from "./types";
 
 /**
@@ -134,8 +134,9 @@ export function appendReviewChangeSuggestions(
         const base = {
           id: `${messageId}-suggestion-${existing.length + index + 1}`,
           runId,
+          workspaceId: draft.workspaceId,
           filePath: draft.filePath,
-          title: reviewChangeTitle(draft.kind),
+          title: reviewChangeTitle(draft),
           status: "pending" as const,
           statusMessage: null,
           createdAt: timestamp,
@@ -148,6 +149,7 @@ export function appendReviewChangeSuggestions(
             newText: draft.newText,
             newSize: draft.newSize,
             previewOmitted: draft.previewOmitted,
+            stale: draft.stale,
           };
         }
         if (draft.kind === "delete") {
@@ -163,6 +165,7 @@ export function appendReviewChangeSuggestions(
         return {
           ...base,
           kind: "rewrite",
+          renamedFrom: draft.renamedFrom,
           originalText: draft.originalText,
           newText: draft.newText,
           originalSize: draft.originalSize,
@@ -212,6 +215,8 @@ export function appendAppliedChanges(
       const next: WorkspaceAppliedChange[] = drafts.map((draft, index) => ({
         id: `${messageId}-applied-${existing.length + index + 1}`,
         kind: draft.kind,
+        renamedFrom: draft.renamedFrom,
+        workspaceId: draft.workspaceId,
         filePath: draft.filePath,
         originalText: draft.originalText,
         newText: draft.newText,
@@ -229,7 +234,8 @@ export function appendAppliedChanges(
   };
 }
 
-function reviewChangeTitle(kind: WorkspaceReviewSuggestionDraft["kind"]): string {
+function reviewChangeTitle({ kind, renamedFrom }: WorkspaceReviewSuggestionDraft): string {
+  if (renamedFrom) return `Renamed from ${renamedFrom}`;
   switch (kind) {
     case "create":
       return "New file";
@@ -240,56 +246,48 @@ function reviewChangeTitle(kind: WorkspaceReviewSuggestionDraft["kind"]): string
   }
 }
 
+/** An edit to make in the text of a loaded file, in its UTF-16 places. */
+export interface AcceptedEdit {
+  readonly filePath: string;
+  readonly from: number;
+  readonly to: number;
+  readonly insert: string;
+}
+
+/** Accepts one of bob's byte-range edits, and says what to change in the note.
+ *  File-level changes (create / rewrite / delete from the clone gate) are
+ *  applied to disk through the review session by the store, which then marks
+ *  their status via `markWorkspaceSuggestion`. */
 export function acceptWorkspaceSuggestion(
   workspace: Workspace,
   suggestionId: string,
   timestamp: number,
-): Workspace {
+): { workspace: Workspace; edit: AcceptedEdit | null } {
   const suggestion = findSuggestion(workspace.chatThread, suggestionId);
-  if (!suggestion || suggestion.status !== "pending") {
-    return workspace;
+  if (!suggestion || suggestion.status !== "pending" || suggestion.kind !== "replace") {
+    return { workspace, edit: null };
   }
-  // Only bob's byte-range edits apply to the in-memory buffer here. File-level
-  // changes (create / rewrite / delete from the clone gate) are applied to
-  // disk through the review session by the store, which then marks status via
-  // `markWorkspaceSuggestion`.
-  if (suggestion.kind !== "replace") {
-    return workspace;
-  }
-
-  const buffer = workspace.fileContents[suggestion.filePath];
-  if (!buffer) {
-    return updateWorkspaceSuggestion(workspace, suggestionId, {
-      status: "stale",
-      statusMessage: "File is not loaded.",
-      updatedAt: timestamp,
-    });
-  }
-
-  const mapper = new PositionMapper(buffer.content);
-  const currentText = mapper.sliceByByteRange(suggestion.range);
-  if (currentText !== suggestion.originalText) {
-    return updateWorkspaceSuggestion(workspace, suggestionId, {
-      status: "stale",
-      statusMessage: "Source changed since this edit was suggested.",
-      updatedAt: timestamp,
-    });
-  }
-
-  const content = replaceByByteRange(mapper, suggestion.range, suggestion.replacement);
-  const changed = applyWorkspaceDocumentChanges(
-    workspace,
-    suggestion.filePath,
-    content,
-    [{ range: suggestion.range, text: suggestion.replacement }],
-    timestamp,
-  );
-
-  return updateWorkspaceSuggestion(changed, suggestionId, {
-    status: "accepted",
-    statusMessage: null,
-    updatedAt: timestamp,
+  const { filePath, originalText, range, replacement } = suggestion;
+  const stale = (statusMessage: string) => ({
+    workspace: updateWorkspaceSuggestion(workspace, suggestionId, { status: "stale", statusMessage, updatedAt: timestamp }),
+    edit: null,
   });
+
+  const note = workspace.fileContents[filePath]?.note;
+  if (!note) {
+    return stale("File is not loaded.");
+  }
+  const mapper = new PositionMapper(note.content);
+  const from = mapper.byteToCodeUnit(range.start);
+  // The front matter is changed in the properties, not as text.
+  if (mapper.sliceByByteRange(range) !== originalText || from < note.head.length) {
+    return stale("Source changed since this edit was suggested.");
+  }
+  const changed = shiftWorkspaceComments(workspace, filePath, [{ range, text: replacement }], timestamp);
+  return {
+    workspace: updateWorkspaceSuggestion(changed, suggestionId, { status: "accepted", statusMessage: null, updatedAt: timestamp }),
+    edit: { filePath, from, to: mapper.byteToCodeUnit(range.end), insert: replacement },
+  };
 }
 
 export function rejectWorkspaceSuggestion(
@@ -350,10 +348,16 @@ export function markWorkspaceSuggestion(
   });
 }
 
+/** A whole-file change goes on waiting, with a warning: the file it would
+ *  replace is not the one it was shown against. */
+export function warnOfOtherFile(workspace: Workspace, suggestionId: string, timestamp: number): Workspace {
+  return updateWorkspaceSuggestion(workspace, suggestionId, { stale: true, statusMessage: null, updatedAt: timestamp });
+}
+
 function updateWorkspaceSuggestion(
   workspace: Workspace,
   suggestionId: string,
-  updates: Pick<WorkspaceDocumentSuggestion, "status" | "statusMessage" | "updatedAt">,
+  updates: Partial<Pick<WorkspaceDocumentSuggestion, "status" | "statusMessage" | "updatedAt">> & { stale?: true },
 ): Workspace {
   return {
     ...workspace,
@@ -372,10 +376,4 @@ function updateWorkspaceSuggestion(
       }),
     },
   };
-}
-
-function replaceByByteRange(mapper: PositionMapper, range: SourceRange, replacement: string) {
-  const start = mapper.byteToCodeUnit(range.start);
-  const end = mapper.byteToCodeUnit(range.end);
-  return `${mapper.text.slice(0, start)}${replacement}${mapper.text.slice(end)}`;
 }

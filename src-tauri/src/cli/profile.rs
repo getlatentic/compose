@@ -2,6 +2,7 @@
 //! without the app, so a command changes notes exactly as the app does: version
 //! history follows a rename, a deleted note goes to Compose's recoverable trash.
 
+use crate::db::pending_move::Unbegun;
 use crate::cli::exit::missing;
 use std::path::{Path, PathBuf};
 
@@ -35,6 +36,7 @@ impl Profile {
         let profile = Self { dir: dir.to_owned(), registry: WorkspaceRegistry::default(), metadata: MetadataStore::default() };
         profile.registry.init_from_dir(dir)?;
         profile.metadata.init_from_dir(dir)?;
+        profile.metadata.end_moved(Unbegun::Keep)?;
         Ok(profile)
     }
 

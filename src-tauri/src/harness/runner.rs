@@ -21,12 +21,12 @@
 use harness::CLAUDE_HARNESS_ID;
 use crate::db::MetadataStore;
 use crate::harness::chat_event::{run_event_to_chat, ChatEvent};
-use crate::harness::compose_tools::{self, ToolHost, ToolScope};
+use crate::harness::compose_tools::{self, ToolFolder, ToolHost, ToolScope};
 use crate::harness::connectors;
 use crate::harness::read_only;
 use crate::harness::registry::{compose_harness_by_id, compose_harness_for_run};
 use crate::harness::{ApprovalMode, ChatMode};
-use crate::review::{prepare_edit_guard, EditGuard, ReviewSessionStore, SandboxFile};
+use crate::review::{prepare_edit_guard, EditGuard, ReviewSessionStore, RunFolder, RunPlace, SandboxFile};
 use crate::workspace::WorkspaceRegistry;
 use crate::harness::orphan_runs;
 use harness::{
@@ -37,7 +37,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{Emitter, Runtime, State, WebviewWindow};
 
 pub const HARNESS_RUN_EVENT: &str = "harness_run";
 
@@ -45,10 +45,10 @@ pub const HARNESS_RUN_EVENT: &str = "harness_run";
 /// the command line.
 pub type EventSink = Arc<dyn Fn(&ChatEvent) + Send + Sync>;
 
-/// A sink that puts each event on the app's event bus for the chat panel.
-pub fn app_sink(app: AppHandle) -> EventSink {
+/// A sink that sends each event to the chat of the window that began the run.
+pub fn window_sink<R: Runtime>(window: WebviewWindow<R>) -> EventSink {
     Arc::new(move |event| {
-        let _ = app.emit(HARNESS_RUN_EVENT, event);
+        let _ = window.emit_to(window.label(), HARNESS_RUN_EVENT, event);
     })
 }
 
@@ -62,6 +62,11 @@ pub struct HarnessRunRequest {
     pub prompt: String,
     pub run_id: String,
     pub workspace_id: String,
+    /// The folders the run is over, where that is more than its own. Each then
+    /// is a folder of its name in the one the agent works in, and `edit_guard`
+    /// is `clone`.
+    #[serde(default)]
+    pub folders: Vec<RunFolder>,
     /// Which harness to run; every id
     /// included — routes through the `agent-harness` registry
     /// (`run_via_harness`).
@@ -141,6 +146,8 @@ pub struct RunnerState {
 #[derive(Default)]
 struct RunnerInner {
     runs: HashMap<String, ActiveRun>,
+    /// The window each run was begun in, by run id. One from the command line has none.
+    windows: HashMap<String, String>,
     /// App data dir, set once at boot. The live runs' pids are mirrored to a
     /// file here so a child orphaned by a hard crash can be killed on the next
     /// launch (see [`orphan_runs`]). `None` until set — pid bookkeeping is then
@@ -199,6 +206,15 @@ impl ActiveRun {
             pid: AtomicU32::new(0),
         }
     }
+
+    fn stop(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+        if let Ok(guard) = self.handle.lock() {
+            if let Some(handle) = guard.as_ref() {
+                let _ = handle.cancel();
+            }
+        }
+    }
 }
 
 impl RunnerState {
@@ -232,12 +248,26 @@ impl RunnerState {
             return;
         };
         for run in inner.runs.values() {
-            run.cancelled.store(true, Ordering::SeqCst);
-            if let Ok(guard) = run.handle.lock() {
-                if let Some(handle) = guard.as_ref() {
-                    let _ = handle.cancel();
-                }
+            run.stop();
+        }
+    }
+
+    /// Cancel the runs begun in a window that closed: nothing is left to show
+    /// what they do, or to stop them.
+    pub fn cancel_of_window(&self, label: &str) {
+        let Ok(inner) = self.inner.lock() else {
+            return;
+        };
+        for (run_id, run) in &inner.runs {
+            if inner.windows.get(run_id).is_some_and(|window| window == label) {
+                run.stop();
             }
+        }
+    }
+
+    fn begun_in(&self, run_id: &str, label: &str) {
+        if let Ok(mut inner) = self.inner.lock() {
+            inner.windows.insert(run_id.to_owned(), label.to_owned());
         }
     }
 
@@ -247,12 +277,18 @@ impl RunnerState {
         let _ = self.tool_host.set(host);
     }
 
-    /// The Compose tools for a run working in `view`.
-    fn tool_server(&self, workspace_id: &str, registry: &WorkspaceRegistry, view: &std::path::Path) -> Option<ToolServer> {
+    /// The Compose tools for a run over `folders`, working in `place`.
+    fn tool_server(&self, folders: Vec<RunFolder>, registry: &WorkspaceRegistry, place: &RunPlace) -> Option<ToolServer> {
         let host = self.tool_host.get()?.clone();
-        let root = registry.workspace_root(workspace_id).ok()?;
-        let scope = ToolScope { host, workspace_id: workspace_id.to_owned(), root, view: view.to_path_buf() };
-        Some(compose_tools::server(scope))
+        let folders = folders
+            .into_iter()
+            .zip(&place.views)
+            .map(|(folder, view)| {
+                let root = registry.workspace_root(&folder.workspace_id).ok()?;
+                Some(ToolFolder { name: folder.name, workspace_id: folder.workspace_id, root, view: view.clone() })
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some(compose_tools::server(ToolScope { host, folders }))
     }
 
     /// Point pid bookkeeping at the app data dir (once, at boot). Until set,
@@ -314,21 +350,23 @@ impl RunnerState {
     fn unregister(&self, run_id: &str) {
         if let Ok(mut inner) = self.inner.lock() {
             inner.runs.remove(run_id);
+            inner.windows.remove(run_id);
             inner.persist_pids();
         }
     }
 }
 
 #[tauri::command(async)]
-pub fn run_harness_stream(
+pub fn run_harness_stream<R: Runtime>(
     request: HarnessRunRequest,
     registry: State<'_, WorkspaceRegistry>,
     runner: State<'_, RunnerState>,
     metadata: State<'_, MetadataStore>,
     review: State<'_, ReviewSessionStore>,
-    app: AppHandle,
+    window: WebviewWindow<R>,
 ) -> Result<(), String> {
-    start_run(request, &registry, &runner, &metadata, &review, app_sink(app))
+    runner.begun_in(&request.run_id, window.label());
+    start_run(request, &registry, &runner, &metadata, &review, window_sink(window))
 }
 
 /// Begin a run and return once it is under way; its events arrive on `sink`
@@ -411,16 +449,13 @@ fn run_via_harness(
     // records a baseline and returns the real root; for `none` it is the real
     // root. The post-run diff (workspace_review_diff) reads the session by
     // run id. See review/mod.rs.
-    let cwd = match prepare_edit_guard(
-        request.edit_guard,
-        &run_id,
-        &request.workspace_id,
-        &request.sandbox_files,
-        registry,
-        metadata,
-        review,
-    ) {
-        Ok(path) => path,
+    let prepared = RunFolder::of_run(&request.workspace_id, &request.folders).and_then(|folders| {
+        let place =
+            prepare_edit_guard(request.edit_guard, &run_id, &folders, &request.sandbox_files, registry, metadata, review)?;
+        Ok((folders, place))
+    });
+    let (folders, place) = match prepared {
+        Ok(prepared) => prepared,
         Err(error) => {
             emit_error_and_exit(&sink, &run_id, &error);
             runner.unregister(&run_id);
@@ -428,7 +463,7 @@ fn run_via_harness(
         }
     };
 
-    let tools = runner.tool_server(&request.workspace_id, registry, &cwd);
+    let tools = runner.tool_server(folders, registry, &place);
     let harness = match &tools {
         Some(tools) => compose_harness_for_run(harness_id, tools),
         None => compose_harness_by_id(harness_id),
@@ -458,7 +493,7 @@ fn run_via_harness(
     let run_request = RunRequest {
         run_id: run_id.clone(),
         prompt: request.prompt,
-        cwd: Some(cwd),
+        cwd: Some(place.cwd),
         mode,
         tools: ToolAccess::Default,
         tuning,
@@ -648,6 +683,7 @@ mod tests {
             context_file_paths: Vec::new(),
             prompt: "hi".to_owned(),
             run_id: "r1".to_owned(),
+            folders: Vec::new(),
             workspace_id: "ws".to_owned(),
             harness_id: default_harness_id(),
             model: model.map(str::to_owned),
@@ -700,14 +736,14 @@ mod tests {
     fn sandbox_files_arrive_in_the_shape_the_frontend_sends() {
         let request: HarnessRunRequest = serde_json::from_str(
             r#"{"approvalMode":"default","chatMode":"code","prompt":"p","runId":"r","workspaceId":"w",
-               "editGuard":"clone","sandboxFiles":[{"relativePath":"a.md","content":"new"},{"relativePath":"b.md","content":null}]}"#,
+               "editGuard":"clone","sandboxFiles":[{"workspaceId":"w","relativePath":"a.md","content":"new"},{"workspaceId":"w","relativePath":"b.md","content":null}]}"#,
         )
         .expect("request");
         assert_eq!(
             request.sandbox_files,
             vec![
-                SandboxFile { relative_path: "a.md".to_owned(), content: Some("new".to_owned()) },
-                SandboxFile { relative_path: "b.md".to_owned(), content: None },
+                SandboxFile { workspace_id: "w".to_owned(), relative_path: "a.md".to_owned(), content: Some("new".to_owned()), is_respelled: false },
+                SandboxFile { workspace_id: "w".to_owned(), relative_path: "b.md".to_owned(), content: None, is_respelled: false },
             ]
         );
     }

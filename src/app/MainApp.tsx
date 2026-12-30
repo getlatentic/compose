@@ -1,6 +1,5 @@
 import { useEffect } from "react";
-import { listen } from "@tauri-apps/api/event";
-import { subscribeToWorkspaceFs } from "../lib/ipc/fileWatcherClient";
+import { listenHere } from "../lib/ipc/windowsClient";
 import { isTauriRuntime } from "../lib/runtime/desktopRuntime";
 import { AppShell } from "./AppShell";
 import { useWorkspaceStore } from "./workspaceStore";
@@ -10,6 +9,9 @@ import { useServiceNewNote } from "../features/workspace/useServiceNewNote";
 import { useShareInbox } from "../features/workspace/useShareInbox";
 import { useNewItemActions } from "../features/workspace/useNewItemActions";
 import { useSaveOnExit } from "./useSaveOnExit";
+import { useSharedPrefs } from "./useSharedPrefs";
+import { useShownFolders } from "./useShownFolders";
+import { useWindowNews } from "./useWindowNews";
 import { MARKDOWN_EXTENSIONS, PLAIN_TEXT_EXTENSIONS } from "../lib/documents/documentKind";
 
 /**
@@ -21,19 +23,20 @@ import { MARKDOWN_EXTENSIONS, PLAIN_TEXT_EXTENSIONS } from "../lib/documents/doc
  */
 export function MainApp() {
   const activeWorkspaceId = useWorkspaceStore((state) => state.activeWorkspaceId);
-  const handleFsEvent = useWorkspaceStore((state) => state.handleFsEvent);
-  const loadActiveWorkspaceFiles = useWorkspaceStore((state) => state.loadActiveWorkspaceFiles);
-  const refreshWorkspaceTree = useWorkspaceStore((state) => state.refreshWorkspaceTree);
   const saveActiveFile = useWorkspaceStore((state) => state.saveActiveFile);
+  const hasFolder = activeWorkspaceId !== null;
   const openSearch = useUiStore((state) => state.openSearch);
 
+  useShownFolders();
   useSaveOnExit();
-  useNewItemMenu();
+  useWindowNews();
+  useSharedPrefs();
+  useNewItemMenu(hasFolder);
   // OS-opened files (Finder Open-With). Mounted HERE — after boot hydration —
   // so the cold-start drain routes against the real workspace list; earlier
   // arrivals stay buffered on the Rust side until this mounts.
   useExternalFileOpen();
-  useServiceNewNote();
+  useServiceNewNote(hasFolder);
   useShareInbox();
 
   // Native menu routing: View → Focus Mode (⌘⇧D), Compose → Settings… (⌘,),
@@ -44,13 +47,13 @@ export function MainApp() {
       return;
     }
     const unlistens = [
-      listen("menu://focus-mode", () => {
+      listenHere("menu://focus-mode", () => {
         useUiStore.getState().toggleFocusMode();
       }),
-      listen("menu://settings", () => {
+      listenHere("menu://settings", () => {
         useUiStore.getState().openSettings();
       }),
-      listen("menu://open-file", () => {
+      listenHere("menu://open-file", () => {
         void (async () => {
           const { open } = await import("@tauri-apps/plugin-dialog");
           const picked = await open({
@@ -77,57 +80,6 @@ export function MainApp() {
   }, []);
 
   useEffect(() => {
-    if (!activeWorkspaceId) {
-      return;
-    }
-    void loadActiveWorkspaceFiles();
-  }, [activeWorkspaceId, loadActiveWorkspaceFiles]);
-
-  useEffect(() => {
-    if (!activeWorkspaceId) {
-      return;
-    }
-    let cancelled = false;
-    let unsubscribe: (() => void) | null = null;
-
-    subscribeToWorkspaceFs(activeWorkspaceId, (event) => {
-      void handleFsEvent(activeWorkspaceId, event);
-    })
-      .then((unlisten) => {
-        if (cancelled) {
-          unlisten();
-        } else {
-          unsubscribe = unlisten;
-        }
-      })
-      .catch(() => {
-        // ignore — fs events are best-effort
-      });
-
-    return () => {
-      cancelled = true;
-      if (unsubscribe) {
-        unsubscribe();
-      }
-    };
-  }, [activeWorkspaceId, handleFsEvent]);
-
-  // Compensating refresh on window focus (VS Code does the same): whatever a
-  // watcher gap missed while the app was in the background gets reconciled the
-  // moment the user comes back. Storm-guarded + min-interval in the store, so
-  // cmd-tabbing around doesn't re-walk the vault.
-  useEffect(() => {
-    if (!activeWorkspaceId) {
-      return;
-    }
-    function onFocus() {
-      void refreshWorkspaceTree(activeWorkspaceId ?? undefined);
-    }
-    window.addEventListener("focus", onFocus);
-    return () => window.removeEventListener("focus", onFocus);
-  }, [activeWorkspaceId, refreshWorkspaceTree]);
-
-  useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       const mod = event.metaKey || event.ctrlKey;
       if (mod && !event.shiftKey && !event.altKey && event.key === "s") {
@@ -138,7 +90,7 @@ export function MainApp() {
       // ⌘⇧F (Ctrl+Shift+F) opens workspace file search — ⌘S is save, ⌘P is print.
       if (mod && event.shiftKey && !event.altKey && event.key.toLowerCase() === "f") {
         event.preventDefault();
-        openSearch();
+        if (hasFolder) openSearch();
         return;
       }
       // ⌘⇧D toggles focus mode. In the packaged app the native View
@@ -161,10 +113,10 @@ export function MainApp() {
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [saveActiveFile, openSearch]);
+  }, [hasFolder, saveActiveFile, openSearch]);
 
-  // Render the shell immediately — the active workspace's file scan runs in the
-  // background (loadActiveWorkspaceFiles above) and streams into the file tree,
+  // Render the shell immediately — the shown folders' file scans run in the
+  // background (useShownFolders) and streams into the file tree,
   // which shows its own loading state. Gating the whole app on the scan made a
   // large iCloud vault wait seconds at launch (and stick if the scan stalled).
   return <AppShell />;
@@ -173,20 +125,19 @@ export function MainApp() {
 /**
  * File → New Note (⌘N) and New Folder (⌘⇧N).
  *
- * Here rather than at the app root: both need a workspace to create into, and
- * MainApp only mounts once there is one. The sidebar's "+ New" menu has
+ * Both need a folder to create into, so neither is heard before there is one. The sidebar's "+ New" menu has
  * advertised these two shortcuts since it was built with nothing bound to them.
  */
-function useNewItemMenu(): void {
+function useNewItemMenu(hasFolder: boolean): void {
   const { newNote, newFolder } = useNewItemActions();
 
   useEffect(() => {
-    if (!isTauriRuntime()) {
+    if (!isTauriRuntime() || !hasFolder) {
       return;
     }
     const unlistens = [
-      listen("menu://new-note", () => newNote()),
-      listen("menu://new-folder", () => newFolder()),
+      listenHere("menu://new-note", () => newNote()),
+      listenHere("menu://new-folder", () => newFolder()),
     ];
     return () => {
       void Promise.all(unlistens).then((fns) => {
@@ -195,5 +146,5 @@ function useNewItemMenu(): void {
         }
       });
     };
-  }, [newNote, newFolder]);
+  }, [hasFolder, newNote, newFolder]);
 }

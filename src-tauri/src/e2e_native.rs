@@ -10,6 +10,7 @@
 
 use crate::export::{document_export_pdf, DocumentRef};
 use crate::external::ExternalFilesRegistry;
+use crate::main_windows::MainWindows;
 use crate::workspace::WorkspaceRegistry;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -54,6 +55,7 @@ pub fn run(profile: PathBuf) -> Result<(), String> {
     let mut app = tauri::Builder::default()
         .manage(registry)
         .manage(ExternalFilesRegistry::default())
+        .manage(MainWindows::default())
         .build(context)
         .map_err(|error| format!("build app: {error}"))?;
     app.set_activation_policy(ActivationPolicy::Prohibited);

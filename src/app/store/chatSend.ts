@@ -15,7 +15,10 @@ import {
   recordLlmThread,
 } from "../../lib/ipc/llmContextClient";
 import { appendUserChatMessage, finalizeRun, startRun, type FinalizeRunOptions } from "../workspace/chatRun";
-import { createLlmContextSnapshots, missingFileContextPaths } from "../workspace/chatContext";
+import { createLlmContextSnapshots } from "../workspace/chatContext";
+import { fileProblems } from "../workspace/chatFiles";
+import { contextInRun, nameInRun, planRun, withFolders } from "../workspace/runFolders";
+import type { Workspace } from "../workspace/types";
 import { createPromptWithContext } from "../workspace/prompt";
 import {
   editGuardFor,
@@ -31,8 +34,6 @@ import {
 } from "./internals";
 import { reviewFeedbackFor, withReviewFeedback } from "../../features/review/reviewFeedback";
 import { startReviewRun } from "./reviewRun";
-import {
-} from "../../lib/ipc/conversationsClient";
 import {
   persistConversation,
 } from "./persistence";
@@ -51,6 +52,20 @@ import {
   collectFileContextContent,
 } from "./fileContextContent";
 
+/** A context file that is gone (deleted in another app, taken away by a sync)
+ *  still goes as a path, which an agent recovers from, but not without a word. */
+function warnOfMissingFiles(get: WorkspaceStoreGet, { id, chatThread }: Workspace): void {
+  const problems = fileProblems(chatThread.contextItems, id, get());
+  const missing = chatThread.contextItems.filter((item) => problems[item.id] === "missing");
+  if (missing.length === 0) return;
+  const isOne = missing.length === 1;
+  showToast({
+    kind: "info",
+    title: isOne ? "Context file missing" : "Context files missing",
+    message: `${missing.map((item) => basename(item.path)).join(", ")} ${isOne ? "isn't" : "aren't"} on disk right now — sent as a reference.`,
+  });
+}
+
 /**
  * Run a chat-send turn: optimistic user message, credential preflight, then
  * stream the harness reply into the active thread. Extracted from the chat slice
@@ -61,7 +76,7 @@ export async function runSendChatPrompt(
   get: WorkspaceStoreGet,
   options?: { readOnly?: boolean },
 ): Promise<void> {
-  const workspace = get().activeWorkspace();
+  const workspace = get().chatWorkspace();
   if (!workspace) {
     return;
   }
@@ -143,47 +158,33 @@ export async function runSendChatPrompt(
   // blow a small context window in turn one. The chat-visible message (appended
   // optimistically above) stays the full original text.
   const sentUserMessage = await spillChatInputForPrompt(workspaceId, userMessage);
-  const contextFilePaths = thread.contextItems
-    .filter((item) => item.kind === "file")
-    .map((item) => item.path);
-  // A context file that's gone from the tree (external delete, sync eviction)
-  // still sends as a path reference — the harness self-heals a failed read —
-  // but the degradation shouldn't be silent. Gated on a ready scan so a
-  // mid-boot load can't false-alarm.
-  if (workspace.scanState === "ready") {
-    const looseFiles =
-      get().workspaces.find((item) => item.kind === "loose")?.files ?? [];
-    const missing = missingFileContextPaths(thread.contextItems, workspace.files, looseFiles);
-    if (missing.length > 0) {
-      const names = missing.map(basename).join(", ");
-      showToast({
-        kind: "info",
-        title: missing.length === 1 ? "Context file missing" : "Context files missing",
-        message: `${names} ${missing.length === 1 ? "isn't" : "aren't"} on disk right now — sent as a reference.`,
-      });
-    }
-  }
+  const capabilities = harnessCapabilitiesOf(harnessCatalog, harnessId);
+  // A read-only send (the "Summarize" / "Key points" suggestions) runs in Ask
+  // mode with no edit guard — the harness then refuses any write tool call —
+  // so a read-only ask can't write, whatever the global Auto-apply toggle is.
+  const allowEdits = options?.readOnly ? false : useHarnessStore.getState().allowEdits;
+  const plan = planRun(get(), editGuardFor(capabilities, allowEdits, useHarnessStore.getState().reviewEdits));
+  const contextItems = contextInRun(thread.contextItems, plan.folders, workspaceId);
+  warnOfMissingFiles(get, workspace);
   // Standalone agents read context files on demand, so they get a PATH
   // REFERENCE — small, current, and cache-stable rather than a snapshot. Models
   // on Compose's own runtime get the CONTENT inlined (budgeted), since a small
   // one may not reliably fetch it. Only that path needs the IO.
   const inlineContext = inlinesFileContent(harnessCatalog, harnessId);
   const fileContextContent = inlineContext
-    ? await collectFileContextContent(
-        workspace,
-        contextFilePaths,
-        get().workspaces.find((item) => item.kind === "loose") ?? null,
-      )
+    ? await collectFileContextContent(thread.contextItems, get().workspaces)
     : new Map<string, string>();
   // `thread` is the pre-append snapshot, so `thread.messages` are the
   // *prior* turns — replay them into the prompt for harness-neutral
   // continuity (the agent "remembers" the conversation). Trace excluded.
   // What the writer undid or rejected since the agent's last turn, so it
   // doesn't read its missing edit as its own mistake and make it again.
-  const reviewFeedback = reviewFeedbackFor(thread);
+  const reviewFeedback = reviewFeedbackFor(thread, ({ filePath, workspaceId: folderId = workspaceId }) =>
+    nameInRun(plan.folders, workspaceId, { workspaceId: folderId, path: filePath }),
+  );
   const promptWithContext = createPromptWithContext(
     withReviewFeedback(sentUserMessage, reviewFeedback),
-    thread.contextItems,
+    contextItems,
     thread.messages,
     fileContextContent,
     inlineContext,
@@ -260,7 +261,7 @@ export async function runSendChatPrompt(
 
   try {
     const persistedThread = await recordLlmThread({
-      contextItems: createLlmContextSnapshots(thread.contextItems),
+      contextItems: createLlmContextSnapshots(contextItems),
       prompt: userMessage,
       workspaceId,
     });
@@ -282,21 +283,13 @@ export async function runSendChatPrompt(
       return startRun({ ...current, messages }, runId, llmThreadId, harnessDisplayName(harnessCatalog, harnessId));
     });
 
-    // Resolve the run's capabilities + tuning + edit-review mode up front so
-    // the subscription's terminal hook (post-run diff) can close over it.
-    const capabilities = harnessCapabilitiesOf(useHarnessStore.getState().harnessCatalog, harnessId);
     const tuning = useHarnessStore.getState().harnessOptions[harnessId] ?? {};
-    // A read-only send (the "Summarize" / "Key points" suggestions) runs in Ask
-    // mode with no edit guard — the harness then refuses any write tool call —
-    // so a read-only ask can't write, whatever the global Auto-apply toggle is.
-    const allowEdits = options?.readOnly ? false : useHarnessStore.getState().allowEdits;
-    const editGuard = editGuardFor(capabilities, allowEdits, useHarnessStore.getState().reviewEdits);
     const review = await startReviewRun({
       set,
       get,
       workspace: get().workspaces.find((item) => item.id === workspaceId) ?? workspace,
       runId,
-      editGuard,
+      plan,
       feedback: reviewFeedback,
     });
 
@@ -322,25 +315,29 @@ export async function runSendChatPrompt(
     // path is already absolute, so no workspace-root join — pointing the agent
     // at the workspace's background active file instead sends it off to read
     // (and answer about) a document the user isn't even looking at.
-    const focused = get().focusedWorkspace();
-    const viewingLoose = focused?.kind === "loose";
+    const focused = get().focusedWorkspace() ?? workspace;
+    const viewing = { workspaceId: focused.id, path: focused.activeFilePath };
     await runHarnessStream({
       approvalMode: "default",
       chatMode,
-      contextFilePaths,
-      prompt: prefixWorkspaceContext(
-        promptWithContext,
-        viewingLoose ? undefined : workspace.path,
-        focused?.activeFilePath ?? workspace.activeFilePath,
-        editGuard,
+      contextFilePaths: contextItems.filter((item) => item.kind === "file").map((item) => item.path),
+      prompt: withFolders(
+        prefixWorkspaceContext(
+          promptWithContext,
+          focused.kind === "loose" ? undefined : focused.path,
+          viewing.path && nameInRun(plan.folders, workspaceId, viewing),
+          plan.editGuard,
+        ),
+        plan.folders,
       ),
       runId,
       workspaceId,
+      folders: plan.folders,
       harnessId,
       model: tuning.model,
       effort: tuning.effort,
       maxTurns: tuning.maxTurns,
-      editGuard,
+      editGuard: plan.editGuard,
       sandboxFiles: review.sandboxFiles,
       extraArgs: harnessExtraArgs(harnessId, tuning),
       extraInstructions: useHarnessStore.getState().customInstructions || undefined,

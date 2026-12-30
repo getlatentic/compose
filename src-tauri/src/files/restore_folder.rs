@@ -4,6 +4,7 @@ use tauri::State;
 
 use super::{ensure_vault_metadata, trash, FileError};
 use crate::db::MetadataStore;
+use crate::live_notes::LiveNotes;
 use crate::workspace::WorkspaceRegistry;
 
 /// Move the trashed folder `trashed_name` back to `relative_path`, a name that
@@ -26,11 +27,14 @@ pub fn workspace_restore_folder(
     trashed_name: String,
     registry: State<'_, WorkspaceRegistry>,
     metadata: State<'_, MetadataStore>,
+    live: State<'_, LiveNotes>,
 ) -> Result<(), FileError> {
     let root = registry.workspace_root(&workspace_id)?;
     ensure_vault_metadata(&metadata, &workspace_id, &root)?;
     let trash_root = metadata.trash_root()?;
-    restore_folder(&registry, &trash_root, &workspace_id, &relative_path, &trashed_name)
+    restore_folder(&registry, &trash_root, &workspace_id, &relative_path, &trashed_name)?;
+    live.look_at_files();
+    Ok(())
 }
 
 #[cfg(test)]

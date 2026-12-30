@@ -1,14 +1,12 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const ipc = vi.hoisted(() => ({
-  moveFolder: vi.fn(async (..._args: unknown[]) => true),
-  writeFile: vi.fn(async (..._args: unknown[]) => ({ lastModifiedMs: 9 })),
-}));
+const ipc = vi.hoisted(() => ({ moveFolder: vi.fn() }));
+vi.mock("../../lib/ipc/liveNotesClient", async () => (await import("../../testing/appForTests")).liveNotesClient);
 const toast = vi.hoisted(() => ({ showErrorToast: vi.fn() }));
 vi.mock("../../lib/ipc/filesClient", async (importOriginal) => {
   const original = await importOriginal<typeof import("../../lib/ipc/filesClient")>();
-  return { ...original, moveFolder: ipc.moveFolder, writeFile: ipc.writeFile };
+  return { ...original, moveFolder: ipc.moveFolder };
 });
 vi.mock("../../lib/ipc/workspaceClient", async (importOriginal) => {
   const original = await importOriginal<typeof import("../../lib/ipc/workspaceClient")>();
@@ -19,51 +17,31 @@ vi.mock("../../features/toast/toastStore", async (importOriginal) => {
   return { ...original, showErrorToast: toast.showErrorToast };
 });
 
+import { app, fileCommands } from "../../testing/appForTests";
+import { bufferOf, openWorkspaces, typeIn, workspace as ws } from "../../testing/openNotesForTests";
 import { useWorkspaceStore } from "../workspaceStore";
-import { applyFileBuffer, markBufferDirty } from "../workspace/files";
-import { createWorkspaceFromPath } from "../workspace/workspaces";
 
-const entry = (relativePath: string) => ({ relativePath, lastModifiedMs: 1, sizeBytes: 1 });
+const paths = () => ws().files.map((file) => file.relativePath).sort();
 
-function seed() {
-  const base = {
-    ...createWorkspaceFromPath("/tmp/notes"),
-    id: "ws",
-    files: [entry("Projects/Plan.md"), entry("Projects/deep/Notes.md")],
+beforeEach(async () => {
+  app.reset();
+  ipc.moveFolder.mockReset().mockImplementation(fileCommands.moveFolder);
+  toast.showErrorToast.mockClear();
+  await openWorkspaces({
+    files: { "Projects/Plan.md": "# Plan", "Projects/deep/Notes.md": "notes" },
     folders: ["Archive", "Projects", "Projects/deep"],
-    openFilePaths: ["Projects/Plan.md"],
-    activeFilePath: "Projects/Plan.md",
-  };
-  const withBuffer = markBufferDirty(
-    applyFileBuffer(base, "Projects/Plan.md", { content: "# Plan", lastModifiedMs: 1 }),
-    "Projects/Plan.md",
-    "# Plan, edited",
-  );
+    open: ["Projects/Plan.md"],
+  });
   useWorkspaceStore.setState({
-    workspaces: [withBuffer],
-    activeWorkspaceId: "ws",
     newNoteDir: "Projects/deep",
     navHistory: [{ kind: "file", id: "Projects/Plan.md", workspaceId: "ws" }],
     navIndex: 0,
   });
-}
-
-const ws = () => useWorkspaceStore.getState().workspaces.find((w) => w.id === "ws")!;
-const paths = () => ws().files.map((file) => file.relativePath).sort();
-
-beforeEach(() => {
-  ipc.moveFolder.mockClear();
-  ipc.writeFile.mockClear();
-  toast.showErrorToast.mockClear();
-  seed();
 });
 
 describe("moving a folder by dropping it on another", () => {
-  it("saves unsaved edits, moves it on disk, then re-points the tree and the open note", async () => {
-    ipc.moveFolder.mockImplementationOnce(async () => {
-      expect(ipc.writeFile).toHaveBeenCalledWith("ws", "Projects/Plan.md", "# Plan, edited", 1, expect.anything());
-      return true;
-    });
+  it("re-points the tree and the open note, which keeps its unsaved edits", async () => {
+    typeIn("Projects/Plan.md", "edited ");
 
     await useWorkspaceStore.getState().moveFolder("Projects", "Archive");
 
@@ -71,6 +49,9 @@ describe("moving a folder by dropping it on another", () => {
     expect(paths()).toEqual(["Archive/Projects/Plan.md", "Archive/Projects/deep/Notes.md"]);
     expect(ws().folders).toEqual(["Archive", "Archive/Projects", "Archive/Projects/deep"]);
     expect(ws().activeFilePath).toBe("Archive/Projects/Plan.md");
+    expect(bufferOf("Archive/Projects/Plan.md").content).toBe("edited # Plan");
+    await app.autosave();
+    expect(app.saves).toEqual([["ws/Archive/Projects/Plan.md", "edited # Plan"]]);
     expect(useWorkspaceStore.getState().newNoteDir).toBe("Archive/Projects/deep");
     expect(useWorkspaceStore.getState().navHistory[0]?.id).toBe("Archive/Projects/Plan.md");
   });

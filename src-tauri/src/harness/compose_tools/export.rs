@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::json;
 
+use super::folders::within;
 use super::{Args, Tool, ToolScope};
 use crate::cli::export_command::{self, ExportArgs, Format};
 use crate::cli::note_texts::Remarks;
@@ -34,7 +35,8 @@ fn inputs(scope: &ToolScope, args: &Args) -> Result<Vec<PathBuf>, String> {
         .iter()
         .map(|path| {
             let name = path.as_str().ok_or("each path is a string")?;
-            let found = ToolScope::within(&scope.root, name)?;
+            let (folder, relative) = scope.find(name)?;
+            let found = within(&folder.root, relative)?;
             found.exists().then_some(found).ok_or_else(|| format!("there is no note or folder {name}"))
         })
         .collect()
@@ -55,19 +57,27 @@ fn free_name(root: &Path, name: &str) -> Result<String, String> {
 fn export_pdf(scope: &ToolScope, args: &Args) -> Result<String, String> {
     let inputs = inputs(scope, args)?;
     let fallback = inputs[0].file_stem().map_or_else(|| "notes".to_owned(), |stem| stem.to_string_lossy().into_owned());
-    let saved = free_name(&scope.root, args.text("name").unwrap_or(&fallback))?;
+    // It goes with the first of the notes it is made of.
+    let first = args.0["paths"][0].as_str().unwrap_or_default();
+    let (folder, _) = scope.find(first)?;
+    let saved = free_name(&folder.root, args.text("name").unwrap_or(&fallback))?;
     let host = scope.host.main_thread.as_ref().ok_or("PDF export is not available here")?;
     let export = ExportArgs {
         inputs,
-        output: Some(scope.root.join(&saved)),
+        output: Some(folder.root.join(&saved)),
         format: Some(Format::Pdf),
         title: args.text("title").map(str::to_owned),
         card: Default::default(),
     };
     // Messages name files by their full path.
-    let relative = |message: String| message.replace(&*scope.root.to_string_lossy(), ".");
+    let relative = |message: String| {
+        scope.folders.iter().fold(message, |message, folder| {
+            let shown = if folder.name.is_empty() { "." } else { &folder.name };
+            message.replace(&*folder.root.to_string_lossy(), shown)
+        })
+    };
     let exported = export_command::run(&export, host).map_err(relative)?;
-    Ok(relative(saved_message(&saved, &exported.remarks)))
+    Ok(relative(saved_message(&folder.named(&saved), &exported.remarks)))
 }
 
 fn saved_message(saved: &str, remarks: &Remarks) -> String {

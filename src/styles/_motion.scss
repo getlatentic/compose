@@ -50,7 +50,8 @@
   transition: rotate var(--motion-fast) var(--ease-standard);
 }
 
-.file-row[aria-expanded="true"] .file-row__chevron {
+.file-row[aria-expanded="true"] .file-row__chevron,
+.folder-name__toggle[aria-expanded="true"] .file-row__chevron {
   rotate: 90deg;
 }
 

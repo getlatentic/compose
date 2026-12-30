@@ -2,6 +2,7 @@ import { Checkmark, Close } from "@carbon/react/icons";
 
 import type { WorkspaceDocumentSuggestion } from "../../app/workspace/types";
 import { ChangePreview } from "../diff/ChangePreview";
+import { ChangedFile } from "./ChangedFile";
 
 /**
  * The previewable changes attached to an assistant message, awaiting the
@@ -17,7 +18,7 @@ export function SuggestionList({
   suggestions,
 }: {
   onAccept: (suggestionId: string) => void;
-  onOpenDocument: (path: string) => void;
+  onOpenDocument: (path: string, workspaceId?: string) => void;
   onReject: (suggestionId: string) => void;
   suggestions: WorkspaceDocumentSuggestion[];
 }) {
@@ -28,13 +29,12 @@ export function SuggestionList({
           <header className="suggestion__header">
             <div>
               <div className="suggestion__title">{suggestion.title}</div>
-              <button
-                type="button"
+              <ChangedFile
                 className="suggestion__path"
-                onClick={() => onOpenDocument(suggestion.filePath)}
-              >
-                {suggestion.filePath}
-              </button>
+                filePath={suggestion.filePath}
+                onOpen={onOpenDocument}
+                workspaceId={suggestion.workspaceId}
+              />
             </div>
             <span
               className={`suggestion__status suggestion__status--${suggestion.status}`}
@@ -47,8 +47,10 @@ export function SuggestionList({
 
           {isStale(suggestion) ? (
             <div className="suggestion__stale" role="alert">
-              This file changed on your computer since the assistant started. Accepting
-              will replace your version.
+              This file was changed or moved on your computer since the assistant read it.{" "}
+              {suggestion.kind === "delete"
+                ? "Accepting will delete it as it is now."
+                : "Accepting will put the assistant’s version here."}
             </div>
           ) : null}
 
@@ -84,7 +86,7 @@ export function SuggestionList({
 
 /** Only whole-file changes can go stale against a concurrent user edit. */
 function isStale(suggestion: WorkspaceDocumentSuggestion): boolean {
-  return (suggestion.kind === "rewrite" || suggestion.kind === "delete") && suggestion.stale;
+  return suggestion.kind !== "replace" && suggestion.status === "pending" && suggestion.stale === true;
 }
 
 /** The change preview as a collapsible unified diff, shaped to the kind. */

@@ -1,6 +1,5 @@
-import type { DocumentTextChange } from "../../features/comments/commentModel";
+import type { OpenNote } from "../../lib/documents/openNote";
 import type { ExternalFilesList } from "../../lib/ipc/externalFilesClient";
-import { removeFileContext } from "./chatContext";
 import { closeWorkspaceFileTab } from "./tabs";
 import type { Workspace, WorkspaceFileEntry, WorkspaceFileBuffer } from "./types";
 
@@ -9,8 +8,8 @@ import type { Workspace, WorkspaceFileEntry, WorkspaceFileBuffer } from "./types
  */
 
 /** Remove a folder and everything under it from workspace state — files,
- * folders, buffers, open tabs, chat context, and comments. The IPC delete
- * moves the folder to trash; this reconciles the in-memory state. */
+ * folders, buffers, open tabs, and comments. The IPC delete moves the folder
+ * to trash; this reconciles the in-memory state. */
 export function removeWorkspaceFolder(workspace: Workspace, folderPath: string): Workspace {
   const prefix = `${folderPath}/`;
   const underFolder = (path: string) => path === folderPath || path.startsWith(prefix);
@@ -19,35 +18,29 @@ export function removeWorkspaceFolder(workspace: Workspace, folderPath: string):
     .map((entry) => entry.relativePath);
 
   // Close each removed file's tab first (carries openFilePaths + the active-file
-  // fallback), then drop its buffer and any chat-context reference.
+  // fallback), then drop its buffer.
   const next = removedFiles.reduce((ws, path) => closeWorkspaceFileTab(ws, path), workspace);
   const fileContents = { ...next.fileContents };
   for (const path of removedFiles) {
     delete fileContents[path];
   }
-  const chatThread = removedFiles.reduce(
-    (thread, path) => removeFileContext(thread, path),
-    next.chatThread,
-  );
 
   return {
     ...next,
     files: next.files.filter((entry) => !underFolder(entry.relativePath)),
     folders: next.folders.filter((path) => !underFolder(path)),
     fileContents,
-    chatThread,
     comments: next.comments.filter((comment) => !underFolder(comment.filePath)),
   };
 }
 
 /** User-initiated deletion: close the tab and drop the buffer, and — unlike an
- * external removal (mark-not-remove) — also clear the file's chat context
- * and comments: the user chose to remove the note. */
+ * external removal (mark-not-remove) — also clear its comments: the user chose
+ * to remove the note. */
 export function removeDeletedFile(workspace: Workspace, filePath: string): Workspace {
   const withoutTab = closeWorkspaceFileTab(workspace, filePath);
   return {
     ...withoutTab,
-    chatThread: removeFileContext(withoutTab.chatThread, filePath),
     comments: withoutTab.comments.filter((comment) => comment.filePath !== filePath),
     files: withoutTab.files.filter((entry) => entry.relativePath !== filePath),
   };
@@ -123,117 +116,38 @@ export function applyScanResult(
   };
 }
 
-export function applyFileBuffer(
-  workspace: Workspace,
-  relativePath: string,
-  buffer: { content: string; lastModifiedMs: number },
-): Workspace {
-  return {
-    ...workspace,
-    fileContents: {
-      ...workspace.fileContents,
-      [relativePath]: {
-        conflict: false,
-        content: buffer.content,
-        dirty: false,
-        lastModifiedMs: buffer.lastModifiedMs,
-        pendingChanges: [],
-      },
-    },
-  };
+function withBuffer(workspace: Workspace, relativePath: string, buffer: WorkspaceFileBuffer): Workspace {
+  return { ...workspace, fileContents: { ...workspace.fileContents, [relativePath]: buffer } };
 }
 
-/** A freshly-read buffer, unless the one in hand has unsaved edits. The launch
- *  now paints the open document before the read that confirms it lands, so the
- *  first keystrokes after a launch must not be overwritten by the read they
- *  raced. */
-export function applyUneditedFileBuffer(
-  workspace: Workspace,
-  relativePath: string,
-  buffer: { content: string; lastModifiedMs: number },
-): Workspace {
-  return workspace.fileContents[relativePath]?.dirty
-    ? workspace
-    : applyFileBuffer(workspace, relativePath, buffer);
+/** The buffer of an open note, as the note stands now. The same workspace when
+ *  that is what the buffer says already. */
+export function applyNote(workspace: Workspace, relativePath: string, note: OpenNote): Workspace {
+  const shown = workspace.fileContents[relativePath];
+  const next: WorkspaceFileBuffer = {
+    content: note.content,
+    conflict: note.state.isAsking,
+    dirty: note.isUnsaved,
+    note,
+  };
+  const isSame =
+    shown?.note === note &&
+    shown.content === next.content &&
+    shown.conflict === next.conflict &&
+    shown.dirty === next.dirty;
+  return isSame ? workspace : withBuffer(workspace, relativePath, next);
 }
 
-export function markBufferDirty(
-  workspace: Workspace,
-  relativePath: string,
-  content: string,
-  changes: DocumentTextChange[] = [],
-): Workspace {
-  const existing = workspace.fileContents[relativePath];
-  if (!existing) {
-    return workspace;
-  }
-  const pendingChanges =
-    changes.length > 0 ? [...existing.pendingChanges, ...changes] : existing.pendingChanges;
-  if (
-    existing.content === content &&
-    existing.dirty &&
-    pendingChanges === existing.pendingChanges
-  ) {
-    return workspace;
-  }
-  return {
-    ...workspace,
-    fileContents: {
-      ...workspace.fileContents,
-      [relativePath]: { ...existing, content, dirty: true, pendingChanges },
-    },
-  };
+/** The text a launch paints before the note's live copy is there. */
+export function applyPaintedFile(workspace: Workspace, relativePath: string, content: string): Workspace {
+  return withBuffer(workspace, relativePath, { content, conflict: false, dirty: false, painted: content });
 }
 
-/** Records that `saved` is in the file. Text typed while it was being written
- *  is not, so the buffer stays unsaved then. */
-export function markBufferSaved(
-  workspace: Workspace,
-  relativePath: string,
-  saved: Pick<WorkspaceFileBuffer, "content" | "pendingChanges">,
-  lastModifiedMs: number,
-): Workspace {
-  const existing = workspace.fileContents[relativePath];
-  if (!existing) {
-    return workspace;
-  }
-  const files = workspace.files.map((entry) =>
-    entry.relativePath === relativePath
-      ? { ...entry, lastModifiedMs, sizeBytes: saved.content.length }
-      : entry,
-  );
-  return {
-    ...workspace,
-    files,
-    fileContents: {
-      ...workspace.fileContents,
-      [relativePath]: {
-        ...existing,
-        conflict: false,
-        dirty: existing.content !== saved.content,
-        lastModifiedMs,
-        pendingChanges: existing.pendingChanges.slice(saved.pendingChanges.length),
-      },
-    },
-    lastSavedAt: new Date(),
-  };
-}
-
-export function markBufferConflict(
-  workspace: Workspace,
-  relativePath: string,
-): Workspace {
-  const existing = workspace.fileContents[relativePath];
-  if (!existing) {
-    return workspace;
-  }
-  return {
-    ...workspace,
-    fileContents: {
-      ...workspace.fileContents,
-      [relativePath]: { ...existing, conflict: true },
-    },
-  };
+/** What the user typed in it. */
+export function typeInPainted(workspace: Workspace, relativePath: string, content: string): Workspace {
+  const shown = workspace.fileContents[relativePath];
+  if (shown?.painted === undefined || shown.content === content) return workspace;
+  return withBuffer(workspace, relativePath, { ...shown, content, dirty: content !== shown.painted });
 }
 
 /** The workspace with new notes and folders in its lists, each once: the

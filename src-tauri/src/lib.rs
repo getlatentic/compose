@@ -13,8 +13,11 @@ mod services;
 mod share_inbox;
 mod spotlight;
 mod launch_window;
+pub mod live_notes;
 mod login_item;
 mod main_window;
+pub mod main_windows;
+mod conversations;
 mod stale_state;
 mod user_tool_dirs;
 mod data_reset;
@@ -85,7 +88,7 @@ pub fn run() {
     // finished app rather than an empty shell that fills in. Empty when there is
     // nothing to say, which injects nothing and leaves the front end's own IPC
     // fan-out — still the source of truth — to do exactly what it did before.
-    let boot_script = boot_payload::init_script(app_identity::profile_dir());
+    let boot_script = boot_payload::init_script(app_identity::profile_dir(), main_windows::Shown::LastUsed);
     boot_native_mark("boot-payload");
 
     let builder = launch::builder();
@@ -132,27 +135,29 @@ pub fn run() {
             data_reset::app_reset_all_data,
             workspace::setup_complete_onboarding,
             workspace::setup_get_onboarding,
-            workspace::workspace_add,
-            workspace::workspace_list,
-            workspace::workspace_mark_opened,
-            workspace::workspace_remove,
+            workspace::commands::workspace_add,
+            workspace::commands::workspace_list,
+            workspace::commands::workspace_remove,
             workspace::workspace_save_tabs,
             workspace::workspace_status,
-            workspace::workspace_switch,
-            db::conversations::conversation_archive,
-            db::conversations::conversation_delete,
-            db::conversations::conversation_duplicate,
-            db::conversations::conversation_list,
-            db::conversations::conversation_load,
-            db::conversations::conversation_load_active,
-            db::conversations::conversation_new,
-            db::conversations::conversation_rename,
-            db::conversations::conversation_save,
+            workspace::commands::workspace_switch,
+            conversations::conversation_archive,
+            conversations::conversation_check_deletable,
+            conversations::conversation_read,
+            conversations::conversation_delete,
+            conversations::conversation_duplicate,
+            conversations::conversation_leave,
+            conversations::conversation_list,
+            conversations::conversation_load,
+            conversations::conversation_load_active,
+            conversations::conversation_new,
+            conversations::conversation_rename,
+            conversations::conversation_save,
             db::metadata_append_llm_message,
-            db::metadata_load_comments,
+            db::comments::metadata_load_comments,
             db::metadata_load_llm_thread,
             db::metadata_record_llm_thread,
-            db::metadata_save_comments,
+            db::comments::metadata_change_comments,
             files::workspace_create_file,
             files::workspace_create_folder,
             files::workspace_delete_file,
@@ -160,19 +165,32 @@ pub fn run() {
             files::restore_folder::workspace_restore_folder,
             files::folder_contents::workspace_count_other_files,
             files::duplicate::workspace_duplicate,
-            files::unsaved_copy::workspace_keep_unsaved,
             files::unsaved_copy::external_keep_unsaved,
+            files::move_between::workspace_move_between,
             files::move_folder::workspace_move_folder,
             files::workspace_list_versions,
             files::workspace_read_file,
             text_encoding::text_read_other_encoding,
             text_encoding::text_convert_to_utf8,
+            live_notes::commands::live_notes_begin,
+            live_notes::commands::live_note_open,
+            live_notes::commands::live_note_close,
+            live_notes::commands::live_note_discard,
+            live_notes::commands::live_note_push,
+            live_notes::commands::live_note_since,
+            live_notes::commands::live_note_set_head,
+            live_notes::commands::live_note_save,
+            live_notes::commands::live_note_resolve,
+            live_notes::commands::live_notes_save_all,
+            live_notes::commands::live_notes_look_at_files,
             paged::paged_open,
             paged::paged_window,
             paged::paged_window_from,
             paged::paged_window_before,
             paged::paged_progress,
             paged::paged_edit,
+            paged::paged_reload,
+            paged::paged_now,
             paged::paged_save,
             paged::paged_changed_on_disk,
             paged::paged_close,
@@ -180,6 +198,10 @@ pub fn run() {
             files::workspace_restore_version,
             files::workspace_scan,
             files::workspace_files_snapshot,
+            main_window::window_open,
+            main_windows::window_folders_elsewhere,
+            workspace::commands::window_add_folder,
+            workspace::commands::window_remove_folder,
             launch_window::launch_window_ready,
             launch_window::launch_document_parsed,
             login_item::login_item_status,
@@ -187,7 +209,6 @@ pub fn run() {
             login_item::login_item_settings,
             files::workspace_scan_folders,
             files::workspace_write_binary_file,
-            files::workspace_write_file,
             files::starter::workspace_create_starter,
             review::workspace_review_diff,
             review::workspace_snapshot_diff,
@@ -238,7 +259,6 @@ pub fn run() {
             external::external_remove,
             external::external_save_tabs,
             external::external_read_file,
-            external::external_write_file,
             external::resolve_open_path,
             default_handler::markdown_handler_status,
             default_handler::set_default_markdown_handler,

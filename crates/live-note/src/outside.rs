@@ -35,7 +35,7 @@ pub(crate) fn with_change(before: &FileText, after: &FileText, text: &FileText) 
     if needs_break(&head) && !body.is_empty() {
         head.push_str(Ending::of_head(&head).text());
     }
-    Some(FileText::join(&head, &body.file_text()))
+    Some(text.with(&head, &body.file_text()))
 }
 
 /// Whether `a` and `b` changed different places of `before`. Making the same

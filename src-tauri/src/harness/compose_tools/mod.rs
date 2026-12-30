@@ -1,24 +1,25 @@
 //! What chat agents can ask of Compose beyond their own file tools: search,
 //! version history, past chats, comments, and PDF export. The harness serves
-//! them as one tool server, named `compose`, scoped to the run's workspace.
+//! them as one tool server, named `compose`, scoped to the run's folders.
 //!
-//! Every path an agent gives or gets is relative to that workspace. A full path
+//! Every path an agent gives or gets is relative to the folder it works in. A full path
 //! would let an agent in a review run reach the real note instead of its copy.
 
 mod export;
+mod folders;
 mod reads;
 #[cfg(test)]
 mod tests;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use ::harness::{FnTool, ToolServer};
 use serde_json::{json, Value};
 
-use crate::cli::profile::Profile;
 use crate::export::main_thread::MainThread;
-use crate::workspace::sanitize_relative_path;
+
+pub use folders::{ToolFolder, ToolScope};
 
 pub const SERVER: &str = "compose";
 /// The most one result carries, so no call can fill the model's context.
@@ -30,37 +31,6 @@ pub struct ToolHost {
     pub profile_dir: PathBuf,
     /// PDF pages are drawn on the main thread; without it there is no export.
     pub main_thread: Option<MainThread>,
-}
-
-/// One run's workspace.
-pub struct ToolScope {
-    pub host: ToolHost,
-    pub workspace_id: String,
-    /// The workspace's own folder.
-    pub root: PathBuf,
-    /// The folder the agent works in: the root, or its copy in a review run.
-    pub view: PathBuf,
-}
-
-impl ToolScope {
-    fn profile(&self) -> Result<Profile, String> {
-        Profile::open(&self.host.profile_dir)
-    }
-
-    /// `relative` under `base`; an empty name is `base` itself. Nothing outside
-    /// it can be named, through `..`, a full path or a link.
-    fn within(base: &Path, relative: &str) -> Result<PathBuf, String> {
-        let relative = relative.trim().trim_matches('/');
-        if relative.is_empty() || relative == "." {
-            return Ok(base.to_path_buf());
-        }
-        let path = base.join(sanitize_relative_path(relative)?);
-        let outside = |path: &Path| path.canonicalize().ok().zip(base.canonicalize().ok()).is_some_and(|(p, b)| !p.starts_with(b));
-        if outside(&path) {
-            return Err(format!("{relative} is outside the workspace"));
-        }
-        Ok(path)
-    }
 }
 
 /// A tool's arguments, read by name.
@@ -99,7 +69,7 @@ struct Tool {
     run: Run,
 }
 
-/// The server offering `scope`'s workspace to one run.
+/// The server offering `scope`'s folders to one run.
 ///
 /// Every tool counts as read-only, export included: it adds a new file and
 /// changes no note, so a read-only chat may still be asked for a PDF.

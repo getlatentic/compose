@@ -7,6 +7,7 @@ import { createFileSaveSlice } from "./store/fileSaveSlice";
 import { createLooseFilesSlice } from "./store/looseFilesSlice";
 import { createFsEventsSlice } from "./store/fsEventsSlice";
 import { createDuplicateSlice } from "./store/duplicateSlice";
+import { createMoveBetweenSlice } from "./store/moveBetweenSlice";
 import { createMoveFolderSlice } from "./store/moveFolderSlice";
 import { createCommentsSlice } from "./store/commentsSlice";
 import { createChatSlice } from "./store/chatSlice";
@@ -15,6 +16,7 @@ import { createConversationsSlice } from "./store/conversationsSlice";
 import { createNavSlice } from "./store/navSlice";
 import { createOnboardingSlice } from "./store/onboardingSlice";
 import { bootSeed } from "./store/bootPayload";
+import { closeNotesLetGo } from "./store/openNotes";
 
 // Public surface preserved for existing importers of this module.
 export type { HarnessRunOptions, NavEntry } from "./store/types";
@@ -41,6 +43,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   ...createLooseFilesSlice(set, get),
   ...createFsEventsSlice(set, get),
   ...createDuplicateSlice(set, get),
+  ...createMoveBetweenSlice(set, get),
   ...createMoveFolderSlice(set, get),
   ...createCommentsSlice(set, get),
   ...createChatSlice(set, get),
@@ -52,3 +55,5 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   // the slices' empty defaults and are present at the first render.
   ...bootSeed(),
 }));
+
+useWorkspaceStore.subscribe(closeNotesLetGo);

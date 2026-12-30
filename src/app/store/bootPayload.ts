@@ -15,10 +15,11 @@
 import type { ExternalFilesList } from "../../lib/ipc/externalFilesClient";
 import type { WorkspaceFileEntry } from "../../lib/ipc/filesClient";
 import type { WorkspaceListResult } from "../../lib/ipc/workspaceClient";
-import { applyExternalFiles, applyFileBuffer, applyFileSnapshot } from "../workspace/files";
+import { applyExternalFiles, applyFileSnapshot, applyPaintedFile } from "../workspace/files";
 import { createLooseWorkspace, hydrateWorkspaceRecords } from "../workspace/workspaces";
 import type { Workspace } from "../workspace/types";
 import type { WorkspaceState } from "./types";
+import { showingFolders, type WindowFolders } from "./windowFolders";
 
 interface BootActiveFile {
   content: string;
@@ -30,9 +31,15 @@ interface BootActiveFile {
 export interface BootPayload {
   activeFile: BootActiveFile | null;
   externalFiles: ExternalFilesList | null;
+  trees: BootTree[];
+  workspaces: WorkspaceListResult;
+}
+
+/** What the last scan of a shown folder found. */
+interface BootTree {
+  workspaceId: string;
   files: WorkspaceFileEntry[];
   folders: string[];
-  workspaces: WorkspaceListResult;
 }
 
 function readGlobal(): BootPayload | null {
@@ -51,8 +58,7 @@ function readGlobal(): BootPayload | null {
   return {
     activeFile: payload.activeFile ?? null,
     externalFiles: payload.externalFiles ?? null,
-    files: Array.isArray(payload.files) ? payload.files : [],
-    folders: Array.isArray(payload.folders) ? payload.folders : [],
+    trees: Array.isArray(payload.trees) ? payload.trees : [],
     workspaces: payload.workspaces,
   };
 }
@@ -74,33 +80,37 @@ export function bootSeed(): Partial<WorkspaceState> {
   if (!payload) {
     return {};
   }
-  const { activeWorkspaceId, onboarding, workspaces: records } = payload.workspaces;
-  const real = hydrateWorkspaceRecords([], records).map((workspace) =>
-    workspace.id === activeWorkspaceId ? seedActiveWorkspace(workspace, payload) : workspace,
-  );
+  const { activeWorkspaceId, shownWorkspaceIds, onboarding, workspaces: records } = payload.workspaces;
+  const real = hydrateWorkspaceRecords([], records).map((workspace) => seedWorkspace(workspace, payload));
   const loose = payload.externalFiles
     ? applyExternalFiles(createLooseWorkspace(), payload.externalFiles)
     : createLooseWorkspace();
   return {
-    activeWorkspaceId: activeWorkspaceId ?? real[0]?.id ?? null,
+    ...showingFolders(NO_FOLDERS, shownWorkspaceIds, activeWorkspaceId),
     onboarding,
     workspaces: [...real, loose],
   };
 }
 
+const NO_FOLDERS: WindowFolders = { folderIds: [], activeWorkspaceId: null, chatFolderId: null, newNoteDir: "" };
+
 /** The tree and the open document, on the workspace that will be showing them.
- *  The buffer is applied only when it is still the file the tabs point at — a
+ *  Its text is painted only when it is still the file the tabs point at — a
  *  payload can only ever be as fresh as the moment it was read. */
-function seedActiveWorkspace(workspace: Workspace, payload: BootPayload): Workspace {
+function seedWorkspace(workspace: Workspace, payload: BootPayload): Workspace {
+  const tree = payload.trees.find((item) => item.workspaceId === workspace.id);
+  if (!tree) {
+    return workspace;
+  }
   // Folders as well as files: a folder with no markdown file in it is invisible
   // to the file list, and those rows arriving late are a visible reflow.
   const seeded = applyFileSnapshot(
-    payload.folders.length > 0 ? { ...workspace, folders: payload.folders } : workspace,
-    payload.files,
+    tree.folders.length > 0 ? { ...workspace, folders: tree.folders } : workspace,
+    tree.files,
   );
   const active = payload.activeFile;
   if (!active || active.workspaceId !== seeded.id || active.relativePath !== seeded.activeFilePath) {
     return seeded;
   }
-  return applyFileBuffer(seeded, active.relativePath, active);
+  return applyPaintedFile(seeded, active.relativePath, active.content);
 }

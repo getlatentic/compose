@@ -1,48 +1,34 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const ipc = vi.hoisted(() => ({
-  duplicatePath: vi.fn(),
-  writeFile: vi.fn(async (..._args: unknown[]) => ({ lastModifiedMs: 9 })),
-}));
+const ipc = vi.hoisted(() => ({ duplicatePath: vi.fn() }));
+vi.mock("../../lib/ipc/liveNotesClient", async () => (await import("../../testing/appForTests")).liveNotesClient);
 vi.mock("../../lib/ipc/filesClient", async (importOriginal) => {
   const original = await importOriginal<typeof import("../../lib/ipc/filesClient")>();
-  return { ...original, duplicatePath: ipc.duplicatePath, writeFile: ipc.writeFile };
+  return { ...original, duplicatePath: ipc.duplicatePath };
 });
 vi.mock("../../lib/ipc/workspaceClient", async (importOriginal) => {
   const original = await importOriginal<typeof import("../../lib/ipc/workspaceClient")>();
   return { ...original, saveWorkspaceTabs: vi.fn(async () => {}) };
 });
 
+import { app } from "../../testing/appForTests";
+import { openWorkspaces, typeIn, workspace as ws } from "../../testing/openNotesForTests";
 import { useWorkspaceStore } from "../workspaceStore";
-import { applyFileBuffer, markBufferDirty } from "../workspace/files";
-import { createWorkspaceFromPath } from "../workspace/workspaces";
 
 const entry = (relativePath: string) => ({ relativePath, lastModifiedMs: 1, sizeBytes: 1 });
 
-function seed() {
-  const base = {
-    ...createWorkspaceFromPath("/tmp/notes"),
-    id: "ws",
-    files: [entry("Projects/Plan.md")],
-    folders: ["Projects"],
-  };
-  const withBuffer = markBufferDirty(applyFileBuffer(base, "Projects/Plan.md", { content: "# Plan", lastModifiedMs: 1 }), "Projects/Plan.md", "# Plan, edited");
-  useWorkspaceStore.setState({ workspaces: [withBuffer], activeWorkspaceId: "ws" });
-}
-
-const ws = () => useWorkspaceStore.getState().workspaces.find((w) => w.id === "ws")!;
-
-beforeEach(() => {
+beforeEach(async () => {
   ipc.duplicatePath.mockReset();
-  ipc.writeFile.mockClear();
-  seed();
+  app.reset();
+  await openWorkspaces({ files: { "Projects/Plan.md": "# Plan" }, folders: ["Projects"] });
+  typeIn("Projects/Plan.md", "edited ");
 });
 
 describe("duplicating from the tree", () => {
   it("saves unsaved edits first, so the copy has them", async () => {
     ipc.duplicatePath.mockImplementation(async () => {
-      expect(ipc.writeFile).toHaveBeenCalledWith("ws", "Projects/Plan.md", "# Plan, edited", 1, expect.anything());
+      expect(app.files.get("ws/Projects/Plan.md")).toBe("edited # Plan");
       return { relativePath: "Projects/Plan copy.md", files: [entry("Projects/Plan copy.md")], folders: [] };
     });
 

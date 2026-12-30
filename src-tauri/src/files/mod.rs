@@ -1,9 +1,13 @@
 use crate::db::{self, DocumentInventoryEntry, MetadataStore};
+use crate::db::pending_move::Place;
+use crate::live_notes::LiveNotes;
+use crate::main_windows::moving;
+use crate::paged::PagedDocuments;
 use crate::workspace::WorkspaceRegistry;
 use serde::Serialize;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Manager, Runtime, State};
+use tauri::{AppHandle, Manager, Runtime, State, WebviewWindow};
 use walkdir::WalkDir;
 
 pub mod clone;
@@ -12,7 +16,10 @@ pub(crate) mod duplicate;
 pub(crate) mod folder_contents;
 pub(crate) mod move_folder;
 pub(crate) mod other_encodings;
+pub mod move_between;
+pub(crate) mod find;
 mod rename_exclusive;
+pub(crate) mod respell;
 pub mod diff;
 pub(crate) mod new_note;
 pub(crate) mod unsaved_copy;
@@ -59,6 +66,8 @@ pub enum FileError {
     TooLarge { size_bytes: u64 },
     /// The bytes are not UTF-8 text: another encoding, or no text at all.
     NotUtf8,
+    /// An edit was made to a text another window has changed since.
+    Outdated,
     NotFound { message: String },
     AlreadyExists { message: String },
     Message { message: String },
@@ -74,6 +83,7 @@ impl std::fmt::Display for FileError {
                 write!(formatter, "the file is too large to read whole ({size_bytes} bytes)")
             }
             FileError::NotUtf8 => write!(formatter, "the file is not UTF-8 text"),
+            FileError::Outdated => write!(formatter, "the text changed in another window"),
             FileError::NotFound { message }
             | FileError::AlreadyExists { message }
             | FileError::Message { message } => write!(formatter, "{message}"),
@@ -225,89 +235,6 @@ pub fn workspace_read_file(
     read_file(&registry, &workspace_id, &relative_path)
 }
 
-/// A write that expects no time is the user's choice of their text over what is
-/// in the file. That text goes in the history, where it can be had back, or
-/// beside the note when it is too big or not text the history can hold.
-fn keep_replaced_text(
-    registry: &WorkspaceRegistry,
-    metadata: &MetadataStore,
-    workspace_id: &str,
-    relative_path: &str,
-    replaced: Option<&WorkspaceFileContent>,
-) -> Result<(), FileError> {
-    if let Some(replaced) = replaced {
-        metadata.record_document_written(
-            workspace_id,
-            relative_path,
-            &replaced.content,
-            replaced.last_modified_ms,
-            replaced.content.len() as u64,
-        )?;
-        return Ok(());
-    }
-    let note = registry.resolve_workspace_path(workspace_id, relative_path)?;
-    if note.is_file() {
-        unsaved_copy::keep_replaced(&note)?;
-    }
-    Ok(())
-}
-
-#[tauri::command(async)]
-pub fn workspace_write_file(
-    workspace_id: String,
-    relative_path: String,
-    content: String,
-    expected_last_modified_ms: Option<i64>,
-    changes: Vec<db::DocumentTextChange>,
-    registry: State<'_, WorkspaceRegistry>,
-    metadata: State<'_, MetadataStore>,
-) -> Result<WorkspaceWriteResult, FileError> {
-    let root = registry.workspace_root(&workspace_id)?;
-    ensure_vault_metadata(&metadata, &workspace_id, &root)?;
-    let base = if changes.is_empty() {
-        read_file(&registry, &workspace_id, &relative_path).ok()
-    } else {
-        let base = read_file(&registry, &workspace_id, &relative_path)?;
-        db::validate_document_transaction(&base.content, &content, &changes)?;
-        Some(base)
-    };
-    if expected_last_modified_ms.is_none() {
-        keep_replaced_text(&registry, &metadata, &workspace_id, &relative_path, base.as_ref())?;
-    }
-    let result = write_file(
-        &registry,
-        &workspace_id,
-        &relative_path,
-        &content,
-        expected_last_modified_ms,
-    )?;
-    if changes.is_empty() {
-        metadata.record_document_written(
-            &workspace_id,
-            &relative_path,
-            &content,
-            result.last_modified_ms,
-            content.len() as u64,
-        )?;
-    } else {
-        let base = base.ok_or_else(|| FileError::Message {
-            message: "cannot record document transaction without an existing base file".to_owned(),
-        })?;
-        metadata.record_document_transaction(
-            &workspace_id,
-            &relative_path,
-            db::DocumentEdit {
-                base_text: &base.content,
-                resulting_text: &content,
-                changes,
-            },
-            result.last_modified_ms,
-            content.len() as u64,
-        )?;
-    }
-    Ok(result)
-}
-
 #[tauri::command(async)]
 pub fn workspace_create_file(
     workspace_id: String,
@@ -356,14 +283,18 @@ pub fn workspace_write_binary_file(
 }
 
 #[tauri::command(async)]
-pub fn workspace_rename_file(
+pub fn workspace_rename_file<R: Runtime>(
     workspace_id: String,
     from_relative: String,
     to_relative: String,
+    window: WebviewWindow<R>,
     registry: State<'_, WorkspaceRegistry>,
     metadata: State<'_, MetadataStore>,
+    live: State<'_, LiveNotes>,
 ) -> Result<(), FileError> {
-    rename_note(&registry, &metadata, &workspace_id, &from_relative, &to_relative)
+    let from = registry.resolve_workspace_path(&workspace_id, &from_relative)?;
+    let to = registry.resolve_workspace_path(&workspace_id, &to_relative)?;
+    moving(&window, &from, &to, || live.moving(&from, &to, || rename_note(&registry, &metadata, &workspace_id, &from_relative, &to_relative)))
 }
 
 /// Rename or move a note, keeping its version history under the new name.
@@ -377,12 +308,28 @@ pub(crate) fn rename_note(
 ) -> Result<(), FileError> {
     let root = registry.workspace_root(workspace_id)?;
     ensure_vault_metadata(metadata, workspace_id, &root)?;
-    // The text as it stands goes into history under the old name. A file too
-    // large to read whole has no history, and is renamed all the same.
-    match read_file(registry, workspace_id, from_relative) {
+    record_as_it_is(registry, metadata, workspace_id, from_relative)?;
+    let [from, to] = [from_relative, to_relative].map(|path| place(registry, workspace_id, path));
+    metadata.moving(from?, to?, || rename_file(registry, workspace_id, from_relative, to_relative))
+}
+
+fn place(registry: &WorkspaceRegistry, workspace_id: &str, path: &str) -> Result<Place, FileError> {
+    let file = registry.resolve_workspace_path(workspace_id, path)?;
+    Ok(Place { workspace_id: workspace_id.to_owned(), path: path.to_owned(), file })
+}
+
+/// Puts the text as it stands in the note's history, under the name it is about
+/// to lose. A file too large to read whole has no history.
+pub(crate) fn record_as_it_is(
+    registry: &WorkspaceRegistry,
+    metadata: &MetadataStore,
+    workspace_id: &str,
+    relative: &str,
+) -> Result<(), FileError> {
+    match read_file(registry, workspace_id, relative) {
         Ok(existing) => metadata.record_document_written(
             workspace_id,
-            from_relative,
+            relative,
             &existing.content,
             existing.last_modified_ms,
             existing.content.len() as u64,
@@ -390,8 +337,6 @@ pub(crate) fn rename_note(
         Err(FileError::TooLarge { .. }) => {}
         Err(error) => return Err(error),
     }
-    rename_file(registry, workspace_id, from_relative, to_relative)?;
-    metadata.rename_document(workspace_id, from_relative, to_relative)?;
     Ok(())
 }
 
@@ -399,10 +344,13 @@ pub(crate) fn rename_note(
 pub fn workspace_delete_file(
     workspace_id: String,
     relative_path: String,
+    large: State<'_, PagedDocuments>,
     registry: State<'_, WorkspaceRegistry>,
     metadata: State<'_, MetadataStore>,
+    live: State<'_, LiveNotes>,
 ) -> Result<(), FileError> {
-    trash_note(&registry, &metadata, &workspace_id, &relative_path)
+    let note = registry.resolve_workspace_path(&workspace_id, &relative_path)?;
+    live.changing(&note, || large.changing(&note, || trash_note(&registry, &metadata, &workspace_id, &relative_path)))
 }
 
 /// Move a note to Compose's recoverable trash. Shared by the app's command and
@@ -465,10 +413,13 @@ fn tree_size(path: &Path) -> i64 {
 pub fn workspace_delete_folder(
     workspace_id: String,
     relative_path: String,
+    large: State<'_, PagedDocuments>,
     registry: State<'_, WorkspaceRegistry>,
     metadata: State<'_, MetadataStore>,
+    live: State<'_, LiveNotes>,
 ) -> Result<String, FileError> {
-    trash_folder(&registry, &metadata, &workspace_id, &relative_path)
+    let folder = registry.resolve_workspace_path(&workspace_id, &relative_path)?;
+    live.changing(&folder, || large.changing(&folder, || trash_folder(&registry, &metadata, &workspace_id, &relative_path)))
 }
 
 /// [`delete_folder`] into the metadata store's trash. Shared by the app's
@@ -524,8 +475,10 @@ pub fn workspace_restore_version(
     revision_id: String,
     registry: State<'_, WorkspaceRegistry>,
     metadata: State<'_, MetadataStore>,
+    live: State<'_, LiveNotes>,
 ) -> Result<WorkspaceWriteResult, FileError> {
-    restore_version(&registry, &metadata, &workspace_id, &relative_path, &revision_id)
+    let note = registry.resolve_workspace_path(&workspace_id, &relative_path)?;
+    live.changing(&note, || restore_version(&registry, &metadata, &workspace_id, &relative_path, &revision_id))
 }
 
 /// [`workspace_restore_version`]'s steps, shared with the command line.
@@ -1029,7 +982,7 @@ pub(crate) fn soft_delete(
 
 /// The note's last content, in history: the recovery path that outlives the
 /// physical trash copy once the retention sweep purges it.
-fn snapshot_before_delete(
+pub(crate) fn snapshot_before_delete(
     registry: &WorkspaceRegistry,
     metadata: &MetadataStore,
     workspace_id: &str,
@@ -1316,6 +1269,18 @@ mod tests {
 
         let result = rename_file(&registry, &workspace_id, "a.md", "b.md");
         assert!(matches!(result, Err(FileError::AlreadyExists { .. })));
+    }
+
+    #[test]
+    fn a_file_too_large_to_index_is_renamed() {
+        let dir = tempdir().expect("workspace");
+        let (registry, workspace_id) = registry_with_workspace(dir.path());
+        let metadata = MetadataStore::default();
+        let data = tempdir().expect("data");
+        metadata.init_from_dir(data.path()).expect("metadata");
+        fs::write(dir.path().join("large.md"), vec![b'a'; LARGEST_WHOLE_FILE as usize + 1]).expect("write");
+        rename_note(&registry, &metadata, &workspace_id, "large.md", "other.md").expect("rename");
+        assert!(dir.path().join("other.md").exists());
     }
 
     #[test]

@@ -2,15 +2,16 @@ import { describe, expect, it } from "vitest";
 import { CONVERSATION_REPLAY_LIMIT, FILE_CONTEXT_INLINE_LIMIT, buildFileContextBlock, createPromptWithContext } from "./prompt";
 import { LOOSE_WORKSPACE_ID, createWorkspaceFromPath, createWorkspaceFromRecord, hydrateWorkspaceRecords, isSetupComplete } from "./workspaces";
 import { acceptWorkspaceSuggestion, appendAppliedChanges, appendAssistantSuggestions, appendReviewChangeSuggestions, markWorkspaceSuggestion, prepareWorkspaceSuggestionDrafts, rejectWorkspaceSuggestion } from "./suggestions";
-import { addFileContextItem, createLlmContextSnapshots, missingFileContextPaths, removeContextItem, renameContextItemPath, setCommentChatContext, setCurrentTabContext } from "./chatContext";
+import { addFileContextItem, createLlmContextSnapshots, removeContextItem, setCommentChatContext, setCurrentTabContext } from "./chatContext";
 import { appendAssistantNotice, appendAssistantText, appendUserChatMessage, assistantMessageContentForRun, finalizeRun, markRunStreaming, resetChatThread, setAssistantActivity, setAssistantSession, setAssistantStats, startRun } from "./chatRun";
 import { appendAssistantThinking, endAssistantToolCall, startAssistantToolCall } from "./chatTrace";
-import { applyFileBuffer, applyFileSnapshot, applyScanResult, applyUneditedFileBuffer, markBufferDirty, markBufferSaved, removeDeletedFile, removeWorkspaceFolder } from "./files";
+import { applyFileSnapshot, applyNote, applyPaintedFile, applyScanResult, removeDeletedFile, removeWorkspaceFolder } from "./files";
 import { applyFsEvent } from "./fsEvents";
-import { closeWorkspaceFileTab, isActiveFilePresent, openWorkspaceFile, reorderOpenTabs, resolveOpenTabs } from "./tabs";
+import { closeWorkspaceFileTab, isActiveFilePresent, openWorkspaceFile, reorderOpenTabs } from "./tabs";
 import { documentRef, documentRefPath } from "./documents";
 import { hydrateChatThread, serializeChatMessages } from "./chatPersistence";
-import type { Workspace, WorkspaceChatThread, WorkspaceContextItem, WorkspaceFileContextItem, WorkspaceFileEntry } from "./types";
+import type { Workspace, WorkspaceFileContextItem, WorkspaceFileEntry } from "./types";
+import type { OpenNote } from "../../lib/documents/openNote";
 import type { HarnessReadiness } from "../../lib/ipc/harnessCatalogClient";
 
 function makeEntry(relativePath: string, lastModifiedMs = 1_000): WorkspaceFileEntry {
@@ -34,6 +35,13 @@ function workspaceWithFiles(path: string, files: string[]): Workspace {
     createWorkspaceFromPath(path),
     files.map((file) => makeEntry(file)),
   );
+}
+
+/** `path` open with this text, as far as the model reads a note. */
+function withNote(workspace: Workspace, path: string, content: string, head = ""): Workspace {
+  const state = { isUnsaved: false, isAsking: false, isGone: false, error: null };
+  const note = { content, isUnsaved: false, state, head } as unknown as OpenNote;
+  return applyNote(workspace, path, note);
 }
 
 describe("workspace model", () => {
@@ -149,10 +157,7 @@ describe("workspace model", () => {
     const [a, b, c] = workspace.files.map((entry) => entry.relativePath);
     const withTabs = [a, b, c].reduce(
       (current, filePath) =>
-        applyFileBuffer(openWorkspaceFile(current, filePath), filePath, {
-          content: `# ${filePath}`,
-          lastModifiedMs: 2_000,
-        }),
+        applyPaintedFile(openWorkspaceFile(current, filePath), filePath, `# ${filePath}`),
       workspace,
     );
     const pinned = {
@@ -253,10 +258,10 @@ describe("workspace model", () => {
 
   it("applyScanResult refreshes the file list without dropping open tabs (a scan miss isn't a deletion)", () => {
     const workspace = workspaceWithFiles("/tmp/alpha", ["a.md", "b.md"]);
-    const opened = applyFileBuffer(
+    const opened = applyPaintedFile(
       openWorkspaceFile(openWorkspaceFile(workspace, "a.md"), "b.md"),
       "a.md",
-      { content: "# A", lastModifiedMs: 1_500 },
+      "# A",
     );
 
     // b.md is absent from this scan (a partial/racing scan). Its tab + the active
@@ -268,36 +273,14 @@ describe("workspace model", () => {
     expect(rescanned.activeFilePath).toBe("b.md");
     expect(rescanned.fileContents["a.md"].content).toBe("# A");
 
-    // The rendered tab strip + the active-document gate must ALSO survive: both
-    // key off the open paths / buffer, not `files` membership, so a tab whose
-    // file is transiently absent from the scan keeps rendering.
-    expect(resolveOpenTabs(rescanned).map((entry) => entry.relativePath)).toEqual([
-      "a.md",
-      "b.md",
-    ]);
+    // The active-document gate must ALSO survive: it keys off the open paths /
+    // buffer, not `files` membership.
     expect(isActiveFilePresent(rescanned)).toBe(true);
-  });
-
-  it("resolveOpenTabs renders a tab per open path even when its file is absent from the scan", () => {
-    const workspace = workspaceWithFiles("/tmp/alpha", ["a.md"]);
-    // b.md is open (e.g. restored) but not yet/again in `files` — a partial scan.
-    const opened = openWorkspaceFile(openWorkspaceFile(workspace, "a.md"), "b.md");
-
-    const tabs = resolveOpenTabs(opened);
-    // One tab per open path, in order — the missing file gets a synthesized
-    // entry rather than being dropped from the strip.
-    expect(tabs.map((entry) => entry.relativePath)).toEqual(["a.md", "b.md"]);
-    // The real entry is used where present; the synthesized one carries the path.
-    expect(tabs[0]).toEqual(makeEntry("a.md"));
-    expect(tabs[1].relativePath).toBe("b.md");
   });
 
   it("isActiveFilePresent holds an open document through a transient scan miss", () => {
     const workspace = workspaceWithFiles("/tmp/alpha", ["a.md"]);
-    const opened = applyFileBuffer(openWorkspaceFile(workspace, "a.md"), "a.md", {
-      content: "# A",
-      lastModifiedMs: 1_000,
-    });
+    const opened = applyPaintedFile(openWorkspaceFile(workspace, "a.md"), "a.md", "# A");
 
     // The active file vanished from `files` (a racing/partial scan) but is still
     // open with a loaded buffer — the document must stay, not fall to Welcome.
@@ -338,25 +321,13 @@ describe("workspace model", () => {
   it("applyFsEvent on a removed file KEEPS a dirty tab — unsaved work outlives the file", () => {
     const workspace = workspaceWithFiles("/tmp/alpha", ["a.md", "b.md"]);
     const opened = openWorkspaceFile(openWorkspaceFile(workspace, "a.md"), "b.md");
-    const dirty: Workspace = {
-      ...opened,
-      fileContents: {
-        ...opened.fileContents,
-        "b.md": {
-          conflict: false,
-          content: "# unsaved",
-          dirty: true,
-          lastModifiedMs: 1_000,
-          pendingChanges: [],
-        },
-      },
-    };
+    const typed = applyPaintedFile(opened, "b.md", "# unsaved");
 
-    const { workspace: next, effect } = applyFsEvent(dirty, {
-      kind: "removed",
-      lastModifiedMs: null,
-      relativePath: "b.md",
-    });
+    const { workspace: next, effect } = applyFsEvent(
+      typed,
+      { kind: "removed", lastModifiedMs: null, relativePath: "b.md" },
+      new Set(["b.md"]),
+    );
 
     expect(effect.type).toBe("treeChanged");
     // Row gone, tab + buffer intact.
@@ -366,7 +337,7 @@ describe("workspace model", () => {
     expect(next.fileContents["b.md"].content).toBe("# unsaved");
   });
 
-  it("removeDeletedFile closes the tab and clears the file's context and comments", () => {
+  it("removeDeletedFile closes the tab and clears its comments", () => {
     const workspace = workspaceWithFiles("/tmp/alpha", ["a.md", "b.md", "c.md"]);
     const opened = openWorkspaceFile(openWorkspaceFile(workspace, "a.md"), "b.md");
 
@@ -484,140 +455,15 @@ describe("workspace model", () => {
     expect(effect.type).toBe("rescan");
   });
 
-  it("applyFsEvent on a dirty buffer marks it as conflicted", () => {
-    const workspace = workspaceWithFiles("/tmp/alpha", ["a.md"]);
-    const opened = applyFileBuffer(openWorkspaceFile(workspace, "a.md"), "a.md", {
-      content: "# A",
-      lastModifiedMs: 1_000,
-    });
-    const dirty = markBufferDirty(opened, "a.md", "# A edited");
+  it("applyFsEvent on a changed file only notes its time: an open note hears of it from its live copy", () => {
+    const opened = applyPaintedFile(openWorkspaceFile(workspaceWithFiles("/tmp/alpha", ["a.md"]), "a.md"), "a.md", "# A");
+    const event = { kind: "modified", lastModifiedMs: 5_000, relativePath: "a.md" } as const;
 
-    const { workspace: next, effect } = applyFsEvent(dirty, {
-      kind: "modified",
-      lastModifiedMs: 5_000,
-      relativePath: "a.md",
-    });
-
+    const { workspace: next, effect } = applyFsEvent(opened, event);
     expect(effect.type).toBe("noop");
-    expect(next.fileContents["a.md"].conflict).toBe(true);
-    expect(next.fileContents["a.md"].dirty).toBe(true);
-    expect(next.fileContents["a.md"].content).toBe("# A edited");
-  });
-
-  it("applyFsEvent on a clean buffer requests a reload", () => {
-    const workspace = workspaceWithFiles("/tmp/alpha", ["a.md"]);
-    const opened = applyFileBuffer(openWorkspaceFile(workspace, "a.md"), "a.md", {
-      content: "# A",
-      lastModifiedMs: 1_000,
-    });
-
-    const { effect } = applyFsEvent(opened, {
-      kind: "modified",
-      lastModifiedMs: 5_000,
-      relativePath: "a.md",
-    });
-
-    expect(effect).toEqual({ type: "reloadFile", relativePath: "a.md" });
-  });
-
-  it("applyFsEvent ignores echoes that match the current buffer mtime", () => {
-    const workspace = workspaceWithFiles("/tmp/alpha", ["a.md"]);
-    const opened = applyFileBuffer(openWorkspaceFile(workspace, "a.md"), "a.md", {
-      content: "# A",
-      lastModifiedMs: 5_000,
-    });
-
-    const { effect } = applyFsEvent(opened, {
-      kind: "modified",
-      lastModifiedMs: 5_000,
-      relativePath: "a.md",
-    });
-
-    expect(effect.type).toBe("noop");
-  });
-
-  it("missingFileContextPaths flags context files gone from the tree, nothing else", () => {
-    const workspace = workspaceWithFiles("/tmp/alpha", ["kept.md"]);
-    const items = [
-      { id: "1", kind: "file" as const, label: "kept.md", path: "kept.md", workspaceId: "w" },
-      { id: "2", kind: "file" as const, label: "gone.md", path: "gone.md", workspaceId: "w" },
-      // Only `kind` matters to the helper — the anchor internals are noise here.
-      { id: "3", kind: "comment", filePath: "gone.md" } as unknown as WorkspaceContextItem,
-    ];
-
-    // Only the FILE item whose path left the tree — comment items are anchored
-    // history, not attachments to re-read.
-    expect(missingFileContextPaths(items, workspace.files)).toEqual(["gone.md"]);
-    expect(missingFileContextPaths(items.slice(0, 1), workspace.files)).toEqual([]);
-  });
-
-  it("missingFileContextPaths judges external chips by the external list, spills by nothing", () => {
-    const workspace = workspaceWithFiles("/tmp/alpha", ["kept.md"]);
-    const looseFiles = [{ lastModifiedMs: 0, relativePath: "/Users/x/listed.md", sizeBytes: 0 }];
-    const items: WorkspaceContextItem[] = [
-      {
-        id: "1",
-        kind: "file",
-        label: "listed.md",
-        path: "/Users/x/listed.md",
-        workspaceId: "w",
-        origin: "external",
-      },
-      {
-        id: "2",
-        kind: "file",
-        label: "removed.md",
-        path: "/Users/x/removed.md",
-        workspaceId: "w",
-        origin: "external",
-      },
-      // A spilled paste: absolute path in app scratch, no origin — outside
-      // every tree by design, never "missing".
-      { id: "3", kind: "file", label: "42 KB paste", path: "/tmp/spill/x.md", workspaceId: "w" },
-    ];
-
-    expect(missingFileContextPaths(items, workspace.files, looseFiles)).toEqual([
-      "/Users/x/removed.md",
-    ]);
-  });
-
-  it("markBufferSaved clears dirty and bumps lastModifiedMs", () => {
-    const workspace = workspaceWithFiles("/tmp/alpha", ["a.md"]);
-    const opened = applyFileBuffer(openWorkspaceFile(workspace, "a.md"), "a.md", {
-      content: "# A",
-      lastModifiedMs: 1_000,
-    });
-    const dirty = markBufferDirty(opened, "a.md", "# A edited");
-
-    const saved = markBufferSaved(dirty, "a.md", dirty.fileContents["a.md"], 7_777);
-
-    expect(saved.fileContents["a.md"].dirty).toBe(false);
-    expect(saved.fileContents["a.md"].lastModifiedMs).toBe(7_777);
-    expect(saved.files.find((entry) => entry.relativePath === "a.md")?.lastModifiedMs).toBe(7_777);
-    expect(saved.lastSavedAt).toBeInstanceOf(Date);
-  });
-
-  it("tracks pending byte-range changes until save", () => {
-    const workspace = workspaceWithFiles("/tmp/alpha", ["a.md"]);
-    const opened = applyFileBuffer(openWorkspaceFile(workspace, "a.md"), "a.md", {
-      content: "alpha",
-      lastModifiedMs: 1_000,
-    });
-
-    const first = markBufferDirty(opened, "a.md", "alpha!", [
-      { range: { start: 5, end: 5 }, text: "!" },
-    ]);
-    const second = markBufferDirty(first, "a.md", "ALPHA!", [
-      { range: { start: 0, end: 5 }, text: "ALPHA" },
-    ]);
-
-    expect(second.fileContents["a.md"].pendingChanges).toEqual([
-      { range: { start: 5, end: 5 }, text: "!" },
-      { range: { start: 0, end: 5 }, text: "ALPHA" },
-    ]);
-
-    const saved = markBufferSaved(second, "a.md", second.fileContents["a.md"], 2_000);
-    expect(saved.fileContents["a.md"].pendingChanges).toEqual([]);
+    expect(next.files[0].lastModifiedMs).toBe(5_000);
+    expect(next.fileContents).toBe(opened.fileContents);
+    expect(applyFsEvent(next, event).workspace).toBe(next);
   });
 
   it("createWorkspaceFromRecord restores persisted tabs", () => {
@@ -831,10 +677,10 @@ describe("workspace model", () => {
   });
 
   it("turns Bob suggested edits into pending message suggestions", () => {
-    const workspace = applyFileBuffer(
+    const workspace = applyPaintedFile(
       openWorkspaceFile(workspaceWithFiles("/tmp/alpha", ["a.md"]), "a.md"),
       "a.md",
-      { content: "# Old title\n", lastModifiedMs: 1_000 },
+      "# Old title\n",
     );
     const runId = "run-1";
     const started = startRun(
@@ -870,11 +716,11 @@ describe("workspace model", () => {
     ]);
   });
 
-  it("acceptWorkspaceSuggestion applies the patch as a dirty document transaction", () => {
-    const base = applyFileBuffer(
+  it("acceptWorkspaceSuggestion gives the edit to make in the note", () => {
+    const base = withNote(
       openWorkspaceFile(workspaceWithFiles("/tmp/alpha", ["a.md"]), "a.md"),
       "a.md",
-      { content: "# Old title\n", lastModifiedMs: 1_000 },
+      "# Old title\n",
     );
     const runId = "run-1";
     const started = startRun(appendUserChatMessage(base.chatThread, "Improve title", null), runId);
@@ -892,24 +738,20 @@ describe("workspace model", () => {
     };
 
     const suggestionId = withSuggestion.chatThread.messages[1].suggestions![0].id;
-    const accepted = acceptWorkspaceSuggestion(withSuggestion, suggestionId, 456);
+    const { workspace: accepted, edit } = acceptWorkspaceSuggestion(withSuggestion, suggestionId, 456);
 
-    expect(accepted.fileContents["a.md"].content).toBe("# Launch plan\n");
-    expect(accepted.fileContents["a.md"].dirty).toBe(true);
-    expect(accepted.fileContents["a.md"].pendingChanges).toEqual([
-      { range: { start: 2, end: 11 }, text: "Launch plan" },
-    ]);
+    expect(edit).toEqual({ filePath: "a.md", from: 2, to: 11, insert: "Launch plan" });
     expect(accepted.chatThread.messages[1].suggestions?.[0]).toMatchObject({
       status: "accepted",
       updatedAt: 456,
     });
   });
 
-  it("acceptWorkspaceSuggestion marks stale suggestions without mutating changed source", () => {
-    const base = applyFileBuffer(
+  it("acceptWorkspaceSuggestion marks stale suggestions of text that has changed", () => {
+    const base = withNote(
       openWorkspaceFile(workspaceWithFiles("/tmp/alpha", ["a.md"]), "a.md"),
       "a.md",
-      { content: "# Old title\n", lastModifiedMs: 1_000 },
+      "# Old title\n",
     );
     const runId = "run-1";
     const started = startRun(appendUserChatMessage(base.chatThread, "Improve title", null), runId);
@@ -925,12 +767,12 @@ describe("workspace model", () => {
       ...base,
       chatThread: appendAssistantSuggestions(started, runId, drafts, 123),
     };
-    const changed = markBufferDirty(withSuggestion, "a.md", "# Changed\n");
+    const changed = withNote(withSuggestion, "a.md", "# Changed\n");
 
     const suggestionId = withSuggestion.chatThread.messages[1].suggestions![0].id;
-    const accepted = acceptWorkspaceSuggestion(changed, suggestionId, 456);
+    const { workspace: accepted, edit } = acceptWorkspaceSuggestion(changed, suggestionId, 456);
 
-    expect(accepted.fileContents["a.md"].content).toBe("# Changed\n");
+    expect(edit).toBeNull();
     expect(accepted.chatThread.messages[1].suggestions?.[0]).toMatchObject({
       status: "stale",
       statusMessage: "Source changed since this edit was suggested.",
@@ -938,10 +780,10 @@ describe("workspace model", () => {
   });
 
   it("rejectWorkspaceSuggestion records rejection without mutating the document", () => {
-    const base = applyFileBuffer(
+    const base = applyPaintedFile(
       openWorkspaceFile(workspaceWithFiles("/tmp/alpha", ["a.md"]), "a.md"),
       "a.md",
-      { content: "# Old title\n", lastModifiedMs: 1_000 },
+      "# Old title\n",
     );
     const runId = "run-1";
     const started = startRun(appendUserChatMessage(base.chatThread, "Improve title", null), runId);
@@ -1097,9 +939,9 @@ describe("workspace model", () => {
     // File-level kinds don't touch the in-memory buffer here — the store
     // applies them to disk through the review session, so accept is a no-op.
     const suggestionId = workspace.chatThread.messages[1].suggestions![0].id;
-    const untouched = acceptWorkspaceSuggestion(workspace, suggestionId, 300);
+    const { workspace: untouched, edit } = acceptWorkspaceSuggestion(workspace, suggestionId, 300);
     expect(untouched.chatThread.messages[1].suggestions?.[0]?.status).toBe("pending");
-    expect(untouched.fileContents).toEqual(base.fileContents);
+    expect(edit).toBeNull();
 
     // The store records the outcome after applying on disk.
     const marked = markWorkspaceSuggestion(workspace, suggestionId, "accepted", null, 300);
@@ -1446,44 +1288,8 @@ describe("workspace model", () => {
   });
 });
 
-describe("renameContextItemPath comment items", () => {
-  it("re-points a comment context item's filePath so the agent reads the new path", () => {
-    const thread = {
-      activeLlmThreadId: null,
-      activeRunId: null,
-      conversationId: null,
-      contextItems: [
-        {
-          kind: "comment",
-          filePath: "old.md",
-          path: "old.md",
-          id: "c1",
-          label: "excerpt",
-          workspaceId: "w",
-          commentBody: "",
-          selectedText: "",
-          surroundingContext: "",
-          anchor: { from: 0, to: 0 },
-          range: { start: 0, end: 0 },
-        },
-      ],
-      messages: [],
-      preparedCommand: null,
-      prompt: "",
-      runError: null,
-      runState: "idle",
-    } as unknown as WorkspaceChatThread;
-
-    const result = renameContextItemPath(thread, "w", "old.md", "new.md");
-    const item = result.contextItems[0] as { kind: string; filePath: string; path: string };
-    expect(item.kind).toBe("comment");
-    expect(item.filePath).toBe("new.md");
-    expect(item.path).toBe("new.md");
-  });
-});
-
 describe("removeWorkspaceFolder", () => {
-  it("prunes files, folders, buffers, tabs, context, and comments under the path", () => {
+  it("prunes files, folders, buffers, tabs, and comments under the path", () => {
     const buffer = { content: "", lastModifiedMs: 0, dirty: false, conflict: false, pendingChanges: [] };
     const workspace = {
       activeFilePath: "Talks/a.md",
@@ -1496,9 +1302,7 @@ describe("removeWorkspaceFolder", () => {
       folders: ["Talks", "Talks/sub", "Other"],
       fileContents: { "Talks/a.md": buffer, "Other/c.md": buffer },
       chatThread: {
-        contextItems: [
-          { kind: "file", path: "Talks/a.md", id: "x", label: "Talks/a.md", workspaceId: "w" },
-        ],
+        contextItems: [],
         messages: [],
       },
       comments: [{ filePath: "Talks/a.md" }, { filePath: "Other/c.md" }],
@@ -1511,7 +1315,6 @@ describe("removeWorkspaceFolder", () => {
     expect(result.fileContents["Talks/a.md"]).toBeUndefined();
     expect(result.openFilePaths).toEqual(["Other/c.md"]);
     expect(result.activeFilePath).toBe("Other/c.md"); // moved off the deleted active file
-    expect(result.chatThread.contextItems).toHaveLength(0);
     expect(result.comments.map((comment) => comment.filePath)).toEqual(["Other/c.md"]);
   });
 });
@@ -1526,46 +1329,6 @@ describe("reorderOpenTabs", () => {
     expect(reorderOpenTabs(["a", "b"], "a", "a")).toEqual(["a", "b"]);
     expect(reorderOpenTabs(["a", "b"], "a", "z")).toEqual(["a", "b"]);
     expect(reorderOpenTabs(["a", "b"], "z", "a")).toEqual(["a", "b"]);
-  });
-});
-
-describe("a re-read racing the first keystrokes of a launch", () => {
-  const workspace = createWorkspaceFromPath("/vault");
-
-  it("takes the fresh read when nothing has been typed", () => {
-    const opened = applyFileBuffer(openWorkspaceFile(workspace, "a.md"), "a.md", {
-      content: "on screen",
-      lastModifiedMs: 1,
-    });
-
-    const updated = applyUneditedFileBuffer(opened, "a.md", {
-      content: "from disk",
-      lastModifiedMs: 2,
-    });
-
-    expect(updated.fileContents["a.md"].content).toBe("from disk");
-  });
-
-  it("leaves unsaved edits alone", () => {
-    const opened = applyFileBuffer(openWorkspaceFile(workspace, "a.md"), "a.md", {
-      content: "on screen",
-      lastModifiedMs: 1,
-    });
-    const edited = {
-      ...opened,
-      fileContents: {
-        ...opened.fileContents,
-        "a.md": { ...opened.fileContents["a.md"], content: "typed", dirty: true },
-      },
-    };
-
-    const updated = applyUneditedFileBuffer(edited, "a.md", {
-      content: "from disk",
-      lastModifiedMs: 2,
-    });
-
-    expect(updated.fileContents["a.md"].content).toBe("typed");
-    expect(updated.fileContents["a.md"].dirty).toBe(true);
   });
 });
 

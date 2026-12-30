@@ -1,10 +1,10 @@
 import type { WorkspaceState, WorkspaceStoreGet, WorkspaceStoreSet } from "./types";
-import { showErrorToast } from "../../features/toast/toastStore";
 import { acceptWorkspaceSuggestion, rejectWorkspaceSuggestion } from "../workspace/suggestions";
 import { addFileContextItem, removeContextItem } from "../workspace/chatContext";
 import { appendUserChatMessage, finalizeRun } from "../workspace/chatRun";
 import {
   applyFileReviewChange,
+  isBeingApplied,
   findWorkspaceSuggestion,
   maybeCleanupReview,
 } from "./reviewFlow";
@@ -12,9 +12,7 @@ import { cancelHarnessRun as cancelHarnessRunIpc } from "../../lib/ipc/harnessRu
 import {
   updateWorkspace,
 } from "./internals";
-import {
-  persistComments,
-} from "./persistence";
+import { persistComments } from "./commentSaves";
 import {
   runAskAboutSelection,
 } from "./chatAskSelection";
@@ -30,7 +28,7 @@ export const createChatSlice = (
   get: WorkspaceStoreGet,
 ): Pick<WorkspaceState, "appendUserChatMessage" | "acceptSuggestedEdit" | "rejectSuggestedEdit" | "askAboutSelectionStream" | "cancelActiveRun" | "regenerateLastTurn" | "sendChatPrompt" | "setChatPrompt" | "dismissChatRunError" | "addChatFileContext" | "removeChatContextItem"> => ({
   appendUserChatMessage: (userContent: string, preparedCommand: string | null) => {
-    const workspace = get().activeWorkspace();
+    const workspace = get().chatWorkspace();
     if (!workspace) {
       return;
     }
@@ -43,7 +41,7 @@ export const createChatSlice = (
     }));
   },
   acceptSuggestedEdit: (suggestionId: string) => {
-    const workspace = get().activeWorkspace();
+    const workspace = get().chatWorkspace();
     if (!workspace) {
       return;
     }
@@ -53,23 +51,22 @@ export const createChatSlice = (
     }
     // File-level changes (create / rewrite / delete) from the clone gate apply
     // to disk through the run's review session; the file watcher then refreshes
-    // any open buffer. bob's byte-range `replace` applies to the in-memory
-    // buffer here as before.
+    // any open buffer. bob's byte-range `replace` is made in the open note.
     if (suggestion.kind !== "replace") {
       void applyFileReviewChange(set, get, workspace.id, suggestion);
       return;
     }
 
-    set((state) => ({
-      workspaces: updateWorkspace(state.workspaces, workspace.id, (item) =>
-        acceptWorkspaceSuggestion(item, suggestionId, Date.now()),
-      ),
-    }));
-    persistComments(get().workspaces, workspace.id, showErrorToast);
+    const { workspace: accepted, edit } = acceptWorkspaceSuggestion(workspace, suggestionId, Date.now());
+    set((state) => ({ workspaces: updateWorkspace(state.workspaces, workspace.id, () => accepted) }));
+    if (edit) {
+      accepted.fileContents[edit.filePath]?.note?.replace(edit);
+    }
+    persistComments(get, workspace.id);
   },
   rejectSuggestedEdit: (suggestionId: string) => {
-    const workspace = get().activeWorkspace();
-    if (!workspace) {
+    const workspace = get().chatWorkspace();
+    if (!workspace || isBeingApplied(suggestionId)) {
       return;
     }
     const suggestion = findWorkspaceSuggestion(workspace, suggestionId);
@@ -87,7 +84,7 @@ export const createChatSlice = (
   askAboutSelectionStream: (question, selection) =>
     runAskAboutSelection(set, get, question, selection),
   cancelActiveRun: async () => {
-    const workspace = get().activeWorkspace();
+    const workspace = get().chatWorkspace();
     const runId = workspace?.chatThread.activeRunId ?? null;
     if (!workspace || !runId) {
       return;
@@ -106,7 +103,7 @@ export const createChatSlice = (
     }
   },
   regenerateLastTurn: async () => {
-    const workspace = get().activeWorkspace();
+    const workspace = get().chatWorkspace();
     if (!workspace) {
       return;
     }
@@ -150,7 +147,7 @@ export const createChatSlice = (
   },
   sendChatPrompt: (options) => runSendChatPrompt(set, get, options),
   setChatPrompt: (prompt: string) => {
-    const workspace = get().activeWorkspace();
+    const workspace = get().chatWorkspace();
     if (!workspace) {
       return;
     }
@@ -170,7 +167,7 @@ export const createChatSlice = (
   // Ollama, or hits Retry). Without this it lingers until the next send, even
   // after the agent is back to ready.
   dismissChatRunError: () => {
-    const workspace = get().activeWorkspace();
+    const workspace = get().chatWorkspace();
     if (!workspace) {
       return;
     }
@@ -185,20 +182,20 @@ export const createChatSlice = (
       })),
     }));
   },
-  addChatFileContext: ({ label, path, origin }) => {
-    const workspace = get().activeWorkspace();
+  addChatFileContext: ({ label, path, origin, workspaceId }) => {
+    const workspace = get().chatWorkspace();
     if (!workspace) {
       return;
     }
     set((state) => ({
       workspaces: updateWorkspace(state.workspaces, workspace.id, (item) => ({
         ...item,
-        chatThread: addFileContextItem(item.chatThread, item.id, path, label, origin),
+        chatThread: addFileContextItem(item.chatThread, workspaceId ?? item.id, path, label, origin),
       })),
     }));
   },
   removeChatContextItem: (id: string) => {
-    const workspace = get().activeWorkspace();
+    const workspace = get().chatWorkspace();
     if (!workspace) {
       return;
     }

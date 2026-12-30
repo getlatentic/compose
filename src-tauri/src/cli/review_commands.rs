@@ -10,7 +10,8 @@ use std::io::{BufRead, Write};
 use super::line_diff::unified;
 use super::profile::Profile;
 use crate::files::diff::{FileChange, FileChangeKind};
-use crate::review::{apply_review_change, review_diff, snapshot_diff, ReviewSessionStore};
+use crate::files::respell::{respell, Renamed};
+use crate::review::{apply_review_change, review_diff, snapshot_diff, Accepted, AcceptedChange, RealFolders, ReviewSessionStore};
 
 /// Review the changes a `--edit` run made on its copy of the workspace, and
 /// apply the ones `policy` picks to the real notes.
@@ -21,9 +22,23 @@ pub fn review_clone_run(
     policy: Applying,
     input: &mut dyn BufRead,
     out: &mut dyn Write,
-) -> Result<String, String> {
-    let changes = review_diff(reviews, &profile.metadata, run_id)?;
-    review(&changes, policy, input, out, |path| apply_review_change(reviews, &profile.registry, &profile.metadata, run_id, path))
+) -> Result<Reviewed, String> {
+    let found = review_diff(reviews, run_id)?;
+    // The command's runs are over one folder.
+    let workspace_id = found.first().map(|found| found.workspace_id.clone()).unwrap_or_default();
+    let changes: Vec<FileChange> = found.into_iter().map(|found| found.change).collect();
+    let apply = |change: &FileChange| {
+        let accepted = AcceptedChange {
+            workspace_id: workspace_id.clone(),
+            relative_path: change.relative_path.clone(),
+        };
+        let rename = |workspace_id: &str, renamed: &Renamed| {
+            respell(&profile.registry, &profile.metadata, workspace_id, renamed).map_err(|error| error.to_string())
+        };
+        let real = RealFolders { registry: &profile.registry, metadata: &profile.metadata, rename: &rename, change: &|_, _, work| work() };
+        apply_review_change(reviews, &real, run_id, &accepted)
+    };
+    review(&changes, policy, input, out, apply)
 }
 
 /// List the changes a `--direct` run already made to the real notes.
@@ -62,27 +77,48 @@ impl Applying {
     }
 }
 
+/// How a review went.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Reviewed {
+    pub summary: String,
+    /// A change that was to be applied could not be.
+    pub has_failed: bool,
+}
+
+impl Reviewed {
+    fn well(summary: String) -> Self {
+        Self { summary, has_failed: false }
+    }
+}
+
 /// Show `changes` and apply the ones the policy picks, through `apply`.
-/// Returns the summary line.
+/// One that cannot be applied is told, and the rest go on.
 pub fn review(
     changes: &[FileChange],
     policy: Applying,
     input: &mut dyn BufRead,
     out: &mut dyn Write,
-    mut apply: impl FnMut(&str) -> Result<(), String>,
-) -> Result<String, String> {
+    mut apply: impl FnMut(&FileChange) -> Result<Accepted, String>,
+) -> Result<Reviewed, String> {
     if changes.is_empty() {
-        return Ok("the agent changed no notes".to_owned());
+        return Ok(Reviewed::well("the agent changed no notes".to_owned()));
     }
-    let (mut applied, mut left) = (0usize, 0usize);
+    let (mut applied, mut left, mut failed) = (0usize, 0usize, 0usize);
     let mut rest_all = false;
     let mut stopped = false;
     for change in changes {
         show(change, out)?;
+        // It may be the other half of a move that is not done.
+        let is_held = change.kind == FileChangeKind::Deleted && left + failed > 0;
         let take = match (policy, stopped) {
             (_, true) | (Applying::Nothing, _) => false,
+            (Applying::All, _) if is_held => {
+                writeln!(out, "kept: {}: what was left out may be the new copy of it", change.relative_path)
+                    .map_err(|error| error.to_string())?;
+                false
+            }
             (Applying::All, _) => !change.stale,
-            (Applying::Ask, _) if rest_all && !change.stale => true,
+            (Applying::Ask, _) if rest_all && !change.stale && !is_held => true,
             (Applying::Ask, _) => match question(change, input, out)? {
                 Answer::Yes => true,
                 Answer::No => false,
@@ -96,14 +132,26 @@ pub fn review(
                 }
             },
         };
-        if take {
-            apply(&change.relative_path).map_err(|error| format!("{}: {error}", change.relative_path))?;
-            applied += 1;
-        } else {
-            left += 1;
-        }
+        let problem = match take.then(|| apply(change)) {
+            None => {
+                left += 1;
+                continue;
+            }
+            Some(Ok(Accepted::Applied { .. })) => {
+                applied += 1;
+                continue;
+            }
+            Some(Ok(Accepted::ChangedSince { .. })) => "it was changed or moved since it was shown".to_owned(),
+            Some(Err(error)) => error,
+        };
+        failed += 1;
+        writeln!(out, "not applied: {}: {problem}", change.relative_path).map_err(|error| error.to_string())?;
     }
-    Ok(summary(applied, left, policy))
+    let mut told = summary(applied, left, policy);
+    if failed > 0 {
+        told.push_str(&format!("; {failed} could not be applied"));
+    }
+    Ok(Reviewed { summary: told, has_failed: failed > 0 })
 }
 
 fn summary(applied: usize, left: usize, policy: Applying) -> String {
@@ -154,7 +202,8 @@ pub fn show(change: &FileChange, out: &mut dyn Write) -> Result<(), String> {
     } else {
         unified(change.original_text.as_deref().unwrap_or(""), change.new_text.as_deref().unwrap_or(""))
     };
-    writeln!(out, "\n{kind} {}{stale}\n{body}", change.relative_path).map_err(|error| error.to_string())
+    let renamed = change.renamed_from.as_ref().map(|from| format!("  (renamed from {from})")).unwrap_or_default();
+    writeln!(out, "\n{kind} {}{renamed}{stale}\n{body}", change.relative_path).map_err(|error| error.to_string())
 }
 
 #[cfg(test)]
@@ -163,6 +212,7 @@ mod tests {
 
     fn change(path: &str, kind: FileChangeKind, old: &str, new: &str, stale: bool) -> FileChange {
         FileChange {
+            renamed_from: None,
             relative_path: path.to_owned(),
             kind,
             original_text: (kind != FileChangeKind::Created).then(|| old.to_owned()),
@@ -176,11 +226,11 @@ mod tests {
 
     fn run(changes: &[FileChange], policy: Applying, typed: &str) -> (Result<String, String>, Vec<String>, String) {
         let (mut applied, mut out) = (Vec::new(), Vec::new());
-        let result = review(changes, policy, &mut typed.as_bytes(), &mut out, |path| {
-            applied.push(path.to_owned());
-            Ok(())
+        let result = review(changes, policy, &mut typed.as_bytes(), &mut out, |change| {
+            applied.push(change.relative_path.clone());
+            Ok(Accepted::Applied { renamed: Vec::new() })
         });
-        (result, applied, String::from_utf8(out).unwrap())
+        (result.map(|reviewed| reviewed.summary), applied, String::from_utf8(out).unwrap())
     }
 
     fn three() -> Vec<FileChange> {
@@ -205,6 +255,23 @@ mod tests {
         assert_eq!(applied, ["a.md", "b.md"]);
         assert_eq!(result.unwrap(), "applied 2 change(s), left 1 out");
         assert!(out.contains("changed c.md  (changed since the run began)"));
+    }
+
+    #[test]
+    fn apply_all_deletes_nothing_while_another_change_is_left_out() {
+        let changes = [change("b.md", FileChangeKind::Modified, "x", "y", true), change("a.md", FileChangeKind::Deleted, "x", "", false)];
+        assert!(run(&changes, Applying::All, "").1.is_empty());
+        assert_eq!(run(&changes[1..], Applying::All, "").1, ["a.md"]);
+    }
+
+    #[test]
+    fn all_asks_again_before_it_deletes_what_may_have_moved() {
+        let changes = [
+            change("sub/a.md", FileChangeKind::Created, "", "x", true),
+            change("a.md", FileChangeKind::Deleted, "x", "", false),
+        ];
+        assert!(run(&changes, Applying::Ask, "a\nn\n").1.is_empty());
+        assert_eq!(run(&changes, Applying::Ask, "a\ny\n").1, ["a.md"]);
     }
 
     #[test]
@@ -241,10 +308,17 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_apply_stops_the_review_with_the_path() {
+    fn one_that_cannot_be_applied_is_told_and_the_rest_go_on() {
         let mut out = Vec::new();
-        let result = review(&three(), Applying::All, &mut "".as_bytes(), &mut out, |_| Err("disk full".to_owned()));
-        assert_eq!(result.unwrap_err(), "a.md: disk full");
+        let reviewed = review(&three(), Applying::Ask, &mut "y\ny\ny\n".as_bytes(), &mut out, |change| match change.relative_path.as_str() {
+            "a.md" => Err("disk full".to_owned()),
+            "b.md" => Ok(Accepted::ChangedSince { renamed: Vec::new() }),
+            _ => Ok(Accepted::Applied { renamed: Vec::new() }),
+        })
+        .unwrap();
+        assert_eq!(reviewed, Reviewed { summary: "applied 1 change(s); 2 could not be applied".to_owned(), has_failed: true });
+        let out = String::from_utf8(out).unwrap();
+        assert!(out.contains("not applied: a.md: disk full") && out.contains("not applied: b.md: it was changed or moved"));
     }
 
     #[test]

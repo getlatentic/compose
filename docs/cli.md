@@ -126,11 +126,11 @@ in `lib.rs` but missing from this page. Status:
 | no | | `text_read_other_encoding`, `text_convert_to_utf8`: choosing an encoding needs the text on screen. `read`, `search`, `ask --file` and `export` convert such a note by themselves. |
 | now | `ls` | `workspace_scan`, `workspace_scan_folders`, `workspace_files_snapshot` |
 | now | `new` | `workspace_create_file` |
-| now | `write` | `workspace_write_file`, `workspace_write_binary_file`, `external_write_file` |
+| now | `write` | `workspace_write_binary_file` |
 | now | `mkdir` | `workspace_create_folder` |
 | now | `rename`, `mv`, `cp` | `workspace_rename_file`, `workspace_move_folder`, `workspace_duplicate` |
 | now | `trash` (Compose's recoverable trash, never a hard delete) | `workspace_delete_file`, `workspace_delete_folder` |
-| no | | `workspace_keep_unsaved`, `external_keep_unsaved`: text typed in a window and not yet saved, kept beside the note when the app closes before the user chooses which text to keep. |
+| no | | `external_keep_unsaved`: text typed in a window and not yet saved, kept beside the note when the app closes before the user chooses which text to keep. |
 | no | | `workspace_restore_folder`: the window's Undo toast puts back a folder it just deleted, by the name the delete returned. |
 | now | `versions`, `restore` | `workspace_list_versions`, `workspace_restore_version` |
 | now | `search`, `index` | `workspace_search_index`, `workspace_index_snapshot`, `workspace_rebuild_index` |
@@ -140,7 +140,9 @@ in `lib.rs` but missing from this page. Status:
 | now | `workspace ls`, `workspace add`, `workspace rm` | `workspace_list`, `workspace_add`, `workspace_remove`, `workspace_status` |
 | now | `ask` | `run_harness_stream`, `cancel_harness_run`, `spill_chat_input` (a long question comes in on `--stdin`) |
 | now | `chat ls`, `chat show`, `chat rename`, `chat archive`, `chat duplicate`, `chat rm` (`ask` makes and continues conversations) | `conversation_archive`, `conversation_delete`, `conversation_duplicate`, `conversation_list`, `conversation_load`, `conversation_load_active`, `conversation_new`, `conversation_rename`, `conversation_save` |
-| now | `comments ls`, `comments add`, `comments resolve`, `comments reopen`, `comments rm` | `metadata_load_comments`, `metadata_save_comments` |
+| later | `mv` between workspaces | `workspace_move_between` |
+| no | | `conversation_leave`, `conversation_check_deletable`, `conversation_read`, `window_open`, `window_folders_elsewhere`, `window_add_folder`, `window_remove_folder`: which conversation and folders each window shows. |
+| now | `comments ls`, `comments add`, `comments resolve`, `comments reopen`, `comments rm` | `metadata_load_comments`, `metadata_change_comments` |
 | no | | `metadata_load_llm_thread`, `metadata_record_llm_thread`, `metadata_append_llm_message`: the per-note record of what was sent to an agent, written by the chat panel as it sends; `ask` keeps the conversation instead. |
 | now | `ask --edit [--apply]`, `ask --direct` (review of an editing run happens in the same command) | `workspace_review_diff`, `workspace_snapshot_diff`, `workspace_apply_review_change`, `workspace_review_cleanup` |
 | now | `agents ls`, `agents login`, `agents models`, `agents verify`, `agents pull`, `agents delete-model`, `agents start-ollama`, `agents doctor` | `harness_list`, `harness_discover`, `harness_readiness`, `harness_login`, `harness_verify_runtime`, `harness_list_models`, `harness_credential_status` (`agents ls --auth`), `harness_model_management`, `harness_installed_models`, `harness_pull_model`, `harness_cancel_pull` (Ctrl-C), `harness_delete_model`, `ollama_start`, `ollama_installed`, `system_readiness` |
@@ -148,9 +150,10 @@ in `lib.rs` but missing from this page. Status:
 | no | | `harness_set_credential`: a key typed on a command line lands in shell history and `ps`; it is entered in the app, which stores it in the keychain. |
 | no | | `document_print`: the print panel is interactive; `export` then `lp` covers printing. |
 | no | | `card_preview_html`, `card_copy_image`, `card_share`: a preview, the clipboard and the macOS share sheet are window features. |
-| no | | `paged_open`, `paged_window`, `paged_window_from`, `paged_window_before`, `paged_progress`, `paged_edit`, `paged_save`, `paged_changed_on_disk`, `paged_close`: windowed editing of files too big to hold in the editor; the CLI reads and writes whole files. |
+| no | | `live_notes_begin`, `live_note_open`, `live_note_close`, `live_note_discard`, `live_note_push`, `live_note_since`, `live_note_set_head`, `live_note_save`, `live_note_resolve`, `live_notes_save_all`, `live_notes_look_at_files`: the text a note has in the app while it is open in a window; the CLI reads and writes the file, and the app takes that in. |
+| no | | `paged_open`, `paged_window`, `paged_window_from`, `paged_window_before`, `paged_progress`, `paged_edit`, `paged_reload`, `paged_now`, `paged_save`, `paged_changed_on_disk`, `paged_close`: windowed editing of files too big to hold in the editor; the CLI reads and writes whole files. |
 | no | | `workspace_count_other_files`: the delete-folder dialog's count of files that are not notes, shown before the user confirms; `trash` has no dialog, and what it trashes stays restorable. |
-| no | | `workspace_switch`, `workspace_mark_opened`, `workspace_save_tabs`, `external_list`, `external_add`, `external_remove`, `external_save_tabs`, `resolve_open_path`: which workspace, tabs and loose files are open in a window; the CLI takes paths. |
+| no | | `workspace_switch`, `workspace_save_tabs`, `external_list`, `external_add`, `external_remove`, `external_save_tabs`, `resolve_open_path`: which workspace, tabs and loose files are open in a window; the CLI takes paths. |
 | no | | `solid_window_frame`, `system_font_families`, `background_image_store`, `background_image_allow`, `launch_window_ready`, `launch_document_parsed`, `quit_waits_for_window`, `quit_saved`, `drain_pending_open_urls`, `drain_pending_service_text`, `report_client_error`, `open_error_log`: window, theme and launch plumbing. |
 | now | `install-command` | `cli_command_status`, `cli_command_install`, `cli_command_remove` |
 | no | | `login_item_status`, `login_item_set`, `login_item_settings`, `finder_extension_enabled`, `finder_extension_settings`, `spotlight_enabled`, `spotlight_set_enabled`, `markdown_handler_status`, `set_default_markdown_handler`, `capture_shortcuts`, `capture_set_shortcut`, `capture_close`, `capture_destination`: macOS integrations that belong to the app bundle and need its identity and permissions. |
@@ -167,5 +170,6 @@ the window.
 | New Note, New Folder | `new`, `mkdir` |
 | Print… | no (see `document_print`) |
 | Open File… | no: commands take paths |
+| New Window, Open in New Window | no: the CLI has no windows |
 | Focus Mode, Zoom in/out/reset, Settings… | no: view state of a window |
 | Typing, formatting, tables, undo, find and replace, tabs, drag and drop in the tree | no: interactive editing. The scripted equivalents are `write`, `rename`, `mv`. |

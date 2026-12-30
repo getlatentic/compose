@@ -3,13 +3,16 @@ import { useUiStore } from "./uiStore";
 import {
   CONVERSATION_DELETE_GRACE_MS,
   conversationDeleteTimers,
+  isChatRunning,
   openNextConversationOrReset,
   patchConversationList,
 } from "./conversationsHelpers";
 import {
   archiveConversation as archiveConversationIpc,
+  checkDeletable,
   deleteConversation as deleteConversationIpc,
   duplicateConversation as duplicateConversationIpc,
+  leaveConversation,
   listConversations,
   loadConversation,
   renameConversation as renameConversationIpc,
@@ -20,9 +23,8 @@ import { setCurrentTabContext } from "../workspace/chatContext";
 import {
   pushNavEntry,
 } from "./navigation";
-import {
-  updateWorkspace,
-} from "./internals";
+import { errorMessage, folderFor, updateWorkspace } from "./internals";
+import { showErrorToast } from "../../features/toast/toastStore";
 
 /** Per-workspace request counter so a stale `loadConversations` response can't
  *  overwrite a newer one — they race on workspace open vs. the post-send
@@ -30,10 +32,12 @@ import {
  *  conversation from history until the next app reload. */
 const conversationLoadSeq = new Map<string, number>();
 
+const threadOf = (get: WorkspaceStoreGet, workspaceId: string) => folderFor(get, workspaceId)?.chatThread;
+
 export const createConversationsSlice = (
   set: WorkspaceStoreSet,
   get: WorkspaceStoreGet,
-): Pick<WorkspaceState, "conversations" | "conversationDeleteNotice" | "loadConversations" | "openConversation" | "openConversationFromSidebar" | "newChat" | "renameConversation" | "archiveConversation" | "deleteConversation" | "undoDeleteConversation" | "duplicateConversation"> => ({
+): Pick<WorkspaceState, "conversations" | "conversationDeleteNotice" | "loadConversations" | "openConversation" | "showChatOf" | "openConversationFromSidebar" | "newChat" | "renameConversation" | "archiveConversation" | "deleteConversation" | "undoDeleteConversation" | "duplicateConversation"> => ({
   conversations: {},
   conversationDeleteNotice: null,
   loadConversations: async (workspaceId: string) => {
@@ -54,19 +58,28 @@ export const createConversationsSlice = (
     }
     set((state) => ({ conversations: { ...state.conversations, [workspaceId]: summaries } }));
   },
-  openConversation: async (conversationId: string) => {
-    const workspace = get().activeWorkspace();
+  showChatOf: (workspaceId) => {
+    const { chatWorkspace, folderIds, switchWorkspace } = get();
+    if (chatWorkspace()?.id === workspaceId) return;
+    if (folderIds.includes(workspaceId)) set({ chatFolderId: workspaceId });
+    else switchWorkspace(workspaceId);
+  },
+  openConversation: async (conversationId, inFolderId) => {
+    const workspace = inFolderId === undefined ? get().chatWorkspace() : folderFor(get, inFolderId);
     if (!workspace) {
       return;
     }
     const thread = workspace.chatThread;
     // Don't switch out from under a running turn (the run subscription is
     // bound to the live thread).
-    if (thread.activeRunId || thread.runState === "starting" || thread.runState === "streaming") {
+    const workspaceId = workspace.id;
+    if (isChatRunning(thread)) {
+      // The one being answered can still be looked at.
+      if (thread.conversationId === conversationId) get().showChatOf(workspaceId);
       return;
     }
-    const workspaceId = workspace.id;
     if (thread.conversationId === conversationId) {
+      get().showChatOf(workspaceId);
       useUiStore.getState().openChat();
       return;
     }
@@ -90,17 +103,19 @@ export const createConversationsSlice = (
         ? { workspaces: updated, ...navPatch }
         : { workspaces: updated };
     });
+    get().showChatOf(workspaceId);
     useUiStore.getState().openChat();
     void get().loadConversations(workspaceId);
   },
-  openConversationFromSidebar: async (conversationId: string) => {
+  openConversationFromSidebar: async (conversationId, inFolderId) => {
     // Reveal chat (openConversation also sets chatOpen, but a no-op
     // same-conversation open below would otherwise skip it) and pulse the
     // panel border. The editor is left exactly as-is — switching to the Chat
     // tab never closes the editor.
     useUiStore.getState().pulseChatPanel();
-    await get().openConversation(conversationId);
+    await get().openConversation(conversationId, inFolderId);
   },
+  // A new chat is kept in the folder of the note the user is in.
   newChat: async () => {
     const workspace = get().activeWorkspace();
     if (!workspace) {
@@ -108,7 +123,7 @@ export const createConversationsSlice = (
     }
     const thread = workspace.chatThread;
     // Don't start a new chat over a running turn.
-    if (thread.activeRunId || thread.runState === "starting" || thread.runState === "streaming") {
+    if (isChatRunning(thread)) {
       return;
     }
     const workspaceId = workspace.id;
@@ -117,6 +132,9 @@ export const createConversationsSlice = (
     // on the first send (see `sendChatPrompt`), so clicking "New chat"
     // repeatedly never litters history with empty conversations, and the
     // prior conversation is left exactly as it was (not archived).
+    // Another window may open the one left.
+    void leaveConversation(workspaceId).catch(() => undefined);
+    get().showChatOf(workspaceId);
     set((state) => ({
       workspaces: updateWorkspace(state.workspaces, workspaceId, (item) => ({
         ...item,
@@ -130,8 +148,8 @@ export const createConversationsSlice = (
       })),
     }));
   },
-  renameConversation: async (conversationId: string, title: string | null) => {
-    const workspaceId = get().activeWorkspaceId;
+  renameConversation: async (conversationId, title, inFolderId) => {
+    const workspaceId = inFolderId ?? get().chatWorkspace()?.id;
     if (!workspaceId) {
       return;
     }
@@ -157,8 +175,8 @@ export const createConversationsSlice = (
       }));
     }
   },
-  archiveConversation: async (conversationId: string, archived: boolean) => {
-    const workspaceId = get().activeWorkspaceId;
+  archiveConversation: async (conversationId, archived, inFolderId) => {
+    const workspaceId = inFolderId ?? get().chatWorkspace()?.id;
     if (!workspaceId) {
       return;
     }
@@ -171,21 +189,22 @@ export const createConversationsSlice = (
       ),
     }));
     // Archiving the open conversation just opens the next one.
-    const openId = get().activeWorkspace()?.chatThread.conversationId ?? null;
+    const openId = threadOf(get, workspaceId)?.conversationId ?? null;
     if (archived && openId === conversationId) {
       await openNextConversationOrReset(get, set, workspaceId, conversationId);
     }
     try {
       await archiveConversationIpc(workspaceId, conversationId, archived);
       await get().loadConversations(workspaceId);
-    } catch {
+    } catch (error) {
+      showErrorToast(errorMessage(error, "Could not archive the conversation"));
       set((state) => ({
         conversations: { ...state.conversations, [workspaceId]: previous },
       }));
     }
   },
-  deleteConversation: (conversationId: string) => {
-    const workspaceId = get().activeWorkspaceId;
+  deleteConversation: async (conversationId, inFolderId) => {
+    const workspaceId = inFolderId ?? get().chatWorkspace()?.id;
     if (!workspaceId) {
       return;
     }
@@ -195,8 +214,14 @@ export const createConversationsSlice = (
     if (!target) {
       return;
     }
+    try {
+      await checkDeletable(workspaceId, conversationId);
+    } catch (error) {
+      showErrorToast(errorMessage(error, "Could not delete the conversation"));
+      return;
+    }
     const wasOpen =
-      get().activeWorkspace()?.chatThread.conversationId === conversationId;
+      threadOf(get, workspaceId)?.conversationId === conversationId;
     // Optimistic: drop it from the list now and surface the undo toast.
     set((state) => ({
       conversations: patchConversationList(state.conversations, workspaceId, (list) =>
@@ -224,7 +249,7 @@ export const createConversationsSlice = (
         set({ conversationDeleteNotice: null });
       }
       void deleteConversationIpc(workspaceId, conversationId)
-        .catch(() => {})
+        .catch((error: unknown) => showErrorToast(errorMessage(error, "Could not delete the conversation")))
         .finally(() => {
           void get().loadConversations(workspaceId);
         });
@@ -233,7 +258,7 @@ export const createConversationsSlice = (
   },
   undoDeleteConversation: (conversationId: string) => {
     const workspaceId =
-      get().conversationDeleteNotice?.workspaceId ?? get().activeWorkspaceId;
+      get().conversationDeleteNotice?.workspaceId ?? get().chatWorkspace()?.id;
     if (!workspaceId) {
       return;
     }
@@ -247,15 +272,15 @@ export const createConversationsSlice = (
     // The delete never committed — reloading restores the row.
     void get().loadConversations(workspaceId);
   },
-  duplicateConversation: async (conversationId: string) => {
-    const workspaceId = get().activeWorkspaceId;
+  duplicateConversation: async (conversationId, inFolderId) => {
+    const workspaceId = inFolderId ?? get().chatWorkspace()?.id;
     if (!workspaceId) {
       return;
     }
     try {
       const newId = await duplicateConversationIpc(workspaceId, conversationId);
       await get().loadConversations(workspaceId);
-      await get().openConversation(newId);
+      await get().openConversation(newId, workspaceId);
     } catch {
       void get().loadConversations(workspaceId);
     }

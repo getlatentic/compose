@@ -1,43 +1,72 @@
 import type { Virtualizer } from "@tanstack/react-virtual";
-import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
-import { ancestorFolders, revealedPath, type TreeNode } from "./treeModel";
+import { useWorkspaceStore } from "../../app/workspaceStore";
+import { ancestorFolders } from "./treeModel";
+import { placeKey, rowKey, type ShownFolder, type TreeRow } from "./shownRows";
 
-type Expanded = Set<string>;
+/** A note or folder in one of the shown folders. */
+export interface Place {
+  readonly folderId: string;
+  /** Empty for none. */
+  readonly path: string;
+}
+
+/** The folder's note whose folders should be open. `active` is blank while an
+ *  external file holds focus, but the folder's own open note is still what its
+ *  folders should be showing. */
+function noteToShow(folderId: string, active: Place): string {
+  if (active.folderId === folderId && active.path) return active.path;
+  return useWorkspaceStore.getState().workspaces.find((item) => item.id === folderId)?.activeFilePath ?? "";
+}
+
+const foldersAround = ({ folderId, path }: Place) => ancestorFolders(path).map((folder) => placeKey(folderId, folder));
+
+const openAtFirst = (folders: readonly ShownFolder[], active: Place) =>
+  folders.flatMap(({ id }) => foldersAround({ folderId: id, path: noteToShow(id, active) }));
+
+const toggled = (keys: ReadonlySet<string>, key: string) => {
+  const next = new Set(keys);
+  if (!next.delete(key)) next.add(key);
+  return next;
+};
 
 /**
  * Which folders are open. Folders start closed, so a workspace opens showing
  * its top level plus the folders around the open note; seeded from that note
  * rather than opened a frame later, which would move every row below it.
- * Switching workspace seeds again; the writer's own opening and closing is
- * left alone.
+ * One that comes to be shown is seeded too; the writer's own opening and
+ * closing is left alone.
  */
-export function useExpandedFolders(tree: readonly TreeNode[], workspaceRoot: string, activePath: string) {
-  const [expanded, setExpanded] = useState<Expanded>(() => new Set(ancestorFolders(revealedPath(activePath))));
-  const seededFor = useRef<string>(workspaceRoot);
+export function useOpenFolders(shown: readonly ShownFolder[], active: Place) {
+  const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set(openAtFirst(shown, active)));
+  const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
+  const seeded = useRef<ReadonlySet<string>>(new Set(shown.map(({ id }) => id)));
   useEffect(() => {
-    if (seededFor.current === workspaceRoot || tree.length === 0) return;
-    seededFor.current = workspaceRoot;
-    setExpanded(new Set(ancestorFolders(revealedPath(activePath))));
-  }, [tree, workspaceRoot, activePath]);
+    const ready = shown.filter(({ id, files, folders }) => seeded.current.has(id) || files.length + folders.length > 0);
+    const fresh = ready.filter(({ id }) => !seeded.current.has(id));
+    const isGone = [...seeded.current].some((id) => !shown.some((folder) => folder.id === id));
+    if (fresh.length === 0 && !isGone) return;
+    seeded.current = new Set(ready.map(({ id }) => id));
+    setOpen((previous) => {
+      const stays = [...previous].filter((key) => shown.some(({ id }) => key.startsWith(placeKey(id, ""))));
+      return new Set([...stays, ...openAtFirst(fresh, active)]);
+    });
+  }, [shown, active]);
 
-  const toggleFolder = useCallback((path: string) => {
-    setExpanded((previous) => {
-      const next = new Set(previous);
-      if (next.has(path)) next.delete(path);
-      else next.add(path);
-      return next;
+  const toggleFolder = useCallback(
+    (path: string, folderId: string) => setOpen((previous) => toggled(previous, placeKey(folderId, path))),
+    [],
+  );
+  const toggleFolded = useCallback((folderId: string) => setFolded((previous) => toggled(previous, folderId)), []);
+  const showPlace = useCallback((place: Place) => {
+    setFolded((previous) => (previous.has(place.folderId) ? toggled(previous, place.folderId) : previous));
+    setOpen((previous) => {
+      const around = foldersAround(place);
+      return around.every((key) => previous.has(key)) ? previous : new Set([...previous, ...around]);
     });
   }, []);
-  return { expanded, setExpanded, toggleFolder };
-}
-
-interface RevealTarget {
-  /** The row to show, or empty for none. */
-  readonly path: string;
-  readonly type: TreeNode["type"];
-  /** The folders to open so the row exists. */
-  readonly folders: readonly string[];
+  return { open, folded, toggleFolder, toggleFolded, showPlace };
 }
 
 /**
@@ -47,30 +76,25 @@ interface RevealTarget {
  * rows, from scrolling back to it.
  */
 export function useRevealRow(
-  { path, type, folders }: RevealTarget,
-  rows: readonly TreeNode[],
+  { folderId, path }: Place,
+  type: "file" | "folder",
+  rows: readonly TreeRow[],
   virtualizer: Virtualizer<HTMLElement, Element>,
-  setExpanded: Dispatch<SetStateAction<Expanded>>,
+  showPlace: (place: Place) => void,
 ) {
   const pending = useRef<string | null>(null);
   useEffect(() => {
     if (!path) return;
-    pending.current = path;
-    setExpanded((previous) => {
-      if (folders.every((folder) => previous.has(folder))) return previous;
-      const next = new Set(previous);
-      for (const folder of folders) next.add(folder);
-      return next;
-    });
-    // `folders` follows from `path`.
-  }, [path]);
+    pending.current = `${type}:${placeKey(folderId, path)}`;
+    showPlace({ folderId, path });
+  }, [folderId, path, type, showPlace]);
   useEffect(() => {
     const target = pending.current;
     if (!target) return;
-    const index = rows.findIndex((node) => node.type === type && node.path === target);
+    const index = rows.findIndex((row) => rowKey(row) === target);
     if (index >= 0) {
       virtualizer.scrollToIndex(index, { align: "auto" });
       pending.current = null;
     }
-  }, [path, type, rows, virtualizer]);
+  }, [folderId, path, rows, virtualizer]);
 }

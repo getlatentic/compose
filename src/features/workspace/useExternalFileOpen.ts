@@ -35,10 +35,10 @@ export async function openPathFromOs(absolutePath: string): Promise<void> {
     if (target.kind === "folder") {
       showAddedWorkspace(await addWorkspace(target.path));
     } else if (target.kind === "workspace") {
-      if (store.activeWorkspaceId !== target.workspaceId) {
+      if (!store.folderIds.includes(target.workspaceId)) {
         store.switchWorkspace(target.workspaceId);
       }
-      await useWorkspaceStore.getState().selectFile(target.relativePath);
+      await useWorkspaceStore.getState().selectFile(target.relativePath, target.workspaceId);
     } else {
       await store.openLooseFile(target.path);
     }

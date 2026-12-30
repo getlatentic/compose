@@ -1,7 +1,8 @@
 # ADR 0003: One live copy per note
 
-**Status:** accepted. Step 1 of the build order is `crates/live-note`. The app
-does not use it yet.
+**Status:** accepted. Steps 1 to 4 of the build order are done. The live copy is
+`crates/live-note`, the open notes are `crates/open-notes`, and the app's side is
+`src-tauri/src/live_notes`.
 
 ## The rule
 

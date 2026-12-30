@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import {
+  addFolderToWindow,
   addWorkspace,
   canUseNativeFolderPicker,
   removeWorkspace,
@@ -11,10 +12,12 @@ import {
   importFolderFromPicker,
   type ImportedFile,
 } from "../../lib/workspace/folderImport";
-import { flushActiveEditor } from "../../lib/editor/editorFlush";
-import { countUnsavedBuffers } from "../../lib/workspace/unsavedBuffers";
+import { stuckBuffers } from "../../lib/workspace/unsavedBuffers";
 import { useConfirm } from "../dialogs/ConfirmProvider";
+import { errorMessage } from "../../app/store/internals";
 import { useWorkspaceStore } from "../../app/workspaceStore";
+import { openInNewWindow } from "../../lib/ipc/windowsClient";
+import { showErrorToast } from "../toast/toastStore";
 import { showAddedWorkspace } from "./showAddedWorkspace";
 
 // Browser-preview only: the virtual "sample workspace" id (the path is just an
@@ -25,8 +28,7 @@ const browserPreviewWorkspacePath =
 /**
  * The open-folder / recent / remove logic that used to live in the (now
  * deleted) DashboardScreen. Extracted as a single hook so both surfaces that
- * open workspaces — the top-bar {@link WorkspaceMenu} and the no-workspace
- * welcome card — share one implementation instead of duplicating it.
+ * open workspaces — the folder menu, the welcome screen and a new window — share one implementation instead of duplicating it.
  *
  * Opening a workspace flows through the store's `switchWorkspace` so the shell
  * activates it in place (there is no separate dashboard view to leave anymore).
@@ -44,18 +46,21 @@ export interface WorkspaceActions {
   /** Open the OS folder picker (desktop) or import a folder (browser), then
    * activate the resulting workspace. */
   openFolder: () => Promise<void>;
+  /** Picks a folder and shows it beside those here. */
+  addFolder: () => Promise<void>;
   /** Browser-only: open the bundled sample workspace. */
   openSample: () => Promise<void>;
   /** Activate an already-known workspace by id. */
   openWorkspace: (workspaceId: string) => void;
-  /** Drop a workspace from the recent list (persisted, with a store fallback). */
+  /** Open a workspace in a window of its own. */
+  openInWindow: (workspaceId: string) => Promise<void>;
+  /** Drop a workspace from the recent list. One that another window shows stays. */
   removeRecent: (workspaceId: string) => Promise<void>;
 }
 
 export function useWorkspaceActions(): WorkspaceActions {
   const hydrateWorkspaces = useWorkspaceStore((state) => state.hydrateWorkspaces);
   const switchWorkspace = useWorkspaceStore((state) => state.switchWorkspace);
-  const removeStoreWorkspace = useWorkspaceStore((state) => state.removeWorkspace);
   const confirm = useConfirm();
 
   const [busy, setBusy] = useState(false);
@@ -127,6 +132,16 @@ export function useWorkspaceActions(): WorkspaceActions {
     await openPath(`/${imported.folderName}`, imported.files);
   }
 
+  async function addFolder() {
+    const path = await selectWorkspaceFolder();
+    if (!path) return;
+    try {
+      hydrateWorkspaces(await addFolderToWindow(path));
+    } catch (caught) {
+      showErrorToast(errorMessage(caught, "Could not add the folder"));
+    }
+  }
+
   async function openSample() {
     setError(null);
     await openPath(browserPreviewWorkspacePath);
@@ -136,20 +151,28 @@ export function useWorkspaceActions(): WorkspaceActions {
     switchWorkspace(workspaceId);
   }
 
+  async function openInWindow(workspaceId: string) {
+    try {
+      await openInNewWindow(workspaceId);
+    } catch (caught) {
+      showErrorToast(errorMessage(caught, "Could not open a new window"));
+    }
+  }
+
   async function removeRecent(workspaceId: string) {
     // Removing drops the workspace's in-memory buffers with it, so warn before
     // discarding unsaved edits (the folder's saved files on disk are untouched).
-    flushActiveEditor();
+    await useWorkspaceStore.getState().saveAllDirtyBuffers();
     const workspace = useWorkspaceStore
       .getState()
       .workspaces.find((item) => item.id === workspaceId);
-    const unsaved = workspace ? countUnsavedBuffers(workspace) : 0;
-    if (workspace && unsaved > 0) {
+    const stuck = workspace ? stuckBuffers(workspace) : [];
+    if (workspace && stuck.length > 0) {
       const confirmed = await confirm({
         title: "Remove workspace with unsaved changes?",
-        message: `“${workspace.name}” has ${unsaved} ${
-          unsaved === 1 ? "file" : "files"
-        } with unsaved changes. Removing it from the list discards those edits. Your saved files on disk are not deleted.`,
+        message: `“${workspace.name}” has ${stuck.length} ${
+          stuck.length === 1 ? "file" : "files"
+        } with changes that could not be saved. Removing it from the list discards those edits. Your saved files on disk are not deleted.`,
         confirmLabel: "Remove anyway",
         danger: true,
       });
@@ -159,9 +182,10 @@ export function useWorkspaceActions(): WorkspaceActions {
     }
     try {
       const list = await removeWorkspace(workspaceId);
+      for (const { note } of stuck) note?.discard();
       hydrateWorkspaces(list);
-    } catch {
-      removeStoreWorkspace(workspaceId);
+    } catch (caught) {
+      showErrorToast(errorMessage(caught, "Could not remove the folder"));
     }
   }
 
@@ -171,8 +195,10 @@ export function useWorkspaceActions(): WorkspaceActions {
     error,
     canOpenNativeFolder: canUseNativeFolderPicker(),
     openFolder,
+    addFolder,
     openSample,
     openWorkspace,
+    openInWindow,
     removeRecent,
   };
 }

@@ -1,6 +1,11 @@
 //! Random texts and edits, the same ones for the same seed.
 
 use crate::edits::{Edits, Replacement};
+use crate::{Format, LiveNote};
+
+pub(crate) fn open_note(text: String) -> LiveNote {
+    LiveNote::open(Format::Markdown, text)
+}
 
 pub(crate) struct Random(u64);
 

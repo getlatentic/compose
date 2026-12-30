@@ -8,6 +8,7 @@ import {
   handleHarnessRunEvent,
 } from "./runEvents";
 import { appendUserChatMessage, finalizeRun, startRun, type FinalizeRunOptions } from "../workspace/chatRun";
+import { nameInRun, planRun, withFolders } from "../workspace/runFolders";
 import type { ChatExcerptRef, SourceRange } from "../workspace/types";
 import {
   byteOffsetToLineColumn,
@@ -52,8 +53,9 @@ export async function runAskAboutSelection(
   if (!trimmedQuestion) {
     return;
   }
-  const workspace = get().activeWorkspace();
-  if (!workspace) {
+  const noteFolder = get().activeWorkspace();
+  const workspace = get().chatWorkspace();
+  if (!noteFolder || !workspace) {
     return;
   }
   const thread = workspace.chatThread;
@@ -100,7 +102,12 @@ export async function runAskAboutSelection(
   // also what the harness sees inline (no side-channel context packet), unless
   // the selection is large enough to spill (see `sentUserMessage` below). The
   // excerpt card parses this same text back for display (excerptPreamble.ts).
-  const filePath = workspace.activeFilePath || "the current note";
+  const capabilities = harnessCapabilitiesOf(harnessCatalog, harnessId);
+  const { allowEdits, reviewEdits } = useHarnessStore.getState();
+  const plan = planRun(get(), editGuardFor(capabilities, allowEdits, reviewEdits));
+  const nameOf = (folderId: string, path: string) => nameInRun(plan.folders, workspaceId, { workspaceId: folderId, path });
+  const noteName = noteFolder.activeFilePath && nameOf(noteFolder.id, noteFolder.activeFilePath);
+  const filePath = noteName || "the current note";
   const userMessage = formatExcerptPreamble({
     filePath,
     text: selection.text,
@@ -109,13 +116,13 @@ export async function runAskAboutSelection(
 
   // The chat also carries the selection's line:col as `excerpt` metadata — the
   // one part of the card not recoverable from the message text.
-  const fileContent = workspace.activeFilePath
-    ? (workspace.fileContents[workspace.activeFilePath]?.content ?? "")
+  const fileContent = noteFolder.activeFilePath
+    ? (noteFolder.fileContents[noteFolder.activeFilePath]?.content ?? "")
     : "";
   const lineColumn = byteOffsetToLineColumn(fileContent, selection.range.start);
-  const excerpt: ChatExcerptRef | null = workspace.activeFilePath
+  const excerpt: ChatExcerptRef | null = noteFolder.activeFilePath
     ? {
-        filePath: workspace.activeFilePath,
+        filePath: noteFolder.activeFilePath,
         line: lineColumn.line,
         column: lineColumn.column,
         text: selection.text,
@@ -178,28 +185,22 @@ export async function runAskAboutSelection(
   // reads on demand, so it can't blow a small context window. The chat-visible
   // message + excerpt chip stay the full original text.
   const sentUserMessage = await spillChatInputForPrompt(workspaceId, userMessage);
-  const reviewFeedback = reviewFeedbackFor(workspace.chatThread);
+  const reviewFeedback = reviewFeedbackFor(workspace.chatThread, (change) => nameOf(change.workspaceId ?? workspaceId, change.filePath));
 
   try {
     // The note decides intent — the assistant may answer OR edit based on
     // what you wrote — so the run respects the allow-edits toggle + the edit
     // guard, exactly like a normal chat send (not the old read-only "ask").
-    const capabilities = harnessCapabilitiesOf(useHarnessStore.getState().harnessCatalog, harnessId);
     const tuning = useHarnessStore.getState().harnessOptions[harnessId] ?? {};
-    const editGuard = editGuardFor(
-      capabilities,
-      useHarnessStore.getState().allowEdits,
-      useHarnessStore.getState().reviewEdits,
-    );
     const review = await startReviewRun({
       set,
       get,
       workspace: get().workspaces.find((item) => item.id === workspaceId) ?? workspace,
       runId,
-      editGuard,
+      plan,
       feedback: reviewFeedback,
     });
-    const chatMode = capabilities.previewsEdits ? "plan" : useHarnessStore.getState().allowEdits ? "code" : "plan";
+    const chatMode = capabilities.previewsEdits ? "plan" : allowEdits ? "code" : "plan";
 
     releaseSubscription = await subscribeHarnessRun(runId, (event) => {
       handleHarnessRunEvent(event, runId, updateWorkspaceForRun, finalize, ({ cancelled }) => {
@@ -214,19 +215,23 @@ export async function runAskAboutSelection(
     await runHarnessStream({
       approvalMode: "default",
       chatMode,
-      prompt: prefixWorkspaceContext(
-        withReviewFeedback(sentUserMessage, reviewFeedback),
-        workspace.path,
-        workspace.activeFilePath,
-        editGuard,
+      prompt: withFolders(
+        prefixWorkspaceContext(
+          withReviewFeedback(sentUserMessage, reviewFeedback),
+          noteFolder.path,
+          noteName,
+          plan.editGuard,
+        ),
+        plan.folders,
       ),
       runId,
       workspaceId,
+      folders: plan.folders,
       harnessId,
       model: tuning.model,
       effort: tuning.effort,
       maxTurns: tuning.maxTurns,
-      editGuard,
+      editGuard: plan.editGuard,
       sandboxFiles: review.sandboxFiles,
       extraArgs: harnessExtraArgs(harnessId, tuning),
       extraInstructions: useHarnessStore.getState().customInstructions || undefined,

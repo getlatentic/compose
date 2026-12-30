@@ -1,61 +1,35 @@
 import { readFile } from "../../lib/ipc/filesClient";
 import { externalReadFile } from "../../lib/ipc/externalFilesClient";
 import { FILE_CONTEXT_INLINE_LIMIT } from "../workspace/prompt";
-import type { Workspace } from "../workspace/types";
+import type { Workspace, WorkspaceContextItem, WorkspaceFileContextItem } from "../workspace/types";
+
+/** What the open buffer holds, so unsaved edits ride along; else what the disk does. */
+async function readItem({ path, workspaceId }: WorkspaceFileContextItem, workspaces: readonly Workspace[]): Promise<string> {
+  const isOutside = path.startsWith("/");
+  const folder = workspaces.find((item) => (isOutside ? item.kind === "loose" : item.id === workspaceId));
+  const open = folder?.fileContents[path]?.content;
+  if (open != null) return open;
+  const { content } = await (isOutside ? externalReadFile(path) : readFile(workspaceId, path));
+  // A longer file is named in the prompt, not put in it: enough is kept to tell.
+  return content.slice(0, FILE_CONTEXT_INLINE_LIMIT + 1);
+}
 
 /**
- * Gather the content of a thread's file-context items, keyed by path, for the
- * budgeted context block (`createPromptWithContext`). Open buffers (workspace
- * or loose) are already in the store — used first so unsaved edits ride along;
- * anything else is read once via the files IPC. Only the inline-budget head is
- * kept — a file longer than that is referenced by path in the prompt and read
- * on demand, so there's no point holding (or over-reading) the whole thing
- * here.
- *
- * Best-effort per file: a read failure (e.g. a spilled-paste path in app
- * scratch, or a deleted file) just omits that entry, which degrades to a
- * read-on-demand reference downstream rather than failing the send.
+ * The content of a chat's attached files, by the item's id, for the budgeted
+ * context block (`createPromptWithContext`). One that cannot be read (a spilled
+ * paste, a deleted file) is left out, and the prompt names it instead.
  */
 export async function collectFileContextContent(
-  workspace: Workspace,
-  filePaths: string[],
-  loose: Workspace | null = null,
+  items: readonly WorkspaceContextItem[],
+  workspaces: readonly Workspace[],
 ): Promise<Map<string, string>> {
-  const contentByPath = new Map<string, string>();
-  const unique = Array.from(new Set(filePaths));
+  const files = items.filter((item): item is WorkspaceFileContextItem => item.kind === "file");
+  const contents = new Map<string, string>();
   await Promise.all(
-    unique.map(async (path) => {
-      // Absolute path = an external file or a spilled attachment: the
-      // loose buffer first (live edits), then the external registry; a spill
-      // matches neither and stays a read-on-demand reference.
-      if (path.startsWith("/")) {
-        const looseBuffer = loose?.fileContents[path]?.content;
-        if (looseBuffer != null) {
-          contentByPath.set(path, looseBuffer);
-          return;
-        }
-        try {
-          const file = await externalReadFile(path);
-          contentByPath.set(path, file.content.slice(0, FILE_CONTEXT_INLINE_LIMIT + 1));
-        } catch {
-          // Omit — the prompt falls back to a read-on-demand reference.
-        }
-        return;
-      }
-      const loaded = workspace.fileContents[path]?.content;
-      if (loaded != null) {
-        contentByPath.set(path, loaded);
-        return;
-      }
-      try {
-        const file = await readFile(workspace.id, path);
-        // A file past the inline budget is referenced, not inlined — keep just
-        // enough to let the budget check classify it, not the whole payload.
-        contentByPath.set(path, file.content.slice(0, FILE_CONTEXT_INLINE_LIMIT + 1));
-      } catch {
-        // Omit — the prompt falls back to a read-on-demand reference.
-      }
+    files.map(async (item) => {
+      const content = await readItem(item, workspaces).catch(() => null);
+      if (content !== null) contents.set(item.id, content);
     }),
   );
-  return contentByPath;
+  return contents;
 }

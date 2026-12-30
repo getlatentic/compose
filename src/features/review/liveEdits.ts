@@ -197,6 +197,12 @@ function blockLiveEdits(
   return found;
 }
 
+/** How many of the review's edits are not decided yet, in the note still or not. */
+export function undecidedCount(review: FileReview): number {
+  const decided = new Set([...review.kept, ...review.dropped]);
+  return agentBlocks(review.original, review.proposed).flatMap((agent) => agent.edits.filter((edit) => !decided.has(edit.key))).length;
+}
+
 /**
  * The review's undecided edits that are still in the note, with their
  * current position. An edit the writer has rewritten by hand, or whose

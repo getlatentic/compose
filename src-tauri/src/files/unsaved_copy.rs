@@ -3,10 +3,12 @@
 //! (unsaved changes).md`, then `Plan (unsaved changes) 2.md`; and a file they
 //! chose to replace that the history cannot hold, in `Plan (replaced).md`.
 
-use std::io::Read;
+use std::fs::File;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
+use paged_document::PagedDocument;
 use tauri::State;
 
 use super::clone::already_exists_or;
@@ -14,7 +16,6 @@ use super::duplicate::{split_extension, within_name_limit};
 use super::new_note::MAX_NAME_ATTEMPTS;
 use super::FileError;
 use crate::external::{require_registered, ExternalFilesRegistry};
-use crate::workspace::WorkspaceRegistry;
 
 const UNSAVED: &str = "unsaved changes";
 const REPLACED: &str = "replaced";
@@ -26,28 +27,52 @@ fn copy_name(name: &str, label: &str, attempt: usize) -> String {
     within_name_limit(stem, &end).to_owned() + &end
 }
 
-/// Writes `content` to a new file beside `note`, open to the same people. No
-/// file already there is touched. The note may be gone, and its folder too: the
-/// copy then goes in the nearest folder left, and none is made again.
-fn keep_beside(note: &Path, label: &str, mut content: impl Read) -> Result<PathBuf, FileError> {
+/// Puts the text of a copy in its new file.
+type Fill<'text> = &'text dyn Fn(&mut File) -> std::io::Result<()>;
+
+/// Fills a new file beside `note`, open to the same people. No
+/// file already there is touched. The note's folder may be gone, or take no new
+/// files: the copy then goes in the nearest one that does, or in the user's own.
+fn keep_beside(note: &Path, label: &str, fill: Fill) -> Result<PathBuf, FileError> {
     let name = note
         .file_name()
         .and_then(|name| name.to_str())
         .ok_or_else(|| FileError::from(format!("{} has no file name", note.display())))?;
-    let folder = note
-        .ancestors()
-        .skip(1)
-        .find(|folder| folder.is_dir())
-        .ok_or_else(|| FileError::from(format!("no folder is left for {}", note.display())))?;
+    if let Some(drive) = missing_drive(note) {
+        return Err(FileError::from(format!("{} is not there", drive.display())));
+    }
+    let home = home_folder();
+    let folders = note.ancestors().skip(1).chain(home.as_deref()).filter(|folder| folder.is_dir());
+    let mut failed = FileError::from(format!("no folder is left for {}", note.display()));
+    for folder in folders {
+        match keep_in(folder, note, name, label, fill) {
+            Ok(copy) => return Ok(copy),
+            Err(error) => failed = error,
+        }
+    }
+    Err(failed)
+}
+
+/// The drive the note is on, when it is not connected. The text waits for it:
+/// nobody would look for it in another place.
+fn missing_drive(note: &Path) -> Option<PathBuf> {
+    let name = note.strip_prefix("/Volumes").ok()?.components().next()?;
+    let drive = Path::new("/Volumes").join(name);
+    (!drive.exists()).then_some(drive)
+}
+
+fn home_folder() -> Option<PathBuf> {
+    std::env::var_os("HOME").map(PathBuf::from)
+}
+
+fn keep_in(folder: &Path, note: &Path, name: &str, label: &str, fill: Fill) -> Result<PathBuf, FileError> {
     for attempt in 1..=MAX_NAME_ATTEMPTS {
         let copy = folder.join(copy_name(name, label, attempt));
         match std::fs::OpenOptions::new().write(true).create_new(true).open(&copy) {
-            Ok(mut file) => {
-                if let Ok(metadata) = note.metadata() {
-                    file.set_permissions(metadata.permissions())?;
-                }
-                std::io::copy(&mut content, &mut file)?;
-                file.sync_all()?;
+            Ok(file) => {
+                write_copy(file, note, fill).inspect_err(|_| {
+                    let _ = std::fs::remove_file(&copy);
+                })?;
                 return Ok(copy);
             }
             Err(error) => match already_exists_or(error, &copy) {
@@ -57,6 +82,14 @@ fn keep_beside(note: &Path, label: &str, mut content: impl Read) -> Result<PathB
         }
     }
     Err(FileError::from(format!("no free name beside {}", note.display())))
+}
+
+fn write_copy(mut file: File, note: &Path, fill: Fill) -> std::io::Result<()> {
+    if let Ok(metadata) = note.metadata() {
+        file.set_permissions(metadata.permissions())?;
+    }
+    fill(&mut file)?;
+    file.sync_all()
 }
 
 /// The copies of unsaved text made since Compose started, each with its note.
@@ -72,15 +105,20 @@ fn holds(file: &Path, content: &str) -> bool {
 
 /// Keeps what Compose could not save of `note`, even when its file holds the
 /// same: a slow save of another text may still end.
-fn keep_unsaved(note: &Path, content: &str) -> Result<(), FileError> {
-    let copy = keep_beside(note, UNSAVED, content.as_bytes())?;
+pub(crate) fn keep_unsaved(note: &Path, content: &str) -> Result<(), FileError> {
+    let copy = keep_beside(note, UNSAVED, &|file| file.write_all(content.as_bytes()))?;
     copies().push((note.to_owned(), copy));
     Ok(())
 }
 
+/// The same, for a file too large to hold its text.
+pub(crate) fn keep_unsaved_document(path: &Path, document: &PagedDocument) -> Result<(), FileError> {
+    keep_beside(path, UNSAVED, &|file| document.write_to(file).map_err(|error| std::io::Error::other(error.to_string()))).map(drop)
+}
+
 /// `content` is now in `note`: a copy made because that save was slow to end
 /// holds nothing more, and goes.
-pub(super) fn saved(note: &Path, content: &str) {
+pub(crate) fn saved(note: &Path, content: &str) {
     let of_note: Vec<PathBuf> =
         copies().iter().filter(|(of, _)| of == note).map(|(_, copy)| copy.clone()).collect();
     for copy in of_note {
@@ -90,29 +128,9 @@ pub(super) fn saved(note: &Path, content: &str) {
     }
 }
 
-/// Keeps the file at `note` as it is, for a write about to replace it.
-pub(super) fn keep_replaced(note: &Path) -> Result<PathBuf, FileError> {
-    keep_beside(note, REPLACED, std::fs::File::open(note)?)
-}
-
-/// The same for a file no history has, unless `content` is what it holds.
-pub(crate) fn keep_replaced_external(file: &Path, content: &str) -> Result<(), FileError> {
-    let Ok(metadata) = file.metadata() else { return Ok(()) };
-    if metadata.len() == content.len() as u64 && std::fs::read(file)? == content.as_bytes() {
-        return Ok(());
-    }
-    keep_replaced(file).map(drop)
-}
-
-#[tauri::command(async)]
-pub fn workspace_keep_unsaved(
-    workspace_id: String,
-    relative_path: String,
-    content: String,
-    registry: State<'_, WorkspaceRegistry>,
-) -> Result<(), FileError> {
-    let note = registry.resolve_workspace_path(&workspace_id, &relative_path)?;
-    keep_unsaved(&note, &content)
+/// Keeps `text`, which the file at `note` had.
+pub(crate) fn keep_replaced_text(note: &Path, text: &[u8]) -> Result<(), FileError> {
+    keep_beside(note, REPLACED, &|file| file.write_all(text)).map(drop)
 }
 
 #[tauri::command(async)]
@@ -135,8 +153,8 @@ mod tests {
         let note = dir.path().join("Plan.v2.md");
         std::fs::write(&note, "theirs").expect("note");
 
-        let first = keep_beside(&note, UNSAVED, "mine".as_bytes()).expect("first");
-        let second = keep_beside(&note, UNSAVED, "mine again".as_bytes()).expect("second");
+        let first = keep_beside(&note, UNSAVED, &|file| file.write_all("mine".as_bytes())).expect("first");
+        let second = keep_beside(&note, UNSAVED, &|file| file.write_all("mine again".as_bytes())).expect("second");
 
         assert_eq!(first.file_name().unwrap(), "Plan.v2 (unsaved changes).md");
         assert_eq!(second.file_name().unwrap(), "Plan.v2 (unsaved changes) 2.md");
@@ -159,6 +177,26 @@ mod tests {
         keep_unsaved(&dir.path().join("Trips/2026/May/Plan.md"), "mine").expect("copy");
         assert_eq!(names(dir.path()), ["Trips"]);
         assert_eq!(names(&dir.path().join("Trips")), ["Plan (unsaved changes).md"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_takes_no_files_has_the_text_go_in_the_one_above() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().expect("dir");
+        let locked = dir.path().join("Locked");
+        std::fs::create_dir(&locked).expect("folder");
+        std::fs::write(locked.join("Plan.md"), "theirs").expect("note");
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o500)).expect("mode");
+        let kept = keep_unsaved(&locked.join("Plan.md"), "mine");
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).expect("mode");
+        kept.expect("copy");
+        assert_eq!(names(dir.path()), ["Locked", "Plan (unsaved changes).md"]);
+    }
+
+    #[test]
+    fn the_text_of_a_note_on_a_drive_not_connected_waits_for_it() {
+        assert!(keep_unsaved(Path::new("/Volumes/No such drive 7f3a/Plan.md"), "mine").is_err());
     }
 
     #[test]
@@ -205,35 +243,11 @@ mod tests {
     }
 
     #[test]
-    fn keeps_a_replaced_file_byte_for_byte() {
-        let dir = tempfile::tempdir().expect("dir");
-        let note = dir.path().join("Plan.md");
-        std::fs::write(&note, b"caf\xe9").expect("note");
-        let copy = keep_replaced(&note).expect("copy");
-        assert_eq!(copy.file_name().unwrap(), "Plan (replaced).md");
-        assert_eq!(std::fs::read(copy).unwrap(), b"caf\xe9");
-    }
-
-    #[test]
-    fn keeps_a_replaced_external_file_only_when_it_differs() {
-        let dir = tempfile::tempdir().expect("dir");
-        let file = dir.path().join("Plan.md");
-        keep_replaced_external(&file, "mine").expect("no file yet");
-        std::fs::write(&file, "mine").expect("same");
-        keep_replaced_external(&file, "mine").expect("same");
-        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
-
-        std::fs::write(&file, "them").expect("theirs");
-        keep_replaced_external(&file, "mine").expect("kept");
-        assert_eq!(std::fs::read_to_string(dir.path().join("Plan (replaced).md")).unwrap(), "them");
-    }
-
-    #[test]
     fn a_note_with_the_longest_name_is_saved_and_has_a_copy() {
         let dir = tempfile::tempdir().expect("dir");
         let note = dir.path().join("é".repeat(126) + ".md");
         crate::files::write_file_atomic(&note, "theirs").expect("saved");
-        let copy = keep_beside(&note, UNSAVED, "mine".as_bytes()).expect("copy");
+        let copy = keep_beside(&note, UNSAVED, &|file| file.write_all("mine".as_bytes())).expect("copy");
         assert!(copy.to_string_lossy().ends_with("é (unsaved changes).md"));
         assert_eq!(std::fs::read_to_string(&note).unwrap(), "theirs");
     }
@@ -247,7 +261,7 @@ mod tests {
         std::fs::write(&note, "theirs").expect("note");
         std::fs::set_permissions(&note, std::fs::Permissions::from_mode(0o600)).expect("mode");
 
-        let copy = keep_beside(&note, UNSAVED, "mine".as_bytes()).expect("copy");
+        let copy = keep_beside(&note, UNSAVED, &|file| file.write_all("mine".as_bytes())).expect("copy");
 
         assert_eq!(copy.metadata().unwrap().permissions().mode() & 0o777, 0o600);
     }

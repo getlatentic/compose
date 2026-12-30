@@ -22,13 +22,11 @@ export function noteFromSelection(selection: string): string {
  * Route the macOS Services menu ("New Note in Compose") — a selection in any
  * app becomes a note in the active workspace.
  *
- * Mounted by MainApp, so the cold-start drain (a Service can be what launches
- * the app, or makes its window again) always sees a hydrated workspace list;
- * selections that arrive earlier sit buffered on the Rust side until this
- * drains them.
+ * A note needs a folder: until this window has one (`hasFolder`), selections
+ * wait on the Rust side, as those that arrive before the page is up do.
  */
-export function useServiceNewNote(): void {
-  useNativeQueue(NEW_NOTE_EVENT, DRAIN_PENDING_CMD, writeSelection);
+export function useServiceNewNote(hasFolder: boolean): void {
+  useNativeQueue(NEW_NOTE_EVENT, DRAIN_PENDING_CMD, writeSelection, hasFolder);
 }
 
 async function writeSelection(selection: string): Promise<void> {

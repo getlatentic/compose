@@ -100,6 +100,35 @@ describe("the saving of a large file", () => {
     expect(states[states.length - 1]).toBe("saved");
   });
 
+  it("goes on asking when the text the user kept could not be written", async () => {
+    const { made, states } = saver(() => Promise.reject(new Error("the text is gone")));
+    made.conflicted();
+    await made.keepMine();
+    expect(states[states.length - 1]).toBe("conflict");
+    expect(made.isAsking()).toBe(true);
+  });
+
+  it("goes on asking of a conflict found as the text was read again", () => {
+    const { made, states } = saver();
+    made.conflicted();
+    made.readAgain({ isSaved: false });
+    expect(states).toEqual(["conflict", "conflict"]);
+    made.settledElsewhere({ isSaved: false });
+    expect(states).toEqual(["conflict", "conflict", "edited"]);
+  });
+
+  it("writes what is typed while the text the user kept is written", async () => {
+    let finish = (): void => {};
+    const { made, saves } = saver(() => new Promise<void>((resolve) => (finish = resolve)));
+    made.conflicted();
+    void made.keepMine();
+    await vi.advanceTimersByTimeAsync(0);
+    made.edited();
+    finish();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(saves).toEqual([true, false]);
+  });
+
   it("takes a conflict found before any write", async () => {
     const { made, states, saves } = saver();
     made.edited();

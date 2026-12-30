@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useRef } from "react";
 
+import type { ChatFile } from "../../app/workspace/chatFiles";
 import type { ChatRunState, WorkspaceChatMessage } from "../../app/workspace/types";
 import { ChatEmptyState, type ContextFile } from "./ChatEmptyState";
 import { MessageRow, type MessageRowCallbacks } from "./MessageRow";
@@ -19,9 +20,10 @@ export function ChatMessageList({
   callbacks,
   composerHeight,
   contextFile,
+  folderNames,
   messages,
   onUseSuggestion,
-  openFilePath,
+  openFile,
   runState,
 }: {
   callbacks: MessageRowCallbacks;
@@ -35,8 +37,10 @@ export function ChatMessageList({
   /** Use an empty-state suggestion. `readOnly` runs it in read-only mode (the
    * harness refuses writes) for read-only-intent prompts; others just prefill. */
   onUseSuggestion: (text: string, opts?: { readOnly?: boolean }) => void;
-  /** The file the editor shows, or "". */
-  openFilePath: string;
+  /** The folders the window shows, named in the empty state. */
+  folderNames: readonly string[];
+  /** The file the editor shows. */
+  openFile: ChatFile | null;
   runState: ChatRunState;
 }) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -80,7 +84,12 @@ export function ChatMessageList({
   return (
     <div ref={scrollRef} className="chat-messages" onScroll={onScroll}>
       {messages.length === 0 ? (
-        <ChatEmptyState contextFile={contextFile} openFilePath={openFilePath} onUseSuggestion={onUseSuggestion} />
+        <ChatEmptyState
+          contextFile={contextFile}
+          folderNames={folderNames}
+          openFile={openFile}
+          onUseSuggestion={onUseSuggestion}
+        />
       ) : (
         <div className="message-stack">
           {messages.map((message) => (

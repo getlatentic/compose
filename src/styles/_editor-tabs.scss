@@ -81,8 +81,7 @@
 }
 
 .tab-button {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  display: flex;
   align-items: center;
   gap: 6px;
   min-inline-size: 0;
@@ -93,6 +92,19 @@
 
 .editor-tab--active .tab-button {
   font-weight: 600;
+}
+
+// The folder a note is in, where the window shows several.
+.editor-tab__folder {
+  flex: 0 1 auto;
+  max-inline-size: 7rem;
+  color: var(--color-text-tertiary);
+  font-size: 0.75rem;
+  font-weight: 400;
+}
+
+.editor-tab:has(.editor-tab__folder) {
+  max-inline-size: 300px;
 }
 
 // Shown on hover and on the open tab; the space is always kept, so a title

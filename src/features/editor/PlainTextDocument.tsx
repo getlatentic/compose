@@ -1,18 +1,18 @@
 import { useMemo, type ReactNode } from "react";
 
 import { useUiStore } from "../../app/store/uiStore";
-import { registerActiveEditorFlush } from "../../lib/editor/editorFlush";
 import { markTabSwitchEnd } from "../../lib/perf";
 import { CodeMirrorToolbar } from "./CodeMirrorToolbar";
 import { PlainTextEditor } from "./PlainTextEditor";
+import { registerShownEditor } from "./registerShownEditor";
 import type { ShownDocument } from "./useShownDocument";
-import type { ShownFileUpdate } from "./useShownFileUpdate";
 
 interface PlainTextDocumentProps {
   readonly note: ShownDocument;
   readonly fileActions: ReactNode;
   readonly exportDialog: ReactNode;
-  readonly onChange: ShownFileUpdate;
+  /** What is typed in `note.content`, while the note has no live copy. */
+  readonly onChange: (text: string) => void;
 }
 
 /** A plain-text note keeps the file actions but none of the formatting. */
@@ -22,10 +22,11 @@ export function PlainTextDocument({ note, fileActions, exportDialog, onChange }:
   return (
     <>
       <PlainTextEditor
-        key={note.activeFilePath}
-        value={note.content}
+        document={note.document}
+        text={note.content}
+        filePath={note.activeFilePath}
         onChange={onChange}
-        onFlushReady={registerActiveEditorFlush}
+        onFlushReady={registerShownEditor}
         onAfterContentSwap={markTabSwitchEnd}
         toolbar={focusMode ? undefined : toolbar}
       />

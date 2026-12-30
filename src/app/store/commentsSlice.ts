@@ -1,11 +1,9 @@
 import type { WorkspaceState, WorkspaceStoreGet, WorkspaceStoreSet } from "./types";
-import { showErrorToast } from "../../features/toast/toastStore";
 import { useUiStore } from "./uiStore";
 import { addWorkspaceComment, setWorkspaceCommentStatus } from "../workspace/comments";
 import { setCommentsChatContext } from "../workspace/chatContext";
-import {
-  persistComments,
-} from "./persistence";
+import { openWorkspaceFile } from "../workspace/tabs";
+import { persistComments } from "./commentSaves";
 import {
   updateWorkspace,
 } from "./internals";
@@ -40,7 +38,7 @@ export const createCommentsSlice = (
         }),
       ),
     }));
-    persistComments(get().workspaces, workspace.id, showErrorToast);
+    persistComments(get, workspace.id);
   },
   setCommentResolved: (commentId, resolved) => {
     const workspace = get().activeWorkspace();
@@ -52,14 +50,15 @@ export const createCommentsSlice = (
         setWorkspaceCommentStatus(item, commentId, resolved ? "resolved" : "open", Date.now()),
       ),
     }));
-    persistComments(get().workspaces, workspace.id, showErrorToast);
+    persistComments(get, workspace.id);
   },
   sendCommentToChat: async (commentId: string) => {
     await get().sendCommentsToChat([commentId]);
   },
   sendCommentsToChat: async (commentIds: string[]) => {
     const workspace = get().activeWorkspace();
-    if (!workspace) {
+    const chatFolderId = get().chatWorkspace()?.id;
+    if (!workspace || !chatFolderId) {
       return;
     }
     const comments = commentIds.flatMap((id) => {
@@ -84,17 +83,11 @@ export const createCommentsSlice = (
 
     useUiStore.getState().openChat();
     set((state) => ({
-      workspaces: updateWorkspace(state.workspaces, workspace.id, (item) => ({
-        ...item,
-        activeFilePath: filePath,
-        chatThread: {
-          ...setCommentsChatContext(item.chatThread, item.id, comments),
-          prompt,
-        },
-        openFilePaths: item.openFilePaths.includes(filePath)
-          ? item.openFilePaths
-          : [...item.openFilePaths, filePath],
-      })),
+      workspaces: updateWorkspace(
+        updateWorkspace(state.workspaces, workspace.id, (item) => openWorkspaceFile(item, filePath)),
+        chatFolderId,
+        (item) => ({ ...item, chatThread: { ...setCommentsChatContext(item.chatThread, workspace.id, comments), prompt } }),
+      ),
     }));
 
     await get().sendChatPrompt();

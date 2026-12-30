@@ -1,5 +1,5 @@
 import { File } from "lucide-react";
-import { memo, useCallback, useMemo } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef } from "react";
 import { Close } from "@carbon/react/icons";
 import { useWorkspaceStore } from "../../app/workspaceStore";
 import { selectLooseWorkspace } from "../../app/store/activeWorkspace";
@@ -45,9 +45,14 @@ const ExternalFileRow = memo(function ExternalFileRow({
   const handleSelect = useCallback(() => onSelect(path), [onSelect, path]);
   const handleRemove = useCallback(() => onRemove(path), [onRemove, path]);
   const name = basename(path);
+  const row = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (active) row.current?.scrollIntoView({ block: "nearest" });
+  }, [active]);
 
   return (
-    <div
+    <li
+      ref={row}
       className={["external-files__row", active ? "external-files__row--active" : ""]
         .filter(Boolean)
         .join(" ")}
@@ -72,7 +77,7 @@ const ExternalFileRow = memo(function ExternalFileRow({
       >
         <Close size={16} aria-hidden />
       </button>
-    </div>
+    </li>
   );
 });
 
@@ -99,17 +104,21 @@ export function ExternalFilesSection() {
   }
 
   return (
-    <div className="external-files" role="group" aria-label="External files">
-      <div className="external-files__heading">External files</div>
-      {paths.map((path) => (
-        <ExternalFileRow
-          key={path}
-          path={path}
-          active={path === activePath}
-          onSelect={handleSelect}
-          onRemove={handleRemove}
-        />
-      ))}
-    </div>
+    <section className="external-files" aria-labelledby="external-files-heading">
+      <h2 id="external-files-heading" className="external-files__heading">
+        External files
+      </h2>
+      <ul className="external-files__list">
+        {paths.map((path) => (
+          <ExternalFileRow
+            key={path}
+            path={path}
+            active={path === activePath}
+            onSelect={handleSelect}
+            onRemove={handleRemove}
+          />
+        ))}
+      </ul>
+    </section>
   );
 }

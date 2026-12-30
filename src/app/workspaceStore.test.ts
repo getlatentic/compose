@@ -16,12 +16,8 @@ import { useUiStore } from "./store/uiStore";
 import { useToastStore } from "../features/toast/toastStore";
 import type { HarnessCapabilities, HarnessInfo, HarnessReadiness } from "../lib/ipc/harnessCatalogClient";
 import {
-  deleteFile,
-  FileConflictError,
-  FileNotFoundError,
   readFile,
   scanWorkspace,
-  writeFile,
 } from "../lib/ipc/filesClient";
 import { loadWorkspaceComments } from "../lib/ipc/commentsClient";
 import { switchWorkspace as switchWorkspaceIpc } from "../lib/ipc/workspaceClient";
@@ -41,7 +37,6 @@ vi.mock("../lib/ipc/filesClient", () => ({
   scanWorkspace: vi.fn(),
   scanFolders: vi.fn(() => Promise.resolve([])),
   snapshotWorkspaceFiles: vi.fn(() => Promise.resolve([])),
-  writeFile: vi.fn(),
 }));
 
 vi.mock("../lib/ipc/commentsClient", () => ({
@@ -85,6 +80,8 @@ vi.mock("../lib/ipc/harnessSetupClient", () => ({
   harnessCredentialStatus: vi.fn(async () => ({ configured: false })),
 }));
 
+const loadShownFolder = () => useWorkspaceStore.getState().loadWorkspaceFiles(useWorkspaceStore.getState().folderIds[0]);
+
 describe("workspace store", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -126,7 +123,7 @@ describe("workspace store", () => {
     useWorkspaceStore.getState().addWorkspace("/tmp/vault");
     // Attempt 1 fails and schedules a retry — the workspace stays "loading"
     // (recovering), never a false "failed" or empty "ready".
-    await useWorkspaceStore.getState().loadActiveWorkspaceFiles();
+    await loadShownFolder();
     expect(useWorkspaceStore.getState().activeWorkspace()?.scanState).toBe("loading");
 
     await vi.runAllTimersAsync(); // the backoff retry fires and succeeds
@@ -152,11 +149,23 @@ describe("workspace store", () => {
       workspaces: state.workspaces.map((ws) => ({ ...ws, comments: existing })),
     }));
 
-    await useWorkspaceStore.getState().loadActiveWorkspaceFiles();
+    await loadShownFolder();
 
     const ws = useWorkspaceStore.getState().activeWorkspace();
     expect(ws?.scanState).toBe("ready");
     expect(ws?.comments).toBe(existing);
+  });
+
+  it("keeps the chat a window has going when it comes back to a folder", async () => {
+    vi.mocked(scanWorkspace).mockResolvedValue([]);
+    const id = useWorkspaceStore.getState().addWorkspace("/tmp/vault");
+    // The one a new window would open.
+    await newConversation(id, "claude");
+    useWorkspaceStore.setState((state) => ({
+      workspaces: state.workspaces.map((ws) => (ws.id === id ? { ...ws, chatThread: { ...ws.chatThread, conversationId: "mine", runState: "streaming" } } : ws)),
+    }));
+    await loadShownFolder();
+    expect(useWorkspaceStore.getState().activeWorkspace()?.chatThread).toMatchObject({ conversationId: "mine", runState: "streaming" });
   });
 
   it("collapses a burst of rescan signals into one walk plus one trailing walk", async () => {
@@ -192,7 +201,7 @@ describe("workspace store", () => {
     vi.mocked(scanWorkspace).mockRejectedValue(new Error("root unreadable"));
 
     useWorkspaceStore.getState().addWorkspace("/tmp/vault");
-    await useWorkspaceStore.getState().loadActiveWorkspaceFiles();
+    await loadShownFolder();
     await vi.runAllTimersAsync();
 
     expect(useWorkspaceStore.getState().activeWorkspace()?.scanState).toBe("failed");
@@ -508,7 +517,7 @@ describe("workspace store", () => {
       const ws = useWorkspaceStore.getState().addWorkspace("/tmp/vault");
       const [c1, c2] = await seed(ws, ["keep", "remove"]);
 
-      useWorkspaceStore.getState().deleteConversation(c2);
+      await useWorkspaceStore.getState().deleteConversation(c2);
       expect(
         (useWorkspaceStore.getState().conversations[ws] ?? []).some(
           (c) => c.conversationId === c2,
@@ -533,7 +542,7 @@ describe("workspace store", () => {
       const ids = await seed(ws, ["keep", "remove"]);
       const removed = ids[1];
 
-      useWorkspaceStore.getState().deleteConversation(removed);
+      await useWorkspaceStore.getState().deleteConversation(removed);
       await vi.advanceTimersByTimeAsync(6000);
       await useWorkspaceStore.getState().loadConversations(ws);
 
@@ -561,364 +570,8 @@ describe("workspace store", () => {
     });
   });
 
-  describe("file management (safety paths)", () => {
-    it("selectFile opens, loads, and activates a file — the cross-file-link landing", async () => {
-      vi.mocked(readFile).mockResolvedValue({ content: "# Hello", lastModifiedMs: 100 });
-      const workspaceId = useWorkspaceStore.getState().addWorkspace("/tmp/vault");
-
-      await useWorkspaceStore.getState().selectFile("notes/a.md");
-
-      const workspace = useWorkspaceStore.getState().activeWorkspace();
-      expect(workspace?.activeFilePath).toBe("notes/a.md");
-      expect(workspace?.openFilePaths).toContain("notes/a.md");
-      expect(workspace?.fileContents["notes/a.md"]?.content).toBe("# Hello");
-      expect(readFile).toHaveBeenCalledWith(workspaceId, "notes/a.md");
-    });
-
-    it("selectFile does not re-read a file whose content is already loaded", async () => {
-      vi.mocked(readFile).mockResolvedValue({ content: "x", lastModifiedMs: 1 });
-      useWorkspaceStore.getState().addWorkspace("/tmp/vault");
-
-      await useWorkspaceStore.getState().selectFile("a.md");
-      await useWorkspaceStore.getState().selectFile("a.md");
-
-      expect(readFile).toHaveBeenCalledTimes(1);
-    });
-
-    it("selectFile surfaces a read failure for a listed file (transient hiccup)", async () => {
-      vi.mocked(readFile).mockRejectedValue(new Error("disk gone"));
-      const workspaceId = useWorkspaceStore.getState().addWorkspace("/tmp/vault");
-      useWorkspaceStore.setState((state) => ({
-        workspaces: state.workspaces.map((workspace) =>
-          workspace.id === workspaceId
-            ? {
-                ...workspace,
-                files: [{ lastModifiedMs: 1, relativePath: "missing.md", sizeBytes: 1 }],
-              }
-            : workspace,
-        ),
-      }));
-
-      await useWorkspaceStore.getState().selectFile("missing.md");
-
-      expect(useToastStore.getState().toasts.slice(-1)[0]?.message).toBe("disk gone");
-      // The tab survives a transient failure — the file is still on disk.
-      expect(useWorkspaceStore.getState().activeWorkspace()?.openFilePaths).toContain(
-        "missing.md",
-      );
-    });
-
-    it("a tab whose file is GONE closes instead of stranding on a blank editor", async () => {
-      // The backend reports a gone file as NotFound — authoritative, unlike a
-      // transient read failure.
-      vi.mocked(readFile).mockRejectedValue(new FileNotFoundError("no such file"));
-      useWorkspaceStore.getState().addWorkspace("/tmp/vault");
-
-      // Not in `files` (the scan agrees it is gone) — e.g. a restored tab for
-      // an externally deleted note.
-      await useWorkspaceStore.getState().selectFile("ghost.md");
-
-      const workspace = useWorkspaceStore.getState().activeWorkspace();
-      expect(workspace?.openFilePaths).not.toContain("ghost.md");
-      // No error toast: closing the corpse IS the resolution.
-      expect(useToastStore.getState().toasts).toHaveLength(0);
-    });
-
-    it("saveAllDirtyBuffers never resurrects a deleted file", async () => {
-      vi.mocked(writeFile).mockResolvedValue({ lastModifiedMs: 500 });
-      const workspaceId = useWorkspaceStore.getState().addWorkspace("/tmp/vault");
-      useWorkspaceStore.setState((state) => ({
-        workspaces: state.workspaces.map((workspace) =>
-          workspace.id === workspaceId
-            ? {
-                ...workspace,
-                activeFilePath: "kept.md",
-                openFilePaths: ["kept.md", "deleted.md"],
-                files: [{ lastModifiedMs: 1, relativePath: "kept.md", sizeBytes: 1 }],
-                fileContents: {
-                  "kept.md": { content: "K", lastModifiedMs: 1, dirty: true, conflict: false, pendingChanges: [] },
-                  "deleted.md": { content: "D", lastModifiedMs: 2, dirty: true, conflict: false, pendingChanges: [] },
-                },
-              }
-            : workspace,
-        ),
-      }));
-
-      await useWorkspaceStore.getState().saveAllDirtyBuffers();
-
-      expect(writeFile).toHaveBeenCalledTimes(1);
-      expect(writeFile).toHaveBeenCalledWith(workspaceId, "kept.md", "K", 1, []);
-    });
-
-    it("an implicit save skips a deleted path; an explicit save re-creates it", async () => {
-      vi.mocked(writeFile).mockResolvedValue({ lastModifiedMs: 500 });
-      const workspaceId = useWorkspaceStore.getState().addWorkspace("/tmp/vault");
-      useWorkspaceStore.setState((state) => ({
-        workspaces: state.workspaces.map((workspace) =>
-          workspace.id === workspaceId
-            ? {
-                ...workspace,
-                activeFilePath: "deleted.md",
-                openFilePaths: ["deleted.md"],
-                files: [],
-                fileContents: {
-                  "deleted.md": { content: "D", lastModifiedMs: 2, dirty: true, conflict: false, pendingChanges: [] },
-                },
-              }
-            : workspace,
-        ),
-      }));
-
-      await useWorkspaceStore.getState().saveActiveFile({ implicit: true });
-      expect(writeFile).not.toHaveBeenCalled();
-
-      await useWorkspaceStore.getState().saveActiveFile();
-      expect(writeFile).toHaveBeenCalledTimes(1);
-    });
-
-    it("ensureActiveBuffer loads the active file's buffer when it is missing", async () => {
-      vi.mocked(readFile).mockResolvedValue({ content: "# Recovered", lastModifiedMs: 7 });
-      const workspaceId = useWorkspaceStore.getState().addWorkspace("/tmp/vault");
-      // The post-close/delete state: a tab is active but its buffer was never
-      // read — the bug stranded the editor on "Loading file…" right here.
-      useWorkspaceStore.setState((state) => ({
-        workspaces: state.workspaces.map((workspace) =>
-          workspace.id === workspaceId
-            ? { ...workspace, activeFilePath: "b.md", openFilePaths: ["b.md"], fileContents: {} }
-            : workspace,
-        ),
-      }));
-
-      await useWorkspaceStore.getState().ensureActiveBuffer();
-
-      expect(readFile).toHaveBeenCalledWith(workspaceId, "b.md");
-      expect(useWorkspaceStore.getState().activeWorkspace()?.fileContents["b.md"]?.content).toBe(
-        "# Recovered",
-      );
-    });
-
-    it("ensureActiveBuffer does not re-read an already-loaded file", async () => {
-      vi.mocked(readFile).mockResolvedValue({ content: "x", lastModifiedMs: 1 });
-      useWorkspaceStore.getState().addWorkspace("/tmp/vault");
-      await useWorkspaceStore.getState().selectFile("a.md");
-
-      await useWorkspaceStore.getState().ensureActiveBuffer();
-
-      expect(readFile).toHaveBeenCalledTimes(1);
-    });
-
-    it("saveActiveFile guards on the buffer's mtime and marks it saved on success", async () => {
-      vi.mocked(readFile).mockResolvedValue({ content: "old", lastModifiedMs: 100 });
-      vi.mocked(writeFile).mockResolvedValue({ lastModifiedMs: 200 });
-      const workspaceId = useWorkspaceStore.getState().addWorkspace("/tmp/vault");
-      await useWorkspaceStore.getState().selectFile("a.md");
-      useWorkspaceStore.getState().updateActiveContent("new content");
-
-      await useWorkspaceStore.getState().saveActiveFile();
-
-      // The pre-edit mtime is sent as the conflict guard (don't clobber newer disk state).
-      expect(writeFile).toHaveBeenCalledWith(
-        workspaceId,
-        "a.md",
-        "new content",
-        100,
-        expect.anything(),
-      );
-      const buffer = useWorkspaceStore.getState().activeWorkspace()?.fileContents["a.md"];
-      expect(buffer?.dirty).toBe(false);
-      expect(buffer?.lastModifiedMs).toBe(200);
-      expect(useToastStore.getState().toasts).toHaveLength(0);
-    });
-
-    it("saveAllDirtyBuffers writes every dirty buffer and skips clean/conflicted ones", async () => {
-      vi.mocked(writeFile).mockResolvedValue({ lastModifiedMs: 500 });
-      const workspaceId = useWorkspaceStore.getState().addWorkspace("/tmp/vault");
-      useWorkspaceStore.setState((state) => ({
-        workspaces: state.workspaces.map((workspace) =>
-          workspace.id === workspaceId
-            ? {
-                ...workspace,
-                activeFilePath: "a.md",
-                openFilePaths: ["a.md", "b.md", "c.md", "d.md"],
-                files: ["a.md", "b.md", "c.md", "d.md"].map((relativePath) => ({
-                  lastModifiedMs: 1,
-                  relativePath,
-                  sizeBytes: 1,
-                })),
-                fileContents: {
-                  // active dirty + background dirty → both written; clean +
-                  // conflicted → skipped (a conflicted write would clobber disk).
-                  "a.md": { content: "A", lastModifiedMs: 1, dirty: true, conflict: false, pendingChanges: [] },
-                  "b.md": { content: "B", lastModifiedMs: 2, dirty: true, conflict: false, pendingChanges: [] },
-                  "c.md": { content: "C", lastModifiedMs: 3, dirty: false, conflict: false, pendingChanges: [] },
-                  "d.md": { content: "D", lastModifiedMs: 4, dirty: true, conflict: true, pendingChanges: [] },
-                },
-              }
-            : workspace,
-        ),
-      }));
-
-      await useWorkspaceStore.getState().saveAllDirtyBuffers();
-
-      expect(writeFile).toHaveBeenCalledTimes(2);
-      expect(writeFile).toHaveBeenCalledWith(workspaceId, "a.md", "A", 1, []);
-      expect(writeFile).toHaveBeenCalledWith(workspaceId, "b.md", "B", 2, []);
-      const ws = useWorkspaceStore.getState().activeWorkspace();
-      expect(ws?.fileContents["a.md"].dirty).toBe(false);
-      expect(ws?.fileContents["b.md"].dirty).toBe(false);
-    });
-
-    it("handleFsEvent ignores its own autosave echo (disk byte-identical to the buffer)", async () => {
-      vi.mocked(readFile).mockResolvedValueOnce({ content: "# Hello", lastModifiedMs: 100 });
-      const workspaceId = useWorkspaceStore.getState().addWorkspace("/tmp/vault");
-      await useWorkspaceStore.getState().selectFile("a.md");
-      // Watcher fires with a newer mtime (our own save, before the buffer mtime
-      // caught up) but the disk content is unchanged → no reload.
-      vi.mocked(readFile).mockResolvedValueOnce({ content: "# Hello", lastModifiedMs: 200 });
-      await useWorkspaceStore.getState().handleFsEvent(workspaceId, {
-        kind: "modified",
-        relativePath: "a.md",
-        lastModifiedMs: 200,
-      });
-      const buffer = useWorkspaceStore.getState().activeWorkspace()?.fileContents["a.md"];
-      expect(buffer?.content).toBe("# Hello");
-      expect(buffer).toMatchObject({ dirty: false, conflict: false, lastModifiedMs: 200 });
-    });
-
-    it("handleFsEvent reloads when the disk content genuinely differs", async () => {
-      vi.mocked(readFile).mockResolvedValueOnce({ content: "# Hello", lastModifiedMs: 100 });
-      const workspaceId = useWorkspaceStore.getState().addWorkspace("/tmp/vault");
-      await useWorkspaceStore.getState().selectFile("a.md");
-      vi.mocked(readFile).mockResolvedValueOnce({ content: "# External", lastModifiedMs: 200 });
-      await useWorkspaceStore.getState().handleFsEvent(workspaceId, {
-        kind: "modified",
-        relativePath: "a.md",
-        lastModifiedMs: 200,
-      });
-      const buffer = useWorkspaceStore.getState().activeWorkspace()?.fileContents["a.md"];
-      expect(buffer?.content).toBe("# External");
-      expect(buffer?.lastModifiedMs).toBe(200);
-    });
-
-    it("saveActiveFile refuses to clobber a file changed on disk, keeping local edits", async () => {
-      vi.mocked(readFile).mockResolvedValue({ content: "old", lastModifiedMs: 100 });
-      vi.mocked(writeFile).mockRejectedValue(new FileConflictError(200));
-      useWorkspaceStore.getState().addWorkspace("/tmp/vault");
-      await useWorkspaceStore.getState().selectFile("a.md");
-      useWorkspaceStore.getState().updateActiveContent("local edits");
-
-      await useWorkspaceStore.getState().saveActiveFile();
-
-      const buffer = useWorkspaceStore.getState().activeWorkspace()?.fileContents["a.md"];
-      expect(buffer?.conflict).toBe(true);
-      expect(buffer?.content).toBe("local edits");
-      expect(useToastStore.getState().toasts.slice(-1)[0]?.message).toContain("changed on disk");
-    });
-
-    it("deleteActiveFile flushes unsaved edits to disk before deleting, so trash is recoverable", async () => {
-      vi.mocked(readFile).mockResolvedValue({ content: "old", lastModifiedMs: 100 });
-      vi.mocked(writeFile).mockResolvedValue({ lastModifiedMs: 200 });
-      vi.mocked(deleteFile).mockResolvedValue(undefined);
-      const workspaceId = useWorkspaceStore.getState().addWorkspace("/tmp/vault");
-      await useWorkspaceStore.getState().selectFile("a.md");
-      useWorkspaceStore.getState().updateActiveContent("unsaved edits");
-
-      await useWorkspaceStore.getState().deleteActiveFile();
-
-      // The dirty buffer is written first (so the trashed copy holds the edits) ...
-      expect(writeFile).toHaveBeenCalledWith(
-        workspaceId,
-        "a.md",
-        "unsaved edits",
-        100,
-        expect.anything(),
-      );
-      // ... then the file is deleted, and its tab is gone.
-      expect(deleteFile).toHaveBeenCalledWith(workspaceId, "a.md");
-      expect(useWorkspaceStore.getState().activeWorkspace()?.openFilePaths).not.toContain("a.md");
-    });
-
-    it("deleteActiveFile does not re-write a clean file before deleting", async () => {
-      vi.mocked(readFile).mockResolvedValue({ content: "clean", lastModifiedMs: 100 });
-      vi.mocked(deleteFile).mockResolvedValue(undefined);
-      const workspaceId = useWorkspaceStore.getState().addWorkspace("/tmp/vault");
-      await useWorkspaceStore.getState().selectFile("a.md");
-
-      await useWorkspaceStore.getState().deleteActiveFile();
-
-      expect(writeFile).not.toHaveBeenCalled();
-      expect(deleteFile).toHaveBeenCalledWith(workspaceId, "a.md");
-    });
-
-    it("switching tabs leaves the chat context where the user pinned it", async () => {
-      vi.mocked(readFile).mockResolvedValue({ content: "x", lastModifiedMs: 1 });
-      useWorkspaceStore.getState().addWorkspace("/tmp/vault");
-      await useWorkspaceStore.getState().selectFile("a.md");
-      useWorkspaceStore.getState().addChatFileContext({ label: "a.md", path: "a.md" });
-
-      await useWorkspaceStore.getState().selectFile("b.md");
-
-      const ws = useWorkspaceStore.getState().activeWorkspace();
-      expect(ws?.activeFilePath).toBe("b.md");
-      expect(ws?.chatThread.contextItems.map((item) => item.path)).toEqual(["a.md"]);
-    });
-
-    it("a new chat defaults its context to the active file", async () => {
-      vi.mocked(readFile).mockResolvedValue({ content: "x", lastModifiedMs: 1 });
-      useWorkspaceStore.getState().addWorkspace("/tmp/vault");
-      await useWorkspaceStore.getState().selectFile("a.md");
-      useWorkspaceStore.getState().addChatFileContext({ label: "a.md", path: "a.md" });
-      await useWorkspaceStore.getState().selectFile("b.md");
-
-      await useWorkspaceStore.getState().newChat();
-
-      const ctx = useWorkspaceStore.getState().activeWorkspace()?.chatThread.contextItems;
-      expect(ctx?.map((item) => item.path)).toEqual(["b.md"]);
-    });
-
-    it("deleting a file removes only its context item, keeping the rest", async () => {
-      vi.mocked(readFile).mockResolvedValue({ content: "x", lastModifiedMs: 1 });
-      vi.mocked(deleteFile).mockResolvedValue(undefined);
-      useWorkspaceStore.getState().addWorkspace("/tmp/vault");
-      await useWorkspaceStore.getState().selectFile("a.md");
-      await useWorkspaceStore.getState().selectFile("b.md");
-      useWorkspaceStore.getState().addChatFileContext({ label: "a.md", path: "a.md" });
-      useWorkspaceStore.getState().addChatFileContext({ label: "b.md", path: "b.md" });
-
-      await useWorkspaceStore.getState().deleteActiveFile(); // active is b.md
-
-      const ctx = useWorkspaceStore.getState().activeWorkspace()?.chatThread.contextItems;
-      expect(ctx?.map((item) => item.path)).toEqual(["a.md"]);
-    });
-
-    it("renaming a context file re-points its context item to the new path", async () => {
-      vi.mocked(readFile).mockResolvedValue({ content: "x", lastModifiedMs: 1 });
-      useWorkspaceStore.getState().addWorkspace("/tmp/vault");
-      await useWorkspaceStore.getState().selectFile("a.md");
-      useWorkspaceStore.getState().addChatFileContext({ label: "a.md", path: "a.md" });
-
-      await useWorkspaceStore.getState().renameActiveFile("c.md");
-
-      const ctx = useWorkspaceStore.getState().activeWorkspace()?.chatThread.contextItems;
-      expect(ctx?.map((item) => item.path)).toEqual(["c.md"]);
-    });
-
-    it("moving a file = renaming it into another folder, carrying its open tab", async () => {
-      vi.mocked(readFile).mockResolvedValue({ content: "x", lastModifiedMs: 1 });
-      useWorkspaceStore.getState().addWorkspace("/tmp/vault");
-      await useWorkspaceStore.getState().selectFile("a.md");
-
-      await useWorkspaceStore.getState().renameActiveFile("Archive/a.md");
-
-      const ws = useWorkspaceStore.getState().activeWorkspace();
-      expect(ws?.activeFilePath).toBe("Archive/a.md");
-      expect(ws?.openFilePaths).toContain("Archive/a.md");
-      expect(ws?.openFilePaths).not.toContain("a.md");
-    });
-  });
-
   describe("workspace switch persistence", () => {
-    it("persists the active workspace on the backend so the next launch restores it", () => {
+    it("persists the active workspace on the backend so the next launch restores it", async () => {
       const first = useWorkspaceStore.getState().addWorkspace("/tmp/first");
       const second = useWorkspaceStore.getState().addWorkspace("/tmp/second");
       // addWorkspace activates the most-recently-added one.
@@ -930,7 +583,7 @@ describe("workspace store", () => {
       // workspace_switch is the only backend command that writes
       // active_workspace_id; mark_opened would only bump last_opened_at and the
       // wrong workspace would be restored on the next boot.
-      expect(switchWorkspaceIpc).toHaveBeenCalledWith(first);
+      await vi.waitFor(() => expect(switchWorkspaceIpc).toHaveBeenCalledWith(first));
     });
 
     it("ignores a switch to an unknown workspace", () => {
@@ -1234,14 +887,6 @@ describe("index rebuild coalescing", () => {
     await useWorkspaceStore.getState().rebuildWorkspaceIndex(WS);
     expect(rebuildWorkspaceIndexIpc).toHaveBeenCalledTimes(1);
     expect(useIndexStore.getState().byWorkspace[WS]?.state).toBe("ready");
-  });
-
-  it("the backend's already-in-progress decline keeps the indexing state, not failed", async () => {
-    vi.mocked(rebuildWorkspaceIndexIpc).mockRejectedValueOnce(
-      new Error("workspace index build already in progress"),
-    );
-    await useWorkspaceStore.getState().rebuildWorkspaceIndex(WS);
-    expect(useIndexStore.getState().byWorkspace[WS]?.state).toBe("indexing");
   });
 
   it("a real failure still surfaces as failed", async () => {

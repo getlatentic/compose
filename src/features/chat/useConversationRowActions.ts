@@ -5,11 +5,11 @@ import { reportExportResult } from "../../lib/export/documentExport";
 import { exportMarkdownFile } from "../../lib/export/markdownExport";
 import { showToast } from "../toast/toastStore";
 import { conversationToMarkdown } from "../../lib/export/conversationMarkdown";
-import { loadConversation } from "../../lib/ipc/conversationsClient";
-import type { ConversationSummary } from "../../lib/ipc/conversationsClient";
+import { readConversation } from "../../lib/ipc/conversationsClient";
 import { useTextPrompt } from "../dialogs/TextPromptProvider";
 import { useConfirm } from "../dialogs/ConfirmProvider";
 import type { ConversationActions } from "./ConversationActionsMenu";
+import type { ListedChat } from "./conversationView";
 
 /**
  * Builds the per-conversation {@link ConversationActions} (rename / duplicate /
@@ -23,9 +23,8 @@ import type { ConversationActions } from "./ConversationActionsMenu";
  * never switches which one is open.
  */
 export function useConversationRowActions(): (
-  conversation: ConversationSummary,
+  chat: ListedChat,
 ) => ConversationActions {
-  const activeWorkspaceId = useWorkspaceStore((state) => state.activeWorkspaceId);
   const renameConversation = useWorkspaceStore((state) => state.renameConversation);
   const duplicateConversation = useWorkspaceStore((state) => state.duplicateConversation);
   const archiveConversation = useWorkspaceStore((state) => state.archiveConversation);
@@ -34,7 +33,7 @@ export function useConversationRowActions(): (
   const confirm = useConfirm();
 
   return useCallback(
-    (conversation: ConversationSummary): ConversationActions => ({
+    ({ conversation, workspaceId }: ListedChat): ConversationActions => ({
       onRename: () => {
         void (async () => {
           const next = await promptText({
@@ -43,16 +42,13 @@ export function useConversationRowActions(): (
             submitLabel: "Rename",
           });
           if (next) {
-            void renameConversation(conversation.conversationId, next);
+            void renameConversation(conversation.conversationId, next, workspaceId);
           }
         })();
       },
-      onDuplicate: () => void duplicateConversation(conversation.conversationId),
+      onDuplicate: () => void duplicateConversation(conversation.conversationId, workspaceId),
       onExport: () => {
         void (async () => {
-          if (!activeWorkspaceId) {
-            return;
-          }
           const confirmed = await confirm({
             title: "Export conversation",
             message: `Export “${conversation.title}” as a Markdown file?`,
@@ -61,8 +57,8 @@ export function useConversationRowActions(): (
           if (!confirmed) {
             return;
           }
-          const snapshot = await loadConversation(
-            activeWorkspaceId,
+          const snapshot = await readConversation(
+            workspaceId,
             conversation.conversationId,
           ).catch(() => null);
           if (!snapshot) {
@@ -78,11 +74,10 @@ export function useConversationRowActions(): (
         })();
       },
       onArchive: () =>
-        void archiveConversation(conversation.conversationId, !conversation.archived),
-      onDelete: () => deleteConversation(conversation.conversationId),
+        void archiveConversation(conversation.conversationId, !conversation.archived, workspaceId),
+      onDelete: () => void deleteConversation(conversation.conversationId, workspaceId),
     }),
     [
-      activeWorkspaceId,
       archiveConversation,
       confirm,
       deleteConversation,

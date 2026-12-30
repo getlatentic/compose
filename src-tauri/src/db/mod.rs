@@ -1,4 +1,4 @@
-use rusqlite::{params, types::Type, Connection, OptionalExtension, Transaction, TransactionBehavior};
+use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -34,6 +34,7 @@ pub use workspace_index::SourceRange;
 mod app_settings;
 pub mod clipboard_history;
 pub mod quick_notes;
+pub mod comments;
 pub mod conversations;
 pub use conversations::{ConversationMessageRecord, ConversationSnapshot, ConversationSummary};
 
@@ -58,6 +59,8 @@ pub use trash::TrashEntry;
 // the app, and the notes each workspace changed last.
 mod document_changes;
 mod folder_move;
+mod vault_move;
+pub(crate) mod pending_move;
 pub use document_changes::DocumentChange;
 use document_changes::DocumentObserver;
 mod recent;
@@ -79,23 +82,6 @@ pub struct CommentAnchor {
     pub resolution: String,
     pub selected_text: String,
     pub suffix: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct DocumentTextChange {
-    pub range: SourceRange,
-    pub text: String,
-}
-
-/// One document edit handed to [`MetadataStore::record_document_transaction`]:
-/// the text before and after the edit, plus the change-list that transforms one
-/// into the other. The three always travel together, so they are bundled rather
-/// than passed as separate arguments.
-pub struct DocumentEdit<'a> {
-    pub base_text: &'a str,
-    pub resulting_text: &'a str,
-    pub changes: Vec<DocumentTextChange>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -357,7 +343,7 @@ impl MetadataStore {
         for entry in entries {
             validate_relative_metadata_path(&entry.relative_path)?;
             seen_paths.push(entry.relative_path.clone());
-            upsert_document(&transaction, &entry, None, None, now)
+            upsert_document(&transaction, &entry, None, now)
                 .map_err(|error| format!("could not upsert document metadata: {error}"))?;
         }
         seen_paths.extend(retained_paths.iter().cloned());
@@ -393,7 +379,7 @@ impl MetadataStore {
         let transaction = connection
             .transaction()
             .map_err(|error| format!("could not start document write transaction: {error}"))?;
-        upsert_document(&transaction, &entry, Some(content.as_bytes()), None, now)
+        upsert_document(&transaction, &entry, Some(content.as_bytes()), now)
             .map_err(|error| format!("could not record document write: {error}"))?;
         transaction
             .commit()
@@ -402,78 +388,8 @@ impl MetadataStore {
         Ok(())
     }
 
-    pub fn record_document_transaction(
-        &self,
-        vault_id: &str,
-        relative_path: &str,
-        edit: DocumentEdit<'_>,
-        last_seen_mtime: i64,
-        last_seen_size: u64,
-    ) -> Result<(), String> {
-        if edit.changes.is_empty() {
-            return self.record_document_written(
-                vault_id,
-                relative_path,
-                edit.resulting_text,
-                last_seen_mtime,
-                last_seen_size,
-            );
-        }
-
-        validate_storage_id(vault_id, "vault id")?;
-        validate_relative_metadata_path(relative_path)?;
-        let (_computed_text, inverse_changes) =
-            inverse_changes_for_transaction(edit.base_text, edit.resulting_text, &edit.changes)?;
-        let now = now_ms();
-        let transaction_id = Uuid::new_v4().to_string();
-        let entry = DocumentInventoryEntry {
-            content_hash: content_hash(edit.resulting_text),
-            last_seen_mtime,
-            last_seen_size,
-            relative_path: relative_path.to_owned(),
-            title: title_from_content_or_path(edit.resulting_text, relative_path),
-        };
-        let mut connection = self.vault_connection(vault_id)?;
-        let transaction = connection
-            .transaction()
-            .map_err(|error| format!("could not start document transaction write: {error}"))?;
-        let (doc_id, resulting_revision_id) = upsert_document(
-            &transaction,
-            &entry,
-            Some(edit.resulting_text.as_bytes()),
-            Some(&transaction_id),
-            now,
-        )
-        .map_err(|error| format!("could not record document transaction revision: {error}"))?;
-        let base_revision_id = parent_revision_for(&transaction, &resulting_revision_id)
-            .map_err(|error| format!("could not resolve base revision: {error}"))?;
-        let changes_json = serde_json::to_string(&edit.changes)
-            .map_err(|error| format!("could not encode transaction changes: {error}"))?;
-        let inverse_changes_json = serde_json::to_string(&inverse_changes)
-            .map_err(|error| format!("could not encode inverse transaction changes: {error}"))?;
-        transaction
-            .execute(
-                "insert into transactions
-                 (transaction_id, doc_id, origin, base_revision_id, resulting_revision_id, changes_json, inverse_changes_json, created_at)
-                 values (?1, ?2, 'local_edit', ?3, ?4, ?5, ?6, ?7)",
-                params![
-                    transaction_id,
-                    doc_id,
-                    base_revision_id,
-                    resulting_revision_id,
-                    changes_json,
-                    inverse_changes_json,
-                    now,
-                ],
-            )
-            .map_err(|error| format!("could not insert document transaction: {error}"))?;
-        transaction
-            .commit()
-            .map_err(|error| format!("could not commit document transaction metadata: {error}"))?;
-        self.notify_documents(vault_id, &DocumentChange::Written(relative_path.to_owned()));
-        Ok(())
-    }
-
+    /// A file with nothing recorded of it, such as one too large to index, has
+    /// nothing to rename.
     pub fn rename_document(
         &self,
         vault_id: &str,
@@ -488,19 +404,20 @@ impl MetadataStore {
         let transaction = connection
             .transaction()
             .map_err(|error| format!("could not start document rename transaction: {error}"))?;
-        let doc_id = document_id_for_path(&transaction, from_relative)
-            .map_err(|error| format!("could not find document metadata: {error}"))?
-            .ok_or_else(|| format!("{from_relative} is not registered in document metadata"))?;
-        transaction
-            .execute(
-                "update documents
-                 set current_path = ?1, updated_at = ?2, deleted_at = null
-                 where doc_id = ?3",
-                params![to_relative, now, doc_id],
-            )
-            .map_err(|error| format!("could not rename document metadata: {error}"))?;
-        upsert_document_path_history(&transaction, &doc_id, to_relative, now)
-            .map_err(|error| format!("could not record document path history: {error}"))?;
+        let recorded = document_id_for_path(&transaction, from_relative)
+            .map_err(|error| format!("could not find document metadata: {error}"))?;
+        if let Some(doc_id) = recorded {
+            transaction
+                .execute(
+                    "update documents
+                     set current_path = ?1, updated_at = ?2, deleted_at = null
+                     where doc_id = ?3",
+                    params![to_relative, now, doc_id],
+                )
+                .map_err(|error| format!("could not rename document metadata: {error}"))?;
+            upsert_document_path_history(&transaction, &doc_id, to_relative, now)
+                .map_err(|error| format!("could not record document path history: {error}"))?;
+        }
         transaction
             .commit()
             .map_err(|error| format!("could not commit document rename metadata: {error}"))?;
@@ -525,128 +442,6 @@ impl MetadataStore {
             )
             .map_err(|error| format!("could not mark document deleted: {error}"))?;
         self.notify_documents(vault_id, &DocumentChange::Deleted(relative_path.to_owned()));
-        Ok(())
-    }
-
-    pub fn load_comments(&self, workspace_id: &str) -> Result<Vec<WorkspaceCommentThread>, String> {
-        validate_storage_id(workspace_id, "workspace id")?;
-        let connection = self.vault_connection(workspace_id)?;
-        let mut statement = connection
-            .prepare(
-                "select
-                   ct.thread_id,
-                   d.current_path,
-                   coalesce(cm.body, ''),
-                   ct.status,
-                   ct.anchor_json,
-                   ct.created_at,
-                   ct.updated_at
-                 from comment_threads ct
-                 join documents d on d.doc_id = ct.doc_id
-                 left join comment_messages cm
-                   on cm.thread_id = ct.thread_id and cm.author_kind = 'local_user'
-                 where d.deleted_at is null
-                 order by ct.created_at asc, ct.thread_id asc",
-            )
-            .map_err(|error| format!("could not prepare comments query: {error}"))?;
-        let rows = statement
-            .query_map([], |row| {
-                let anchor_json: String = row.get(4)?;
-                let anchor =
-                    serde_json::from_str::<CommentAnchor>(&anchor_json).map_err(|error| {
-                        rusqlite::Error::FromSqlConversionFailure(4, Type::Text, Box::new(error))
-                    })?;
-                Ok(WorkspaceCommentThread {
-                    id: row.get(0)?,
-                    file_path: row.get(1)?,
-                    body: row.get(2)?,
-                    status: row.get(3)?,
-                    anchor,
-                    created_at: row.get(5)?,
-                    updated_at: row.get(6)?,
-                })
-            })
-            .map_err(|error| format!("could not load comments: {error}"))?;
-
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(|error| format!("could not decode comments: {error}"))
-    }
-
-    pub fn save_comments(
-        &self,
-        workspace_id: &str,
-        comments: Vec<WorkspaceCommentThread>,
-    ) -> Result<(), String> {
-        validate_storage_id(workspace_id, "workspace id")?;
-        let mut connection = self.vault_connection(workspace_id)?;
-        let transaction = connection
-            .transaction()
-            .map_err(|error| format!("could not start metadata transaction: {error}"))?;
-
-        transaction
-            .execute(
-                "delete from comment_messages
-                 where thread_id in (
-                   select thread_id from comment_threads
-                   where doc_id in (select doc_id from documents)
-                 )",
-                [],
-            )
-            .map_err(|error| format!("could not replace comment messages: {error}"))?;
-        transaction
-            .execute(
-                "delete from comment_threads
-                 where doc_id in (select doc_id from documents)",
-                [],
-            )
-            .map_err(|error| format!("could not replace comment threads: {error}"))?;
-
-        for comment in comments {
-            validate_comment(&comment)?;
-            let doc_id = document_id_for_path(&transaction, &comment.file_path)
-                .map_err(|error| format!("could not resolve comment document: {error}"))?
-                .ok_or_else(|| {
-                    format!(
-                        "{} is not registered in document metadata; scan the workspace before saving comments",
-                        comment.file_path
-                    )
-                })?;
-            let anchor_json = serde_json::to_string(&comment.anchor)
-                .map_err(|error| format!("could not encode comment anchor: {error}"))?;
-            transaction
-                .execute(
-                    "insert into comment_threads
-                     (thread_id, doc_id, status, anchor_json, selected_text, created_at, updated_at, resolved_at)
-                     values (?1, ?2, ?3, ?4, ?5, ?6, ?7, null)",
-                    params![
-                        comment.id,
-                        doc_id,
-                        comment.status,
-                        anchor_json,
-                        comment.anchor.selected_text,
-                        comment.created_at,
-                        comment.updated_at,
-                    ],
-                )
-                .map_err(|error| format!("could not save comment thread: {error}"))?;
-            transaction
-                .execute(
-                    "insert into comment_messages
-                     (message_id, thread_id, author_kind, body, created_at)
-                     values (?1, ?2, 'local_user', ?3, ?4)",
-                    params![
-                        format!("{}:local-user", comment.id),
-                        comment.id,
-                        comment.body,
-                        comment.created_at,
-                    ],
-                )
-                .map_err(|error| format!("could not save comment message: {error}"))?;
-        }
-
-        transaction
-            .commit()
-            .map_err(|error| format!("could not commit comments: {error}"))?;
         Ok(())
     }
 
@@ -1104,23 +899,6 @@ impl MetadataStore {
 }
 
 #[tauri::command(async)]
-pub fn metadata_load_comments(
-    workspace_id: String,
-    store: State<'_, MetadataStore>,
-) -> Result<Vec<WorkspaceCommentThread>, String> {
-    store.load_comments(&workspace_id)
-}
-
-#[tauri::command(async)]
-pub fn metadata_save_comments(
-    workspace_id: String,
-    comments: Vec<WorkspaceCommentThread>,
-    store: State<'_, MetadataStore>,
-) -> Result<(), String> {
-    store.save_comments(&workspace_id, comments)
-}
-
-#[tauri::command(async)]
 pub fn metadata_record_llm_thread(
     request: LlmThreadRecordRequest,
     store: State<'_, MetadataStore>,
@@ -1176,58 +954,6 @@ pub fn content_hash_file(path: &std::path::Path) -> std::io::Result<String> {
         let _ = write!(&mut hash, "{byte:02x}");
     }
     Ok(hash)
-}
-
-pub fn validate_document_transaction(
-    base_text: &str,
-    resulting_text: &str,
-    changes: &[DocumentTextChange],
-) -> Result<(), String> {
-    inverse_changes_for_transaction(base_text, resulting_text, changes).map(|_| ())
-}
-
-fn inverse_changes_for_transaction(
-    base_text: &str,
-    resulting_text: &str,
-    changes: &[DocumentTextChange],
-) -> Result<(String, Vec<DocumentTextChange>), String> {
-    let mut current = base_text.to_owned();
-    let mut inverse_changes = Vec::with_capacity(changes.len());
-
-    for change in changes {
-        let (start, end) = byte_range_to_indices(&current, &change.range)?;
-        let deleted_text = current[start..end].to_owned();
-        current.replace_range(start..end, &change.text);
-        inverse_changes.push(DocumentTextChange {
-            range: SourceRange {
-                start: change.range.start,
-                end: change.range.start + change.text.len() as i64,
-            },
-            text: deleted_text,
-        });
-    }
-
-    if current != resulting_text {
-        return Err("document transaction changes do not produce the saved content".to_owned());
-    }
-
-    inverse_changes.reverse();
-    Ok((current, inverse_changes))
-}
-
-fn byte_range_to_indices(text: &str, range: &SourceRange) -> Result<(usize, usize), String> {
-    if range.start < 0 || range.end < 0 || range.start > range.end {
-        return Err("document change range is invalid".to_owned());
-    }
-    let start = usize::try_from(range.start).map_err(|_| "range start is invalid".to_owned())?;
-    let end = usize::try_from(range.end).map_err(|_| "range end is invalid".to_owned())?;
-    if end > text.len() {
-        return Err("document change range exceeds source length".to_owned());
-    }
-    if !text.is_char_boundary(start) || !text.is_char_boundary(end) {
-        return Err("document change range must align to UTF-8 boundaries".to_owned());
-    }
-    Ok((start, end))
 }
 
 /// Open a SQLite connection tuned for Compose's concurrent access. `busy_timeout`
@@ -1533,7 +1259,6 @@ fn upsert_document(
     transaction: &Transaction<'_>,
     entry: &DocumentInventoryEntry,
     snapshot_text: Option<&[u8]>,
-    transaction_id: Option<&str>,
     now: i64,
 ) -> rusqlite::Result<(String, String)> {
     let existing = transaction
@@ -1596,7 +1321,6 @@ fn upsert_document(
         &doc_id,
         &entry.content_hash,
         snapshot_text,
-        transaction_id,
         now,
     )?;
     Ok((doc_id, revision_id))
@@ -1624,7 +1348,6 @@ fn record_revision_if_needed(
     doc_id: &str,
     content_hash: &str,
     snapshot_text: Option<&[u8]>,
-    transaction_id: Option<&str>,
     now: i64,
 ) -> rusqlite::Result<String> {
     let latest = transaction
@@ -1665,14 +1388,13 @@ fn record_revision_if_needed(
     let parent_revision_id = latest.map(|(id, _)| id);
     transaction.execute(
         "insert into document_revisions
-         (revision_id, doc_id, parent_revision_id, content_hash, transaction_id, created_at)
-         values (?1, ?2, ?3, ?4, ?5, ?6)",
+         (revision_id, doc_id, parent_revision_id, content_hash, created_at)
+         values (?1, ?2, ?3, ?4, ?5)",
         params![
             revision_id,
             doc_id,
             parent_revision_id,
             content_hash,
-            transaction_id,
             now,
         ],
     )?;
@@ -1689,22 +1411,6 @@ fn record_revision_if_needed(
     }
 
     Ok(revision_id)
-}
-
-fn parent_revision_for(
-    transaction: &Transaction<'_>,
-    revision_id: &str,
-) -> rusqlite::Result<Option<String>> {
-    transaction
-        .query_row(
-            "select parent_revision_id
-             from document_revisions
-             where revision_id = ?1",
-            params![revision_id],
-            |row| row.get(0),
-        )
-        .optional()
-        .map(Option::flatten)
 }
 
 fn latest_revision_id_for_doc(
@@ -2022,18 +1728,6 @@ fn validate_llm_message_role(role: &str) -> Result<(), String> {
         "assistant" | "system" | "tool" | "user" => Ok(()),
         _ => Err("LLM message role is invalid".to_owned()),
     }
-}
-
-fn validate_comment(comment: &WorkspaceCommentThread) -> Result<(), String> {
-    if comment.id.trim().is_empty() {
-        return Err("comment id cannot be blank".to_owned());
-    }
-    validate_relative_metadata_path(&comment.file_path)?;
-    if comment.status != "open" && comment.status != "resolved" {
-        return Err("comment status is invalid".to_owned());
-    }
-    validate_source_range(&comment.anchor.range, "comment anchor")?;
-    Ok(())
 }
 
 fn validate_search_index_records(records: &SearchIndexRecords) -> Result<(), String> {
@@ -2407,67 +2101,6 @@ mod tests {
     }
 
     #[test]
-    fn records_document_transaction_with_inverse_changes() {
-        let (_dir, store, vault_id) = synced_store();
-        store
-            .record_document_transaction(
-                vault_id,
-                "notes/a.md",
-                DocumentEdit {
-                    base_text: "# A\n\nText",
-                    resulting_text: "# A!\n\nText",
-                    changes: vec![DocumentTextChange {
-                        range: SourceRange { start: 3, end: 3 },
-                        text: "!".to_owned(),
-                    }],
-                },
-                20,
-                10,
-            )
-            .expect("record transaction");
-
-        let (changes_json, inverse_json) =
-            transaction_json_for_test(&store, vault_id, "notes/a.md");
-        assert_eq!(
-            serde_json::from_str::<Vec<DocumentTextChange>>(&changes_json).expect("changes"),
-            vec![DocumentTextChange {
-                range: SourceRange { start: 3, end: 3 },
-                text: "!".to_owned(),
-            }]
-        );
-        assert_eq!(
-            serde_json::from_str::<Vec<DocumentTextChange>>(&inverse_json).expect("inverse"),
-            vec![DocumentTextChange {
-                range: SourceRange { start: 3, end: 4 },
-                text: "".to_owned(),
-            }]
-        );
-    }
-
-    #[test]
-    fn rejects_transaction_when_changes_do_not_match_saved_text() {
-        let (_dir, store, vault_id) = synced_store();
-        let error = store
-            .record_document_transaction(
-                vault_id,
-                "notes/a.md",
-                DocumentEdit {
-                    base_text: "# A\n\nText",
-                    resulting_text: "# Different",
-                    changes: vec![DocumentTextChange {
-                        range: SourceRange { start: 3, end: 3 },
-                        text: "!".to_owned(),
-                    }],
-                },
-                20,
-                10,
-            )
-            .expect_err("mismatched transaction must fail");
-
-        assert!(error.contains("do not produce the saved content"));
-    }
-
-    #[test]
     fn records_llm_thread_with_auditable_comment_context_snapshot() {
         let (_dir, store, vault_id) = synced_store();
         let request = LlmThreadRecordRequest {
@@ -2814,26 +2447,6 @@ mod tests {
             .expect("query")
             .collect::<Result<Vec<_>, _>>()
             .expect("paths")
-    }
-
-    fn transaction_json_for_test(
-        store: &MetadataStore,
-        vault_id: &str,
-        relative_path: &str,
-    ) -> (String, String) {
-        let connection = store.vault_connection(vault_id).expect("connection");
-        connection
-            .query_row(
-                "select t.changes_json, t.inverse_changes_json
-                 from transactions t
-                 join documents d on d.doc_id = t.doc_id
-                 where d.current_path = ?1
-                 order by t.created_at desc
-                 limit 1",
-                params![relative_path],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .expect("transaction")
     }
 
     struct LlmSnapshotForTest {

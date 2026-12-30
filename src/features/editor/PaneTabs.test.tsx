@@ -9,7 +9,6 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
-import type { WorkspaceFileEntry } from "../file-tree/fileTreeTypes";
 import { PaneTabs, type EditorTab } from "./PaneTabs";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -18,9 +17,8 @@ let container: HTMLDivElement;
 let root: Root;
 let scrollIntoView: Mock<Element["scrollIntoView"]>;
 
-function tab(relativePath: string): EditorTab {
-  const entry: WorkspaceFileEntry = { lastModifiedMs: 0, relativePath, sizeBytes: 0 };
-  return { entry, area: "workspace" };
+function tab(path: string): EditorTab {
+  return { path, folderId: "w" };
 }
 
 const noop = () => {};
@@ -30,7 +28,7 @@ function render(files: EditorTab[], activeFilePath: string): void {
     root.render(
       <PaneTabs
         activeFilePath={activeFilePath}
-        activeArea="workspace"
+        activeFolderId="w"
         files={files}
         onCloseFile={noop}
         onSelectFile={noop}

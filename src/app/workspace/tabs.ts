@@ -1,4 +1,4 @@
-import type { Workspace, WorkspaceFileEntry } from "./types";
+import type { Workspace } from "./types";
 
 /**
  * A workspace's open tabs.
@@ -62,27 +62,6 @@ export function closeWorkspaceFileTab(workspace: Workspace, filePath: string): W
     fileContents: remainingFileContents,
     openFilePaths,
   };
-}
-
-/**
- * The file entries to render as open tabs — one per `openFilePaths`, in order.
- * An open path's real scan entry is used when present; when it's transiently
- * absent from `files` (a partial / racing scan on a large vault) a minimal
- * entry is synthesized from the path so the tab keeps rendering. A tab only
- * closes on a confirmed `removed` fs-event (see applyFsEvent) — never because a
- * scan momentarily omitted its file. The synthesized entry's size/mtime are
- * placeholders; PaneTabs reads only `relativePath`, and the dirty dot reads the
- * buffer, so they're never shown.
- */
-export function resolveOpenTabs(workspace: Workspace): WorkspaceFileEntry[] {
-  return workspace.openFilePaths.map(
-    (filePath) =>
-      workspace.files.find((entry) => entry.relativePath === filePath) ?? {
-        relativePath: filePath,
-        lastModifiedMs: 0,
-        sizeBytes: 0,
-      },
-  );
 }
 
 /**

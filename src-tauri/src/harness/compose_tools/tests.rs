@@ -1,4 +1,5 @@
 use std::fs;
+use std::path::Path;
 
 use serde_json::json;
 
@@ -10,9 +11,12 @@ fn scope(view: Option<&Path>) -> (ToolScope, crate::cli::profile::fixture::Fixtu
     let root = f.workspace.path().canonicalize().unwrap();
     let scope = ToolScope {
         host: ToolHost { profile_dir: f.profile.dir.clone(), main_thread: None },
-        workspace_id: f.profile.locate(&root).unwrap().workspace_id,
-        view: view.map_or_else(|| root.clone(), Path::to_path_buf),
-        root,
+        folders: vec![ToolFolder {
+            name: String::new(),
+            workspace_id: f.profile.locate(&root).unwrap().workspace_id,
+            view: view.map_or_else(|| root.clone(), Path::to_path_buf),
+            root,
+        }],
     };
     (scope, f)
 }
@@ -48,6 +52,33 @@ fn a_review_run_reads_its_copy_and_no_result_holds_a_full_path() {
     assert!(found.contains("a.md") && !found.contains(f.workspace.path().to_str().unwrap()), "{found}");
     let missing = call(&server, "note_read", json!({ "note": "nope.md" })).unwrap_err();
     assert!(!missing.contains(copy.path().to_str().unwrap()), "{missing}");
+}
+
+#[test]
+fn several_folders_are_named_in_every_path_given_and_got() {
+    let (mut scope, f) = scope(None);
+    let second = tempfile::tempdir().unwrap();
+    let root = second.path().canonicalize().unwrap();
+    f.profile.registry.add(root.to_string_lossy().into_owned()).unwrap();
+    let workspace_id = f.profile.locate(&root).unwrap().workspace_id;
+    fs::write(f.workspace.path().join("a.md"), "tea in the thesis").unwrap();
+    fs::write(root.join("a.md"), "tea tea tea in the notes").unwrap();
+    scope.folders[0].name = "Thesis".to_owned();
+    scope.folders.push(ToolFolder { name: "Notes".to_owned(), workspace_id, view: root.clone(), root });
+    let server = server(scope);
+
+    assert_eq!(call(&server, "note_ls", json!({})).unwrap(), "Thesis/a.md\nNotes/a.md");
+    assert_eq!(call(&server, "note_ls", json!({ "folder": "Notes" })).unwrap(), "Notes/a.md");
+    assert!(call(&server, "note_read", json!({ "note": "Notes/a.md" })).unwrap().contains("in the notes"));
+    let refused = call(&server, "note_read", json!({ "note": "a.md" })).unwrap_err();
+    assert_eq!(refused, "start the path with the folder it is in: Thesis, Notes");
+
+    let found: Vec<Value> = serde_json::from_str(&call(&server, "workspace_search", json!({ "query": "tea" })).unwrap()).unwrap();
+    let mut paths: Vec<&str> = found.iter().filter_map(|hit| hit["path"].as_str()).collect();
+    paths.sort_unstable();
+    assert_eq!(paths, ["Notes/a.md", "Thesis/a.md"]);
+    assert_eq!(call(&server, "comment_ls", json!({})).unwrap(), "[]");
+    assert_eq!(call(&server, "chat_ls", json!({})).unwrap(), "[]");
 }
 
 #[test]

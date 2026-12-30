@@ -7,18 +7,19 @@ import {
   deleteFolder as deleteFolderIpc,
   renameFile as renameFileIpc,
 } from "../../lib/ipc/filesClient";
-import { applyFileBuffer, removeDeletedFile, removeWorkspaceFolder } from "../workspace/files";
+import { removeFromChats } from "../workspace/chatFiles";
+import { applyNote, removeDeletedFile, removeWorkspaceFolder } from "../workspace/files";
 import { openWorkspaceFile } from "../workspace/tabs";
-import { moveWorkspacePaths } from "../workspace/movePaths";
 import type { WorkspaceFileEntry } from "../workspace/types";
-import { flushActiveEditor } from "../../lib/editor/editorFlush";
 import { saveLargeDocuments } from "../../lib/editor/largeDocumentSaves";
-import { commitOutgoingFile } from "./editorHandoff";
-import { newNoteFolder, nextUntitledPath, updateWorkspace } from "./internals";
-import { persistComments, persistTabs } from "./persistence";
-import { pruneNavHistory, renameNavHistory } from "./navigation";
-import { saveBeforeRemoval } from "./saveBeforeRemoval";
-import { saveMoved, withoutWrites, writablePathsIn } from "./saveBuffer";
+import { folderFor, newNoteFolder, nextUntitledPath, updateWorkspace } from "./internals";
+import { persistComments } from "./commentSaves";
+import { persistTabs } from "./persistence";
+import { followMove } from "./moves";
+import { pruneNavHistory } from "./navigation";
+import { openNote, saveNotesIn } from "./openNotes";
+import { asOwnWork } from "./ownWork";
+import { inFolder, tellFolderAfter } from "./windowFolders";
 import { offerUndoDelete, offerUndoDeleteFolder } from "./undoDelete";
 
 /** Notes being created, keyed `${workspaceId}\n${path}`: a second "New note"
@@ -33,7 +34,7 @@ export const createFileOpsSlice = (
   newNoteDir: "",
   setNewNoteDir: (dir) => set({ newNoteDir: dir }),
   createNote: async (seed) => {
-    const workspace = get().activeWorkspace();
+    const workspace = folderFor(get, seed?.workspaceId);
     if (!workspace) {
       return;
     }
@@ -41,7 +42,8 @@ export const createFileOpsSlice = (
     // A seed (the empty view's first "New note") writes the welcome note; the
     // plain `+` falls back to a blank untitled note — in the chosen folder
     // (`newNoteDir`, set by selecting a folder/file in the tree) or the root.
-    const dir = seed?.dir ?? newNoteFolder(workspace, get().newNoteDir);
+    // The folder of a name asked for by itself is its top.
+    const dir = seed?.dir ?? (seed?.workspaceId ? "" : newNoteFolder(workspace, get().newNoteDir));
     const relativePath = seed?.relativePath ?? nextUntitledPath(workspace, dir, creating);
     const content = seed?.content ?? `# Untitled\n\n`;
     const reserved = `${workspace.id}\n${relativePath}`;
@@ -49,27 +51,26 @@ export const createFileOpsSlice = (
 
     try {
       const result = await createFileIpc(workspace.id, relativePath, content);
-      // The new note takes the editor: the one it leaves is saved first.
-      commitOutgoingFile(get, { id: workspace.id, path: relativePath });
+      const note = await openNote(set, get, workspace, relativePath);
       const newEntry: WorkspaceFileEntry = {
         lastModifiedMs: result.lastModifiedMs,
         relativePath,
         sizeBytes: content.length,
       };
+      const before = get();
       set((state) => ({
+        ...inFolder(state, workspace.id),
+        focusedArea: "workspace" as const,
         workspaces: updateWorkspace(state.workspaces, workspace.id, (item) => {
           const filesWithNew = item.files.some((entry) => entry.relativePath === relativePath)
             ? item.files
             : [...item.files, newEntry].sort((a, b) =>
                 a.relativePath.localeCompare(b.relativePath),
               );
-          const withBuffer = applyFileBuffer(item, relativePath, {
-            content,
-            lastModifiedMs: result.lastModifiedMs,
-          });
-          return openWorkspaceFile({ ...withBuffer, files: filesWithNew }, relativePath);
+          return openWorkspaceFile({ ...applyNote(item, relativePath, note), files: filesWithNew }, relativePath);
         }),
       }));
+      tellFolderAfter(before, get());
       persistTabs(get().workspaces, workspace.id);
       void get().rebuildWorkspaceIndex(workspace.id);
     } catch (error) {
@@ -78,8 +79,8 @@ export const createFileOpsSlice = (
       creating.delete(reserved);
     }
   },
-  createFolder: async (relativePath) => {
-    const workspace = get().activeWorkspace();
+  createFolder: async (relativePath, workspaceId) => {
+    const workspace = folderFor(get, workspaceId);
     if (!workspace) {
       return;
     }
@@ -96,25 +97,25 @@ export const createFileOpsSlice = (
         ),
       }));
       // New notes now default into the folder just created.
-      get().setNewNoteDir(relativePath);
+      if (get().activeWorkspaceId === workspace.id) get().setNewNoteDir(relativePath);
     } catch (error) {
       showErrorToast(error instanceof Error ? error.message : "Could not create folder");
     }
   },
-  deleteFolder: async (folderPath) => {
-    const workspace = get().activeWorkspace();
+  deleteFolder: async (folderPath, workspaceId) => {
+    const workspace = folderFor(get, workspaceId);
     if (!workspace) {
       return;
     }
     const prefix = `${folderPath}/`;
-    await saveBeforeRemoval(set, get, workspace.id, (path) => path.startsWith(prefix));
+    await saveNotesIn(get, workspace.id, folderPath);
     try {
-      const trashedName = await withoutWrites(workspace.id, writablePathsIn(get, workspace.id, folderPath), () =>
-        deleteFolderIpc(workspace.id, folderPath),
-      );
+      const trashedName = await asOwnWork(workspace.id, [folderPath], () => deleteFolderIpc(workspace.id, folderPath));
       set((state) => ({
-        workspaces: updateWorkspace(state.workspaces, workspace.id, (item) =>
-          removeWorkspaceFolder(item, folderPath),
+        workspaces: removeFromChats(
+          updateWorkspace(state.workspaces, workspace.id, (item) => removeWorkspaceFolder(item, folderPath)),
+          workspace.id,
+          (path) => path.startsWith(prefix),
         ),
         // Prune the folder's files from nav history so Back/Forward can't
         // resurrect them.
@@ -129,7 +130,7 @@ export const createFileOpsSlice = (
         ),
       }));
       persistTabs(get().workspaces, workspace.id);
-      persistComments(get().workspaces, workspace.id, showErrorToast);
+      persistComments(get, workspace.id);
       void get().rebuildWorkspaceIndex(workspace.id);
       if (trashedName) {
         offerUndoDeleteFolder(get, workspace.id, folderPath, trashedName);
@@ -150,21 +151,23 @@ export const createFileOpsSlice = (
       await get().deleteFile(filePath);
     }
   },
-  deleteFile: async (relativePath: string) => {
-    const workspace = get().activeWorkspace();
+  deleteFile: async (relativePath, workspaceId) => {
+    const workspace = folderFor(get, workspaceId);
     if (!workspace) {
       return;
     }
 
-    await saveBeforeRemoval(set, get, workspace.id, (path) => path === relativePath);
+    await saveNotesIn(get, workspace.id, relativePath);
 
     try {
-      await withoutWrites(workspace.id, [relativePath], () => deleteFileIpc(workspace.id, relativePath));
+      await asOwnWork(workspace.id, [relativePath], () => deleteFileIpc(workspace.id, relativePath));
       set((state) => ({
         // Deleting a BACKGROUND file never steals focus: the tab (if any)
         // closes in place and the active tab stays put.
-        workspaces: updateWorkspace(state.workspaces, workspace.id, (item) =>
-          removeDeletedFile(item, relativePath),
+        workspaces: removeFromChats(
+          updateWorkspace(state.workspaces, workspace.id, (item) => removeDeletedFile(item, relativePath)),
+          workspace.id,
+          (path) => path === relativePath,
         ),
         // Drop the deleted file from nav history so Back/Forward can't
         // resurrect it as a dangling error tab.
@@ -179,7 +182,7 @@ export const createFileOpsSlice = (
         ),
       }));
       persistTabs(get().workspaces, workspace.id);
-      persistComments(get().workspaces, workspace.id, showErrorToast);
+      persistComments(get, workspace.id);
       void get().rebuildWorkspaceIndex(workspace.id);
       offerUndoDelete(get, workspace.id, relativePath);
     } catch (error) {
@@ -198,8 +201,8 @@ export const createFileOpsSlice = (
       await get().renameFile(from, toRelativePath);
     }
   },
-  renameFile: async (from: string, toRelativePath: string) => {
-    const workspace = get().activeWorkspace();
+  renameFile: async (from, toRelativePath, workspaceId) => {
+    const workspace = folderFor(get, workspaceId);
     if (!workspace) {
       return;
     }
@@ -208,29 +211,13 @@ export const createFileOpsSlice = (
       return;
     }
 
-    // The editor's last edits belong to the old path's buffer, which moves.
-    if (workspace.activeFilePath === from) {
-      flushActiveEditor();
-    }
     // A large file's edits are in the backend, against the old path: they
     // are written there before the file moves.
     await saveLargeDocuments();
     try {
-      await withoutWrites(workspace.id, [from, trimmed], () => renameFileIpc(workspace.id, from, trimmed));
-      // What was typed meanwhile is still the old path's, until it moves.
-      if (get().activeWorkspace()?.activeFilePath === from) {
-        flushActiveEditor();
-      }
-      set((state) => ({
-        workspaces: updateWorkspace(state.workspaces, workspace.id, (item) =>
-          moveWorkspacePaths(item, from, trimmed, Date.now()),
-        ),
-        ...renameNavHistory(state, workspace.id, from, trimmed),
-      }));
-      saveMoved(set, get, workspace.id, [trimmed]);
-      persistTabs(get().workspaces, workspace.id);
-      persistComments(get().workspaces, workspace.id, showErrorToast);
-      void get().rebuildWorkspaceIndex(workspace.id);
+      await asOwnWork(workspace.id, [from, trimmed], () => renameFileIpc(workspace.id, from, trimmed));
+      followMove(set, get, workspace.id, from, trimmed, Date.now());
+      persistComments(get, workspace.id);
     } catch (error) {
       showErrorToast(error instanceof Error ? error.message : "Could not rename file");
     }

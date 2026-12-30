@@ -142,6 +142,7 @@ describe("telling the agent what the writer undid", () => {
     useWorkspaceStore.setState((state) => ({
       workspaces: updateWorkspace(state.workspaces, id, (item) => ({
         ...item,
+        fileContents: { "Slip Box review.md": { content: BEFORE, conflict: false, dirty: false } },
         chatThread: {
           ...item.chatThread,
           messages: [

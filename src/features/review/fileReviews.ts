@@ -1,3 +1,4 @@
+import type { ChatFile } from "../../app/workspace/chatFiles";
 import type { ReviewDecisions, Workspace, WorkspaceAppliedChange, WorkspaceChatMessage, WorkspaceChatThread, WorkspaceDocumentSuggestion } from "../../app/workspace/types";
 import { agentEditKeys } from "./agentEdits";
 import type { FileReview } from "./liveEdits";
@@ -5,16 +6,18 @@ import { appliedRecord, fileReviewOf, reviewBody, rewriteRecord } from "./review
 
 const NO_DECISIONS: ReviewDecisions = { kept: [], dropped: [], reported: [] };
 
-function messageReviews(message: WorkspaceChatMessage, filePath: string, fallbackAgentName: string): FileReview[] {
+type IsOfFile = (change: { workspaceId?: string; filePath: string }) => boolean;
+
+function messageReviews(message: WorkspaceChatMessage, isOfFile: IsOfFile, fallbackAgentName: string): FileReview[] {
   const agentName = message.agentName ?? fallbackAgentName;
   const reviews: (FileReview | null)[] = [];
   for (const suggestion of message.suggestions ?? []) {
-    if (suggestion.kind === "rewrite" && suggestion.status === "pending" && suggestion.filePath === filePath) {
+    if (suggestion.kind === "rewrite" && suggestion.status === "pending" && isOfFile(suggestion)) {
       reviews.push(fileReviewOf(rewriteRecord(suggestion), agentName));
     }
   }
   for (const change of message.appliedChanges ?? []) {
-    if (change.kind === "rewrite" && change.filePath === filePath) {
+    if (change.kind === "rewrite" && isOfFile(change)) {
       reviews.push(fileReviewOf(appliedRecord(change), agentName));
     }
   }
@@ -22,17 +25,20 @@ function messageReviews(message: WorkspaceChatMessage, filePath: string, fallbac
 }
 
 /**
- * Every agent change to `filePath` in the open conversation that can be
- * reviewed in the note, each credited to the agent whose run made it;
- * `fallbackAgentName` names a reply that carries no agent.
+ * Every agent change to `file` in the open conversation of the folder
+ * `chatFolderId` that can be reviewed in the note, each credited to the agent
+ * whose run made it; `fallbackAgentName` names a reply that carries no agent.
  */
 export function fileReviewsFor(
-  chatThread: WorkspaceChatThread | undefined,
-  filePath: string,
+  chatThread: WorkspaceChatThread,
+  chatFolderId: string,
+  file: ChatFile,
   fallbackAgentName: string,
 ): FileReview[] {
-  if (!chatThread || !filePath) return [];
-  return chatThread.messages.flatMap((message) => messageReviews(message, filePath, fallbackAgentName));
+  if (!file.path) return [];
+  const isOfFile: IsOfFile = ({ filePath, workspaceId }) =>
+    filePath === file.path && (workspaceId ?? chatFolderId) === file.workspaceId;
+  return chatThread.messages.flatMap((message) => messageReviews(message, isOfFile, fallbackAgentName));
 }
 
 function withDecision(review: ReviewDecisions | undefined, key: string, kept: boolean): ReviewDecisions {

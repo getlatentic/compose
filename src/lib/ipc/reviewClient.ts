@@ -15,6 +15,8 @@ export type ReviewFileChangeKind = "created" | "modified" | "deleted";
 export interface ReviewFileChange {
   relativePath: string;
   kind: ReviewFileChangeKind;
+  /** The path it had, where only the spelling of a name on it changed. */
+  renamedFrom?: string | null;
   /** The live file's current text (modified / deleted), when previewable. */
   originalText: string | null;
   /** The clone's proposed text (created / modified), when previewable. */
@@ -27,12 +29,17 @@ export interface ReviewFileChange {
   newSize: number;
 }
 
+/** One of a sandboxed run's changes, and the folder it is in. */
+export interface SandboxChange extends ReviewFileChange {
+  workspaceId: string;
+}
+
 /** The file-level changes a finished review run made in its clone sandbox. */
-export async function reviewDiff(runId: string): Promise<ReviewFileChange[]> {
+export async function reviewDiff(runId: string): Promise<SandboxChange[]> {
   if (!isTauriRuntime()) {
     return [];
   }
-  return invoke<ReviewFileChange[]>("workspace_review_diff", { runId });
+  return invoke<SandboxChange[]>("workspace_review_diff", { runId });
 }
 
 /**
@@ -48,12 +55,25 @@ export async function snapshotDiff(runId: string): Promise<ReviewFileChange[]> {
   return invoke<ReviewFileChange[]>("workspace_snapshot_diff", { runId });
 }
 
+export interface AcceptedChange {
+  readonly workspaceId: string;
+  readonly relativePath: string;
+}
+
+/** `changedSince`: nothing was done, as the file is not the one the change was
+ *  shown to replace. Accepting again replaces it as it is now. */
+export interface Accepted {
+  readonly outcome: "applied" | "changedSince";
+  /** The notes and folders renamed on the way, in order. */
+  readonly renamed: readonly { readonly from: string; readonly to: string }[];
+}
+
 /** Apply one approved change to the real workspace (write / create / trash). */
-export async function applyReviewChange(runId: string, relativePath: string): Promise<void> {
+export async function applyReviewChange(runId: string, change: AcceptedChange): Promise<Accepted> {
   if (!isTauriRuntime()) {
     throw new Error("Reviewing assistant edits requires the desktop runtime.");
   }
-  await invoke<void>("workspace_apply_review_change", { runId, relativePath });
+  return invoke<Accepted>("workspace_apply_review_change", { runId, change });
 }
 
 /** Discard a run's clone sandbox. Safe to call more than once. */

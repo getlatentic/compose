@@ -2,7 +2,7 @@
 //! Every line is different, so what a right merge gives is known.
 
 use crate::edits::{Edits, Replacement};
-use crate::random::Random;
+use crate::random::{open_note, Random};
 use crate::{Choice, LiveNote, Outside};
 
 /// What one program did to each line, and put before it.
@@ -72,7 +72,7 @@ fn expected(original: &[String], theirs: &Side, mine: &Side) -> Option<String> {
 
 /// A note whose file has `original`, edited here to say `mine`.
 fn edited(original: &str, mine: &str) -> LiveNote {
-    let mut note = LiveNote::open(original.to_owned());
+    let mut note = open_note(original.to_owned());
     let (view, _) = note.attach();
     let size = original.encode_utf16().count();
     let whole = Replacement { from: 0, to: size, insert: mine.to_owned() };

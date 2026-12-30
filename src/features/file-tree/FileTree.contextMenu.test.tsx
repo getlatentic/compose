@@ -17,12 +17,13 @@ import { FileTree } from "./FileTree";
 
 const files = [{ relativePath: "Plan.md", lastModifiedMs: 1, sizeBytes: 1 }];
 const folders = ["Projects"];
+const shown = [{ id: "w", name: "notes", path: "/notes", files, folders, scan: "done" as const }];
 
 function renderTree(onRename = vi.fn()) {
   render(
     <ConfirmProvider>
       <TextPromptProvider>
-        <FileTree activePath="" files={files} folders={folders} onDelete={vi.fn()} onRename={onRename} onMoveFile={vi.fn()} onSelectFile={vi.fn()} />
+        <FileTree activePath="" shown={shown} activeFolderId="w" onDelete={vi.fn()} onRename={onRename} onMoveFile={vi.fn()} onSelectFile={vi.fn()} />
       </TextPromptProvider>
     </ConfirmProvider>,
   );
@@ -57,7 +58,7 @@ describe("the tree's right-click menu", () => {
     expect(actions[4].startsGroup).toBe(true);
     expect(at).toEqual({ x: 40, y: 60 });
     actions[0].run();
-    expect(onRename).toHaveBeenCalledWith("Plan.md");
+    expect(onRename).toHaveBeenCalledWith("Plan.md", "w");
     expect(screen.queryByRole("menu")).toBeNull();
   });
 
@@ -110,6 +111,6 @@ describe("Duplicate in the tree's right-click menu", () => {
     const [actions] = showNativeMenu.mock.calls[0] as unknown as [{ label: string; run: () => void }[]];
     actions.find((action) => action.label === "Duplicate")!.run();
 
-    expect(duplicatePath).toHaveBeenCalledWith(title);
+    expect(duplicatePath).toHaveBeenCalledWith(title, "w");
   });
 });

@@ -4,7 +4,6 @@ import { useCallback, type ReactNode } from "react";
 import { useUiStore } from "../../app/store/uiStore";
 import { useWorkspaceLinkTargets } from "../../app/useWorkspaceLinkTargets";
 import { useWorkspaceStore } from "../../app/workspaceStore";
-import { registerActiveEditorFlush } from "../../lib/editor/editorFlush";
 import { openExternalUrl } from "../../lib/links/openExternal";
 import { markdownToClipboardHtml } from "../../lib/markdown/markdownToClipboardHtml";
 import { markTabSwitchEnd } from "../../lib/perf";
@@ -14,11 +13,11 @@ import { useAgentName, useReviewInputs } from "../review/useReviewInputs";
 import { TableCommentComposer } from "./DocumentComments";
 import { documentStyle } from "./documentStyle";
 import { resolveDisplaySrc } from "./imagePaths";
+import { registerShownEditor } from "./registerShownEditor";
 import { useDocumentComments } from "./useDocumentComments";
 import { useDocumentToolbar } from "./useDocumentToolbar";
 import { useSaveImageBytes } from "./useSaveImageBytes";
 import type { ShownDocument } from "./useShownDocument";
-import type { ShownFileUpdate } from "./useShownFileUpdate";
 
 const DOCUMENT_EXTENSIONS = [documentStyle, reviewMargin];
 
@@ -26,7 +25,8 @@ interface MarkdownDocumentProps {
   readonly note: ShownDocument;
   readonly fileActions: ReactNode;
   readonly exportDialog: ReactNode;
-  readonly onChange: ShownFileUpdate;
+  /** What is typed in `note.content`, while the note has no live copy. */
+  readonly onChange: (markdown: string) => void;
 }
 
 /** A markdown note: the editor with its toolbar and comments, and the review margin beside it. */
@@ -47,6 +47,7 @@ export function MarkdownDocument({ note, fileActions, exportDialog, onChange }: 
         mode={editorMode}
         extensions={DOCUMENT_EXTENSIONS}
         value={note.content}
+        shared={note.document}
         workspaceRoot={note.workspacePath ?? undefined}
         filePath={note.activeFilePath || undefined}
         linkTargets={linkTargets}
@@ -60,7 +61,7 @@ export function MarkdownDocument({ note, fileActions, exportDialog, onChange }: 
         onCommentOnExcerpt={tableComment.openComment}
         renderClipboardHtml={markdownToClipboardHtml}
         onAfterContentSwap={markTabSwitchEnd}
-        onFlushReady={registerActiveEditorFlush}
+        onFlushReady={registerShownEditor}
       />
       <ReviewMargin agentName={agentName} />
       {exportDialog}

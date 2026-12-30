@@ -1,25 +1,27 @@
 import type { WorkspaceStoreGet, WorkspaceStoreSet } from "./types";
 import { showErrorToast } from "../../features/toast/toastStore";
+import { flushActiveEditor } from "../../lib/editor/editorFlush";
 import { FileNotFoundError, FileNotUtf8Error, FileTooLargeError } from "../../lib/ipc/filesClient";
-import { applyFileBuffer } from "../workspace/files";
+import { applyNote } from "../workspace/files";
 import { closeWorkspaceFileTab } from "../workspace/tabs";
-import { readFileFor } from "./bufferIo";
-import { settleLooseFocus } from "./editorHandoff";
-import { largeFileKey, updateWorkspace } from "./internals";
+import type { Workspace } from "../workspace/types";
+import { settleLooseFocus } from "./looseFocus";
+import { carryTyping, openNote } from "./openNotes";
+import { errorMessage, largeFileKey, updateWorkspace } from "./internals";
 import { persistTabs } from "./persistence";
 
-/** Files whose buffer is being read, keyed `${workspaceId}\n${path}`, so the
- *  editor's load-if-missing effect never races `selectFile` into a duplicate
- *  read of the same file. */
-const loadingBuffers = new Set<string>();
+/** Files whose note is being opened, keyed `${workspaceId}\n${path}`. Another
+ *  caller gets the end of the same opening: a save must not end before what was
+ *  typed meanwhile is in the note. */
+const loadingBuffers = new Map<string, Promise<void>>();
 
 function without(files: Record<string, number>, key: string): Record<string, number> {
   const { [key]: _removed, ...rest } = files;
   return rest;
 }
 
-/** The single buffer loader: read a file's content into its buffer if it isn't
- *  loaded yet. `selectFile` uses it on a tab click; an editor effect uses it for
+/** The single buffer loader: open a file's note if it isn't open yet, and put
+ *  its text in the buffer. `selectFile` uses it on a tab click; an editor effect uses it for
  *  every other path that points `activeFilePath` at an unread file — closing or
  *  deleting a tab, restoring tabs on open — which used to strand the editor on
  *  "Loading file…" because only `selectFile` ever read. */
@@ -33,23 +35,38 @@ export async function loadBufferIfMissing(
     return;
   }
   const workspace = get().workspaces.find((item) => item.id === workspaceId);
-  if (!workspace || workspace.fileContents[path]) {
+  if (!workspace || workspace.fileContents[path]?.note) {
     return;
   }
   const key = largeFileKey(workspaceId, path);
   if (get().largeFiles[key] !== undefined) {
     return;
   }
-  if (loadingBuffers.has(key)) {
-    return;
+  let loading = loadingBuffers.get(key);
+  if (!loading) {
+    loading = loadBuffer(set, get, workspace, path).finally(() => loadingBuffers.delete(key));
+    loadingBuffers.set(key, loading);
   }
-  loadingBuffers.add(key);
+  await loading;
+}
+
+async function loadBuffer(set: WorkspaceStoreSet, get: WorkspaceStoreGet, workspace: Workspace, path: string): Promise<void> {
+  const workspaceId = workspace.id;
+  const key = largeFileKey(workspaceId, path);
   try {
-    const buffer = await readFileFor(workspace, path);
+    const note = await openNote(set, get, workspace, path);
+    // What was typed in the text a launch painted may still be in the editor.
+    flushActiveEditor();
+    const opened = get().workspaces.find((item) => item.id === workspaceId);
+    if (!opened || !(opened.openFilePaths.includes(path) || opened.activeFilePath === path) || opened.fileContents[path]?.note) {
+      // Its tab closed, or its file got another name, meanwhile.
+      await note.close();
+      return;
+    }
+    const painted = opened.fileContents[path];
+    if (painted) carryTyping(note, path, painted);
     set((state) => ({
-      workspaces: updateWorkspace(state.workspaces, workspaceId, (item) =>
-        applyFileBuffer(item, path, buffer),
-      ),
+      workspaces: updateWorkspace(state.workspaces, workspaceId, (item) => applyNote(item, path, note)),
       notUtf8Files: without(state.notUtf8Files, key),
     }));
   } catch (error) {
@@ -81,6 +98,11 @@ export async function loadBufferIfMissing(
     // outlives the file on disk, so an entry there must not strand its tab on a
     // blank editor.
     const gone = error instanceof FileNotFoundError;
+    const hasTyping = current?.fileContents[path]?.dirty ?? false;
+    if (hasTyping) {
+      showErrorToast(gone ? `${path} is no longer there.` : errorMessage(error, "Could not open file"));
+      return;
+    }
     if (gone || (!stillListed && listSettled)) {
       set((state) => ({
         workspaces: updateWorkspace(state.workspaces, workspaceId, (item) =>
@@ -96,8 +118,6 @@ export async function loadBufferIfMissing(
       }
       return;
     }
-    showErrorToast(error instanceof Error ? error.message : "Could not open file");
-  } finally {
-    loadingBuffers.delete(key);
+    showErrorToast(errorMessage(error, "Could not open file"));
   }
 }

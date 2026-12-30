@@ -1,4 +1,5 @@
-import type { CommentAnchor, DocumentTextChange, SourceRange, WorkspaceCommentThread } from "../../features/comments/commentModel";
+import type { CommentAnchor, SourceRange, WorkspaceCommentThread } from "../../features/comments/commentModel";
+import type { OpenNote } from "../../lib/documents/openNote";
 import type { ToolKind } from "../../lib/ipc/harnessRunClient";
 
 /**
@@ -171,6 +172,8 @@ interface WorkspaceSuggestionBase {
   /** The run that produced this change. File-level kinds apply through that
    *  run's review session (see reviewClient); bob's `replace` ignores it. */
   runId: string;
+  /** The folder the file is in; the chat's own where it is not said. */
+  workspaceId?: string;
   filePath: string;
   title: string;
   status: WorkspaceSuggestionStatus;
@@ -206,6 +209,8 @@ export interface WorkspaceCreateSuggestion extends WorkspaceSuggestionBase {
   newText: string | null;
   newSize: number;
   previewOmitted: boolean;
+  /** The file was there when the run started, and has moved or gone. */
+  stale?: boolean;
   /** Whether the agent has been told the writer rejected the file (`WHOLE_FILE`). */
   review?: ReviewDecisions;
 }
@@ -213,6 +218,8 @@ export interface WorkspaceCreateSuggestion extends WorkspaceSuggestionBase {
 /** A whole-file rewrite the assistant made in the sandbox. */
 export interface WorkspaceRewriteSuggestion extends WorkspaceSuggestionBase {
   kind: "rewrite";
+  /** The path it had, where only the spelling of a name on it changed. */
+  renamedFrom?: string;
   originalText: string | null;
   newText: string | null;
   originalSize: number;
@@ -265,6 +272,10 @@ export interface WorkspaceSuggestionDraft {
  *  suggestion. The store maps a reviewClient `ReviewFileChange` into this. */
 export interface WorkspaceReviewSuggestionDraft {
   kind: "create" | "rewrite" | "delete";
+  /** The path it had, where only the spelling of a name on it changed. */
+  renamedFrom?: string;
+  /** The folder the file is in; the chat's own where it is not said. */
+  workspaceId?: string;
   filePath: string;
   originalText: string | null;
   newText: string | null;
@@ -281,6 +292,10 @@ export interface WorkspaceAppliedChange {
   /** Unique within the conversation; the review margin records against it. */
   id: string;
   kind: "create" | "rewrite" | "delete";
+  /** The path it had, where only the spelling of a name on it changed. */
+  renamedFrom?: string;
+  /** The folder the file is in; the chat's own where it is not said. */
+  workspaceId?: string;
   filePath: string;
   originalText: string | null;
   newText: string | null;
@@ -308,12 +323,18 @@ export interface WorkspaceFileEntry {
   sizeBytes: number;
 }
 
+/** The text of an open file, for whatever reads it. It follows {@link note},
+ *  and is up to half a second behind what is typed. */
 export interface WorkspaceFileBuffer {
+  /** Another program changed the same lines, and the user is to choose. */
   conflict: boolean;
   content: string;
+  /** It has text the file does not. */
   dirty: boolean;
-  lastModifiedMs: number;
-  pendingChanges: DocumentTextChange[];
+  /** Its live copy, which the editor types in. Missing for the first moment of
+   *  a launch, when `painted` is what the file had. */
+  note?: OpenNote;
+  painted?: string;
 }
 
 export type WorkspaceScanState = "idle" | "loading" | "ready" | "failed";
@@ -342,7 +363,6 @@ export interface Workspace {
    */
   kind: WorkspaceKind;
   lastOpenedAt?: number;
-  lastSavedAt: Date | null;
   name: string;
   openFilePaths: string[];
   path: string;
@@ -369,6 +389,8 @@ export interface OnboardingState {
 
 export interface WorkspaceListResult {
   activeWorkspaceId: string | null;
+  /** The folders this window shows, the active one among them. */
+  shownWorkspaceIds: string[];
   onboarding: OnboardingState;
   workspaces: WorkspaceRecord[];
 }
@@ -384,7 +406,6 @@ export interface WorkspaceFsEvent {
 }
 
 export type FsEventEffect =
-  | { type: "reloadFile"; relativePath: string }
   | { type: "rescan" }
   /** The tree structure changed in-place (entry added/removed) — persist tabs
    * and refresh the search index, but no scan is needed. */

@@ -134,9 +134,9 @@ export function fallbackListConversations(
 }
 
 /** The most-recently-*opened* non-archived non-deleted conversation. */
-export function fallbackLoadActive(workspaceId: string): ConversationSnapshot | null {
+export function fallbackLoadActive(workspaceId: string, but?: string): ConversationSnapshot | null {
   const candidate = records(workspaceId)
-    .filter((record) => record.archivedAt === null && record.deletedAt === null)
+    .filter((record) => record.archivedAt === null && record.deletedAt === null && record.conversationId !== but)
     .sort((a, b) => {
       const aOpened = a.lastOpenedAt ?? -1;
       const bOpened = b.lastOpenedAt ?? -1;

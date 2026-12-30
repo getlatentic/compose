@@ -1,13 +1,11 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import {
-  FileConflictError,
   _resetFallbackForTests,
   createFile,
   deleteFile,
   readFile,
   renameFile,
   scanWorkspace,
-  writeFile,
 } from "./filesClient";
 
 const workspaceId = "workspace-test";
@@ -23,31 +21,6 @@ describe("filesClient browser fallback", () => {
     expect(entries.every((entry) => entry.relativePath.endsWith(".md"))).toBe(true);
     expect(entries).toEqual(
       [...entries].sort((a, b) => a.relativePath.localeCompare(b.relativePath)),
-    );
-  });
-
-  it("write updates the file and bumps lastModifiedMs", async () => {
-    const entries = await scanWorkspace(workspaceId);
-    const target = entries[0].relativePath;
-    const initial = await readFile(workspaceId, target);
-
-    await new Promise((resolve) => setTimeout(resolve, 1));
-    const written = await writeFile(workspaceId, target, "updated", initial.lastModifiedMs);
-    expect(written.lastModifiedMs).toBeGreaterThanOrEqual(initial.lastModifiedMs);
-
-    const reread = await readFile(workspaceId, target);
-    expect(reread.content).toBe("updated");
-  });
-
-  it("write rejects with FileConflictError when expected mtime is stale", async () => {
-    const entries = await scanWorkspace(workspaceId);
-    const target = entries[0].relativePath;
-
-    await new Promise((resolve) => setTimeout(resolve, 1));
-    await writeFile(workspaceId, target, "first revision", null);
-
-    await expect(writeFile(workspaceId, target, "second revision", 0)).rejects.toBeInstanceOf(
-      FileConflictError,
     );
   });
 

@@ -10,6 +10,8 @@
 
 use std::sync::Mutex;
 
+const NEW_NOTE_EVENT: &str = "compose:new-note-from-selection";
+
 /// Selections captured before the frontend could listen — a Service can be the
 /// thing that launches the app. Drained once the UI mounts, exactly as
 /// [`crate::open_with::PendingOpenUrls`] is for files.
@@ -33,8 +35,8 @@ impl PendingServiceText {
 }
 
 #[tauri::command]
-pub fn drain_pending_service_text(pending: tauri::State<'_, PendingServiceText>) -> Vec<String> {
-    pending.drain()
+pub fn drain_pending_service_text(window: tauri::WebviewWindow, pending: tauri::State<'_, PendingServiceText>) -> Vec<String> {
+    if crate::main_windows::opens_from_outside(&window, NEW_NOTE_EVENT) { pending.drain() } else { Vec::new() }
 }
 
 /// The Services menu is a macOS concept; elsewhere there is nothing to offer
@@ -51,11 +53,9 @@ mod mac {
     use objc2::{define_class, msg_send, DeclaredClass, MainThreadOnly};
     use objc2_app_kit::{NSApplication, NSPasteboard, NSPasteboardTypeString};
     use objc2_foundation::{MainThreadMarker, NSObject, NSString};
-    use tauri::{AppHandle, Emitter, Manager};
+    use tauri::{AppHandle, Manager};
 
-    use super::PendingServiceText;
-
-    pub const NEW_NOTE_EVENT: &str = "compose:new-note-from-selection";
+    use super::{PendingServiceText, NEW_NOTE_EVENT};
 
     /// Buffer the selection, tell a listening frontend to drain it, and bring
     /// the window up — a Service fires while another app is frontmost, and the
@@ -65,7 +65,7 @@ mod mac {
             return;
         }
         app.state::<PendingServiceText>().push(text);
-        let _ = app.emit(NEW_NOTE_EVENT, ());
+        crate::main_windows::emit_to_front(app, NEW_NOTE_EVENT);
         crate::main_window::ensure(app);
     }
 

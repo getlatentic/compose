@@ -13,5 +13,5 @@ mod pieces;
 mod random_edits;
 mod scan;
 
-pub use document::{PagedDocument, Progress, SaveError, Saved, Window};
+pub use document::{EditError, Edited, PagedDocument, Progress, SaveError, Saved, Window};
 pub use index::{Checkpoint, Index};

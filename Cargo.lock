@@ -859,6 +859,7 @@ dependencies = [
  "objc2-foundation",
  "objc2-uniform-type-identifiers",
  "objc2-web-kit",
+ "open-notes",
  "paged-document",
  "pulldown-latex",
  "rand 0.8.7",
@@ -3550,6 +3551,17 @@ dependencies = [
  "is-wsl",
  "libc",
  "pathdiff",
+]
+
+[[package]]
+name = "open-notes"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "live-note",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

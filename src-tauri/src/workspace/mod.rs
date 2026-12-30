@@ -2,6 +2,10 @@ use serde::{Deserialize, Serialize};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use tauri::{AppHandle, Manager, State};
+
+pub mod commands;
+mod window_folders;
+pub use window_folders::WindowFolders;
 use uuid::Uuid;
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
@@ -45,6 +49,8 @@ pub struct OnboardingState {
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceList {
     pub active_workspace_id: Option<String>,
+    /// The folders shown together with the active one, which is among them.
+    pub shown_workspace_ids: Vec<String>,
     pub onboarding: OnboardingState,
     pub workspaces: Vec<WorkspaceRecord>,
 }
@@ -63,6 +69,8 @@ pub struct WorkspaceRegistry {
 struct WorkspaceRegistryState {
     active_workspace_id: Option<String>,
     onboarding: OnboardingState,
+    /// The folders of each main window, the front one's last.
+    windows: Vec<WindowFolders>,
     persist_path: Option<PathBuf>,
     workspaces: Vec<WorkspaceRecord>,
 }
@@ -76,6 +84,8 @@ struct PersistedRegistry {
     active_workspace_id: Option<String>,
     #[serde(default)]
     onboarding: OnboardingState,
+    #[serde(default)]
+    windows: Vec<WindowFolders>,
     #[serde(default)]
     workspaces: Vec<WorkspaceRecord>,
 }
@@ -119,6 +129,36 @@ impl WorkspaceRegistry {
                 .first()
                 .map(|workspace| workspace.id.clone());
         }
+        state.windows = loaded.windows;
+        state.forget_windows_of_gone_folders();
+        Ok(())
+    }
+
+    pub fn windows(&self) -> Vec<WindowFolders> {
+        self.lock_state().map(|state| state.windows.clone()).unwrap_or_default()
+    }
+
+    /// The folders of the window used last.
+    pub fn used_last(&self) -> Option<WindowFolders> {
+        self.lock_state().ok()?.used_last()
+    }
+
+    /// The folders of each main window, the front one's last: it is the one used last.
+    pub fn set_windows(&self, windows: Vec<WindowFolders>) -> Result<(), String> {
+        let mut state = self.lock_state()?;
+        let front = windows.last().map(|front| front.active().to_owned());
+        if state.windows == windows && state.active_workspace_id == front {
+            return Ok(());
+        }
+        state.windows = windows;
+        state.forget_windows_of_gone_folders();
+        if let Some(front) = state.windows.last().map(|front| front.active().to_owned()) {
+            state.active_workspace_id = Some(front);
+        }
+        let list = state.to_list();
+        persist_state(&state)?;
+        drop(state);
+        self.notify_list(&list);
         Ok(())
     }
 
@@ -177,6 +217,7 @@ impl WorkspaceRegistry {
         if state.workspaces.len() == initial_len {
             return Err("workspace is not registered".to_owned());
         }
+        state.forget_windows_of_gone_folders();
 
         if state.active_workspace_id.as_deref() == Some(workspace_id.as_str()) {
             state.active_workspace_id = state
@@ -292,43 +333,6 @@ pub fn workspace_status(path: Option<String>) -> Result<WorkspaceStatus, String>
         }),
         Some(raw_path) => status_for_path(raw_path),
     }
-}
-
-#[tauri::command(async)]
-pub fn workspace_add(
-    path: String,
-    registry: State<'_, WorkspaceRegistry>,
-) -> Result<WorkspaceList, String> {
-    registry.add(path)
-}
-
-#[tauri::command(async)]
-pub fn workspace_list(registry: State<'_, WorkspaceRegistry>) -> Result<WorkspaceList, String> {
-    registry.list()
-}
-
-#[tauri::command(async)]
-pub fn workspace_remove(
-    workspace_id: String,
-    registry: State<'_, WorkspaceRegistry>,
-) -> Result<WorkspaceList, String> {
-    registry.remove(workspace_id)
-}
-
-#[tauri::command(async)]
-pub fn workspace_switch(
-    workspace_id: String,
-    registry: State<'_, WorkspaceRegistry>,
-) -> Result<WorkspaceList, String> {
-    registry.switch(workspace_id)
-}
-
-#[tauri::command(async)]
-pub fn workspace_mark_opened(
-    workspace_id: String,
-    registry: State<'_, WorkspaceRegistry>,
-) -> Result<WorkspaceList, String> {
-    registry.mark_opened(&workspace_id)
 }
 
 #[tauri::command(async)]
@@ -462,6 +466,7 @@ fn persist_state(state: &WorkspaceRegistryState) -> Result<(), String> {
         version: PERSIST_VERSION,
         active_workspace_id: state.active_workspace_id.clone(),
         onboarding: state.onboarding.clone(),
+        windows: state.windows.clone(),
         workspaces: state.workspaces.clone(),
     };
     let serialized = serde_json::to_string_pretty(&payload)
@@ -477,9 +482,22 @@ fn persist_state(state: &WorkspaceRegistryState) -> Result<(), String> {
 }
 
 impl WorkspaceRegistryState {
+    fn forget_windows_of_gone_folders(&mut self) {
+        let Self { windows, workspaces, .. } = self;
+        let is_there = |id: &str| workspaces.iter().any(|workspace| workspace.id == id);
+        *windows = std::mem::take(windows).into_iter().filter_map(|window| window.keeping(is_there)).collect();
+    }
+
+    fn used_last(&self) -> Option<WindowFolders> {
+        let active = self.active_workspace_id.as_deref()?;
+        let window = self.windows.iter().rfind(|window| window.active() == active);
+        Some(window.cloned().unwrap_or_else(|| WindowFolders::only(active)))
+    }
+
     fn to_list(&self) -> WorkspaceList {
         WorkspaceList {
             active_workspace_id: self.active_workspace_id.clone(),
+            shown_workspace_ids: self.used_last().map(|window| window.shown().to_vec()).unwrap_or_default(),
             onboarding: self.onboarding.clone(),
             workspaces: self.workspaces.clone(),
         }
@@ -515,6 +533,35 @@ mod tests {
 
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    fn the_folders_with_a_window_are_kept_for_the_next_launch() {
+        let config = tempdir().expect("config");
+        let (notes, thesis) = (tempdir().expect("notes"), tempdir().expect("thesis"));
+        let registry = WorkspaceRegistry::default();
+        registry.init_from_dir(config.path()).expect("init");
+        let id_of = |dir: &tempfile::TempDir| {
+            let list = registry.add(dir.path().to_string_lossy().into_owned()).expect("add");
+            list.active_workspace_id.expect("active")
+        };
+        let (notes_id, thesis_id) = (id_of(&notes), id_of(&thesis));
+        let mut both = WindowFolders::only(&thesis_id);
+        both.add(&notes_id);
+        both.switch_to(&notes_id);
+        registry.set_windows(vec![WindowFolders::only(&thesis_id), both.clone()]).expect("set");
+
+        let next = WorkspaceRegistry::default();
+        next.init_from_dir(config.path()).expect("init again");
+        assert_eq!(next.windows(), [WindowFolders::only(&thesis_id), both]);
+        let list = next.list().expect("list");
+        assert_eq!(list.active_workspace_id, Some(notes_id.clone()), "the front one's");
+        assert_eq!(list.shown_workspace_ids, [thesis_id, notes_id.clone()]);
+
+        drop(thesis);
+        let later = WorkspaceRegistry::default();
+        later.init_from_dir(config.path()).expect("init without it");
+        assert_eq!(later.windows(), [WindowFolders::only(&notes_id)], "a folder that is gone is in no window");
+    }
 
     #[test]
     fn returns_unselected_status_without_path() {

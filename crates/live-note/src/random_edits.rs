@@ -2,8 +2,8 @@
 //! where a line break is one unit that knows its ending.
 
 use crate::edits::Edits;
-use crate::random::Random;
-use crate::{LiveNote, Pushed};
+use crate::random::{open_note, Random};
+use crate::Pushed;
 
 #[derive(Clone, Debug, PartialEq)]
 enum Unit {
@@ -59,7 +59,7 @@ fn a_live_note_is_the_plain_text_with_the_same_edits() {
         // Enough usual breaks that they stay the most common.
         let lines = [("# Plàn", usual), ("ẹ\u{301} 😀", odd), ("", usual), ("last one", usual)];
         let mut plain = units(&lines);
-        let mut note = LiveNote::open(text(&plain, Some(usual)));
+        let mut note = open_note(text(&plain, Some(usual)));
         let (view, _) = note.attach();
         for version in 0..60 {
             let edits = random.edits(&text(&plain, None));
@@ -76,7 +76,7 @@ fn a_live_note_is_the_plain_text_with_the_same_edits() {
 
 #[test]
 fn edits_that_do_not_fit_change_nothing() {
-    let mut note = LiveNote::open("a😀b\n".to_owned());
+    let mut note = open_note("a😀b\n".to_owned());
     let (view, before) = note.attach();
     // Too short, too long, inside the emoji, and good ones before a bad one.
     for sent in ["[[4]]", "[9]", "[2,[1],2]", "[2,[0,\"x\"],3]"] {
@@ -94,14 +94,14 @@ fn a_saved_note_opens_with_the_lines_it_was_saved_with() {
     for seed in 0..300 {
         let mut random = Random::new(seed);
         let text: String = (0..12).map(|_| random.pick(&["a", "", "b"]).to_string() + random.pick(&["\n", "\r\n", "\r"])).collect();
-        let mut note = LiveNote::open(text);
+        let mut note = open_note(text);
         let (view, _) = note.attach();
         for version in 0..20 {
             let body = note.snapshot().body;
             note.push(view, version, vec![random.edits(&body)]).unwrap();
             let body = note.snapshot().body;
             let saved = note.file_text();
-            assert_eq!(LiveNote::open(saved.clone()).snapshot().body, body, "seed {seed}, edit {version}: {saved:?}");
+            assert_eq!(open_note(saved.clone()).snapshot().body, body, "seed {seed}, edit {version}: {saved:?}");
         }
     }
 }

@@ -1,16 +1,17 @@
-//! Diff a review clone against the live workspace.
+//! What a run changed in its copy of a folder.
 //!
-//! After a gated harness run, Compose compares the clone — where the agent
-//! made its edits — against the user's real workspace to surface exactly what
+//! After a gated harness run, Compose compares the copy the agent worked on
+//! with a second one that nothing touched, to surface exactly what the run
 //! changed: files created, modified, or deleted. Each change is fed into the
 //! same accept/reject review UI bob's suggested edits already use. Comparison
 //! is by SHA-256 content hash, so unchanged files are skipped without ever
 //! looking at their bytes a second time.
 
+use super::find::{find_file, find_live, FoundFile};
 use super::{is_ignored_segment, FileError};
 use crate::db::content_hash_file;
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use walkdir::WalkDir;
 
@@ -34,6 +35,9 @@ pub enum FileChangeKind {
 pub struct FileChange {
     pub relative_path: String,
     pub kind: FileChangeKind,
+    /// The path it had, where the run changed how its name is spelled, or that of
+    /// a folder it is in. On a Mac disk both lead to one file.
+    pub renamed_from: Option<String>,
     /// The live file's current text (Modified / Deleted), when previewable.
     pub original_text: Option<String>,
     /// The clone's proposed text (Created / Modified), when previewable.
@@ -41,62 +45,72 @@ pub struct FileChange {
     /// True when either side is binary or too large to inline — the UI shows
     /// a size-only card rather than an inline diff.
     pub preview_omitted: bool,
-    /// True when the live file changed since the pre-run baseline (e.g. the
-    /// user edited it during the run), so accepting would overwrite that edit.
-    /// Always false from [`diff_workspace`]; set by the review command, which
-    /// is the only caller that knows the baseline. The UI warns before accept.
+    /// True when the live file changed since the run began (e.g. the user
+    /// edited it meanwhile), so accepting would overwrite that. The UI warns
+    /// before accept.
     pub stale: bool,
     pub original_size: u64,
     pub new_size: u64,
 }
 
-/// Compare `clone_root` (the agent's edited copy) against `real_root` (the
-/// user's live workspace) and return every file-level change, sorted by path.
-/// Unchanged files are omitted.
-pub fn diff_workspace(clone_root: &Path, real_root: &Path) -> Result<Vec<FileChange>, FileError> {
-    let clone_index = index_tree(clone_root)?;
-    let real_index = index_tree(real_root)?;
+/// What a run changed in `copy`, which was as `start` when it began, each with
+/// the file its path leads to in the `live` folder now. A change is told against
+/// that file, as it is what accepting the change replaces; one that is the same
+/// there already is left out. Sorted by path, deletions last.
+pub(crate) fn diff_run(copy: &Path, start: &Path, live: &Path) -> Result<Vec<(FileChange, Option<FoundFile>)>, FileError> {
+    let (copies, starts) = (index_tree(copy)?, index_tree(start)?);
+    let paths: BTreeSet<&String> = copies.keys().chain(starts.keys()).collect();
     let mut changes = Vec::new();
-
-    // Created (only in the clone) and Modified (in both, hash differs).
-    for (relative_path, clone_entry) in &clone_index {
-        match real_index.get(relative_path) {
-            None => changes.push(build_change(
-                FileChangeKind::Created,
-                relative_path,
-                clone_root,
-                real_root,
-                0,
-                clone_entry.size,
-            )?),
-            Some(real_entry) if real_entry.hash != clone_entry.hash => changes.push(build_change(
-                FileChangeKind::Modified,
-                relative_path,
-                clone_root,
-                real_root,
-                real_entry.size,
-                clone_entry.size,
-            )?),
-            Some(_) => {}
+    for path in paths {
+        let made = copies.get(path);
+        // Under a new spelling it is told by that one.
+        if made.is_none() && find_file(copy, path)?.is_some() {
+            continue;
         }
-    }
-
-    // Deleted (in the live workspace, gone from the clone).
-    for (relative_path, real_entry) in &real_index {
-        if !clone_index.contains_key(relative_path) {
-            changes.push(build_change(
-                FileChangeKind::Deleted,
-                relative_path,
-                clone_root,
-                real_root,
-                real_entry.size,
-                0,
-            )?);
+        let before = find_file(start, path)?;
+        let is_respelled = before.as_ref().is_some_and(|file| &file.path != path);
+        let hash_before = before.as_ref().map(|file| &file.hash);
+        if made.map(|file| &file.hash) == hash_before && !is_respelled {
+            continue;
         }
+        let there = find_live(live, path, before.as_ref())?;
+        let renamed_from = before.as_ref().filter(|_| is_respelled && there.as_ref().is_some_and(|file| &file.path != path));
+        let hash_there = there.as_ref().map(|file| &file.hash);
+        let kind = match (made, &there) {
+            (None, None) => continue,
+            (Some(made), Some(there)) if made.hash == there.hash && renamed_from.is_none() => continue,
+            (None, Some(_)) => FileChangeKind::Deleted,
+            (Some(_), None) => FileChangeKind::Created,
+            (Some(_), Some(_)) => FileChangeKind::Modified,
+        };
+        let sizes = (there.as_ref().map_or(0, |file| file.size), made.map_or(0, |file| file.size));
+        let mut change = build_change(kind, path, &copy.join(path), &live.join(there.as_ref().map_or(path, |file| &file.path)), sizes)?;
+        change.renamed_from = renamed_from.map(|file| file.path.clone());
+        change.stale = hash_there != hash_before;
+        if let (Some(made), None) = (made, &before) {
+            change.stale |= has_moved_elsewhere(made, &copies, &starts, live)?;
+        }
+        changes.push((change, there));
     }
-
-    changes.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
+    changes.sort_by_key(|(change, _)| change.kind == FileChangeKind::Deleted);
     Ok(changes)
+}
+
+/// Whether a file the run `made` is one it moved there, which somebody else moved
+/// too: it would be there twice.
+fn has_moved_elsewhere(
+    made: &IndexedFile,
+    copies: &BTreeMap<String, IndexedFile>,
+    starts: &BTreeMap<String, IndexedFile>,
+    live: &Path,
+) -> Result<bool, FileError> {
+    let sources = starts.iter().filter(|(path, file)| file.hash == made.hash && !copies.contains_key(*path));
+    for (path, _) in sources {
+        if find_file(live, path)?.is_none() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 struct IndexedFile {
@@ -150,22 +164,22 @@ fn index_tree(root: &Path) -> Result<BTreeMap<String, IndexedFile>, FileError> {
 fn build_change(
     kind: FileChangeKind,
     relative_path: &str,
-    clone_root: &Path,
-    real_root: &Path,
-    original_size: u64,
-    new_size: u64,
+    made: &Path,
+    replaced: &Path,
+    (original_size, new_size): (u64, u64),
 ) -> Result<FileChange, FileError> {
     let (original_text, original_omitted) = match kind {
         FileChangeKind::Created => (None, false),
-        _ => read_preview(&real_root.join(relative_path), original_size)?,
+        _ => read_preview(replaced, original_size)?,
     };
     let (new_text, new_omitted) = match kind {
         FileChangeKind::Deleted => (None, false),
-        _ => read_preview(&clone_root.join(relative_path), new_size)?,
+        _ => read_preview(made, new_size)?,
     };
     Ok(FileChange {
         relative_path: relative_path.to_owned(),
         kind,
+        renamed_from: None,
         original_text,
         new_text,
         preview_omitted: original_omitted || new_omitted,
@@ -227,6 +241,10 @@ mod tests {
         fs::write(path, content).unwrap();
     }
 
+    fn diff(copy: &Path, live: &Path) -> Vec<FileChange> {
+        diff_run(copy, live, live).expect("diff").into_iter().map(|(change, _)| change).collect()
+    }
+
     fn change_for<'a>(changes: &'a [FileChange], path: &str) -> &'a FileChange {
         changes
             .iter()
@@ -250,9 +268,9 @@ mod tests {
         // Deleted (present in real, gone from clone).
         write(real.path(), "gone.md", b"removed");
 
-        let changes = diff_workspace(clone.path(), real.path()).expect("diff");
+        let changes = diff(clone.path(), real.path());
         let paths: Vec<_> = changes.iter().map(|c| c.relative_path.as_str()).collect();
-        assert_eq!(paths, vec!["fresh.md", "gone.md", "notes/edit.md"]);
+        assert_eq!(paths, vec!["fresh.md", "notes/edit.md", "gone.md"]);
 
         let created = change_for(&changes, "fresh.md");
         assert_eq!(created.kind, FileChangeKind::Created);
@@ -278,7 +296,7 @@ mod tests {
         write(clone.path(), "node_modules/pkg/index.md", b"new dep");
         write(real.path(), "target/out.md", b"old build");
 
-        let changes = diff_workspace(clone.path(), real.path()).expect("diff");
+        let changes = diff(clone.path(), real.path());
         assert!(changes.is_empty(), "ignored dirs must not produce changes");
     }
 
@@ -291,7 +309,7 @@ mod tests {
         write(real.path(), "image.bin", &[0xff, 0xfe, 0x00]);
         write(clone.path(), "image.bin", &[0xff, 0x00, 0x01, 0x02]);
 
-        let changes = diff_workspace(clone.path(), real.path()).expect("diff");
+        let changes = diff(clone.path(), real.path());
         let change = change_for(&changes, "image.bin");
         assert_eq!(change.kind, FileChangeKind::Modified);
         assert!(change.preview_omitted);
@@ -307,6 +325,6 @@ mod tests {
         let clone = tempdir().unwrap();
         write(real.path(), "a.md", b"x");
         write(clone.path(), "a.md", b"x");
-        assert!(diff_workspace(clone.path(), real.path()).unwrap().is_empty());
+        assert!(diff(clone.path(), real.path()).is_empty());
     }
 }

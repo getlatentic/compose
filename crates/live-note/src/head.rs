@@ -9,13 +9,16 @@ const BYTE_ORDER_MARK: char = '\u{feff}';
 
 /// `file_text` as its head and its body.
 pub(crate) fn split(file_text: &str) -> (&str, &str) {
-    let unmarked = file_text.strip_prefix(BYTE_ORDER_MARK).unwrap_or(file_text);
-    let mark = file_text.len() - unmarked.len();
-    file_text.split_at(mark + front_matter_length(unmarked))
+    let mark = mark_length(file_text);
+    file_text.split_at(mark + front_matter_length(&file_text[mark..]))
+}
+
+fn mark_length(file_text: &str) -> usize {
+    if file_text.starts_with(BYTE_ORDER_MARK) { BYTE_ORDER_MARK.len_utf8() } else { 0 }
 }
 
 /// Whether `text` can be put before any body and still be what `split` finds.
-pub(crate) fn is_head(text: &str) -> bool {
+fn is_head(text: &str) -> bool {
     split(text).1.is_empty()
 }
 
@@ -34,20 +37,50 @@ pub(crate) fn needs_break(head: &str) -> bool {
 pub(crate) struct FileText {
     text: String,
     head: usize,
+    format: Format,
+}
+
+/// What a file's text is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Format {
+    /// It may start with front matter.
+    Markdown,
+    /// All of it is shown as written.
+    PlainText,
 }
 
 impl FileText {
-    pub(crate) fn read(text: String) -> Self {
-        let head = split(&text).0.len();
-        Self { text, head }
+    pub(crate) fn read(format: Format, text: String) -> Self {
+        let head = match format {
+            Format::Markdown => split(&text).0.len(),
+            Format::PlainText => mark_length(&text),
+        };
+        Self { text, head, format }
     }
 
-    pub(crate) fn join(head: &str, body: &str) -> Self {
-        Self { text: head.to_owned() + body, head: head.len() }
+    /// Another text of this file.
+    pub(crate) fn with(&self, head: &str, body: &str) -> Self {
+        Self { text: head.to_owned() + body, head: head.len(), format: self.format }
+    }
+
+    /// The same text, read as `format`.
+    pub(crate) fn as_format(&self, format: Format) -> Self {
+        Self::read(format, self.text.clone())
+    }
+
+    pub(crate) fn format(&self) -> Format {
+        self.format
+    }
+
+    pub(crate) fn takes_head(&self, head: &str) -> bool {
+        self.format == Format::Markdown && is_head(head)
     }
 
     /// A later `text` of this file, its body starting where this one's does.
     pub(crate) fn later(&self, text: String) -> Self {
+        if self.format == Format::PlainText {
+            return Self::read(self.format, text);
+        }
         let found = split(&text).0;
         let head = if has_fields(self.head()) {
             let (fields, blank) = split_blank(found);
@@ -56,11 +89,11 @@ impl FileText {
             fields.len() + blank.split_inclusive('\n').take(known).map(str::len).sum::<usize>()
         } else if has_fields(split(&self.text).0) {
             // Fields typed in the body stay there.
-            found.len() - found.trim_start_matches(BYTE_ORDER_MARK).len()
+            mark_length(found)
         } else {
             found.len()
         };
-        Self { text, head }
+        Self { text, head, format: self.format }
     }
 
     pub(crate) fn text(&self) -> &str {
@@ -147,7 +180,8 @@ mod tests {
     #[test]
     fn a_later_text_keeps_the_place_where_the_body_starts() {
         let head = "---\nk: 1\n---\n";
-        let saved = FileText::join(head, "\n\nbody\n");
+        let note = |text: &str| FileText::read(Format::Markdown, text.to_owned());
+        let saved = note("").with(head, "\n\nbody\n");
         for (later, body) in [
             ("---\nk: 2\n---\n\n\nbody\n", "\n\nbody\n"),
             ("---\nk: 1\n---\n\nbody\n", "\nbody\n"),
@@ -156,9 +190,9 @@ mod tests {
         ] {
             assert_eq!(saved.later(later.to_owned()).body(), body, "{later}");
         }
-        let typed = FileText::join("", "---\nk: 1\n---\nbody\n");
+        let typed = note("").with("", "---\nk: 1\n---\nbody\n");
         assert_eq!(typed.later("---\nk: 2\n---\nbody\n".to_owned()).head(), "");
-        let none = FileText::read("body\n".to_owned());
+        let none = note("body\n");
         assert_eq!(none.later(format!("{head}body\n")).head(), head);
     }
 }

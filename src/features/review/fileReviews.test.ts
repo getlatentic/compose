@@ -39,16 +39,16 @@ const pending = () =>
 
 describe("fileReviewsFor", () => {
   it("reviews the note's body, not its front matter, which the editor does not show", () => {
-    const [review] = fileReviewsFor(pending().chatThread, "a.md", "Claude");
+    const [review] = fileReviewsFor(pending().chatThread, "ws", { workspaceId: "ws", path: "a.md" }, "Claude");
     expect(review).toMatchObject({ id: "s1", mode: "pending", agentName: "Claude", original: "One.\n\nTwo.\n" });
-    expect(fileReviewsFor(pending().chatThread, "b.md", "Claude")).toEqual([]);
+    expect(fileReviewsFor(pending().chatThread, "ws", { workspaceId: "ws", path: "b.md" }, "Claude")).toEqual([]);
   });
 
   it("credits a change to the agent whose run made it, not the one selected now", () => {
     const workspace = pending();
     const [message] = workspace.chatThread.messages;
     const thread = { ...workspace.chatThread, messages: [{ ...message, agentName: "Claude Code" }] };
-    expect(fileReviewsFor(thread, "a.md", "Codex")[0].agentName).toBe("Claude Code");
+    expect(fileReviewsFor(thread, "ws", { workspaceId: "ws", path: "a.md" }, "Codex")[0].agentName).toBe("Claude Code");
   });
 
   it("reviews an applied change as applied", () => {
@@ -57,7 +57,7 @@ describe("fileReviewsFor", () => {
         { id: "m1-applied-1", kind: "rewrite", filePath: "a.md", originalText: BEFORE, newText: AFTER, originalSize: 1, newSize: 1, previewOmitted: false },
       ],
     });
-    expect(fileReviewsFor(workspace.chatThread, "a.md", "Codex")[0]).toMatchObject({ id: "m1-applied-1", mode: "applied" });
+    expect(fileReviewsFor(workspace.chatThread, "ws", { workspaceId: "ws", path: "a.md" }, "Codex")[0]).toMatchObject({ id: "m1-applied-1", mode: "applied" });
   });
 });
 
@@ -78,6 +78,6 @@ describe("recordReviewDecision", () => {
 
   it("hands a decision to the next review", () => {
     const { workspace } = recordReviewDecision(pending(), "s1", keys[0], true);
-    expect(fileReviewsFor(workspace.chatThread, "a.md", "Claude")[0]).toMatchObject({ kept: [keys[0]], dropped: [] });
+    expect(fileReviewsFor(workspace.chatThread, "ws", { workspaceId: "ws", path: "a.md" }, "Claude")[0]).toMatchObject({ kept: [keys[0]], dropped: [] });
   });
 });

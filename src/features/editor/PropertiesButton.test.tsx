@@ -3,7 +3,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { applyFileBuffer } from "../../app/workspace/files";
+import { applyPaintedFile } from "../../app/workspace/files";
 import { createWorkspaceFromPath } from "../../app/workspace/workspaces";
 import { openWorkspaceFile } from "../../app/workspace/tabs";
 import type { Workspace } from "../../app/workspace/types";
@@ -17,7 +17,7 @@ function seed(content: string, focusedArea: "workspace" | "loose" = "workspace")
     scanState: "ready",
     files: [{ relativePath: "a.md", lastModifiedMs: 1, sizeBytes: 1 }],
   };
-  workspace = openWorkspaceFile(applyFileBuffer(workspace, "a.md", { content, lastModifiedMs: 1 }), "a.md");
+  workspace = openWorkspaceFile(applyPaintedFile(workspace, "a.md", content), "a.md");
   useWorkspaceStore.setState({ workspaces: [workspace], activeWorkspaceId: "ws", focusedArea, navHistory: [], navIndex: -1, newNoteDir: "" });
 }
 

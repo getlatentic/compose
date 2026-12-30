@@ -20,6 +20,8 @@ import { useWorkspaceStore } from "../../app/workspaceStore";
 import { FileTree } from "./FileTree";
 
 const files = [{ relativePath: "Projects/plan.md", lastModifiedMs: 1, sizeBytes: 1 }];
+const folders = ["Projects"];
+const shown = [{ id: "w", name: "notes", path: "/notes", files, folders, scan: "done" as const }];
 
 // Carbon's Modal observes its size via ResizeObserver, which jsdom lacks.
 class StubResizeObserver {
@@ -35,7 +37,7 @@ beforeEach(() => {
   Object.defineProperty(HTMLElement.prototype, "offsetHeight", { configurable: true, get: () => 600 });
   Object.defineProperty(HTMLElement.prototype, "offsetWidth", { configurable: true, get: () => 300 });
   useWorkspaceStore.setState({
-    workspaces: [{ id: "w", files }] as never,
+    workspaces: [{ id: "w", files, fileContents: {} }] as never,
     activeWorkspaceId: "w",
   });
 });
@@ -53,7 +55,7 @@ async function chooseDeleteFolder() {
   render(
     <ConfirmProvider>
       <TextPromptProvider>
-        <FileTree activePath="" files={files} folders={["Projects"]} onDelete={vi.fn()} onRename={vi.fn()} onMoveFile={vi.fn()} onSelectFile={vi.fn()} />
+        <FileTree activePath="" shown={shown} activeFolderId="w" onDelete={vi.fn()} onRename={vi.fn()} onMoveFile={vi.fn()} onSelectFile={vi.fn()} />
       </TextPromptProvider>
     </ConfirmProvider>,
   );

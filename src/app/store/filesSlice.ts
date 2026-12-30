@@ -1,10 +1,21 @@
 import type { WorkspaceState, WorkspaceStoreGet, WorkspaceStoreSet } from "./types";
 import { closeWorkspaceFileTab, openWorkspaceFile, reorderOpenTabs } from "../workspace/tabs";
 import { loadBufferIfMissing } from "./bufferLoader";
-import { commitOutgoingFile } from "./editorHandoff";
-import { updateWorkspace } from "./internals";
+import { folderFor, updateWorkspace } from "./internals";
 import { persistTabs } from "./persistence";
 import { pushNavEntry } from "./navigation";
+import { inFolder, tellFolder, tellFolderAfter } from "./windowFolders";
+
+/** The last tab of the active folder closed: the editor goes to a note open in
+ *  another folder of the window. */
+function leaveFolderWithoutTabs(set: WorkspaceStoreSet, get: WorkspaceStoreGet): void {
+  const before = get();
+  if (before.activeWorkspace()?.activeFilePath !== "") return;
+  const withNote = before.folderIds.find((id) => before.workspaces.find((item) => item.id === id)?.activeFilePath);
+  if (!withNote) return;
+  set(inFolder(before, withNote));
+  tellFolder(withNote);
+}
 
 export const createFilesSlice = (
   set: WorkspaceStoreSet,
@@ -26,16 +37,12 @@ export const createFilesSlice = (
       workspace.files.find((entry) => entry.relativePath === workspace.activeFilePath) ?? null
     );
   },
-  selectFile: async (path: string) => {
-    const workspace = get().activeWorkspace();
+  selectFile: async (path, workspaceId) => {
+    const workspace = folderFor(get, workspaceId);
     if (!workspace) {
       return;
     }
-
-    // Persist the OUTGOING file — whatever the editor shows, possibly an
-    // external one — before switching, so a quick tab switch (before the ~1s
-    // autosave fires) never strands its edits off-disk.
-    commitOutgoingFile(get, { id: workspace.id, path });
+    const before = get();
 
     set((state) => {
       const updated = updateWorkspace(state.workspaces, workspace.id, (item) =>
@@ -47,12 +54,14 @@ export const createFilesSlice = (
         workspaceId: workspace.id,
       });
       return {
+        ...inFolder(state, workspace.id),
         workspaces: updated,
         focusedArea: "workspace" as const,
         ...(navPatch ?? {}),
       };
     });
     persistTabs(get().workspaces, workspace.id);
+    tellFolderAfter(before, get());
 
     await loadBufferIfMissing(set, get, workspace.id, path);
   },
@@ -62,8 +71,8 @@ export const createFilesSlice = (
       await loadBufferIfMissing(set, get, workspace.id, workspace.activeFilePath);
     }
   },
-  closeFileTab: (filePath: string) => {
-    const workspace = get().activeWorkspace();
+  closeFileTab: (filePath, workspaceId) => {
+    const workspace = folderFor(get, workspaceId);
     if (!workspace) {
       return;
     }
@@ -74,9 +83,10 @@ export const createFilesSlice = (
       ),
     }));
     persistTabs(get().workspaces, workspace.id);
+    leaveFolderWithoutTabs(set, get);
   },
-  reorderTab: (fromPath, toPath) => {
-    const workspace = get().activeWorkspace();
+  reorderTab: (fromPath, toPath, workspaceId) => {
+    const workspace = folderFor(get, workspaceId);
     if (!workspace) {
       return;
     }

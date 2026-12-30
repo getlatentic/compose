@@ -6,7 +6,7 @@ use serde::Serialize;
 
 use crate::body::Body;
 use crate::edits::{BadEdits, Edits};
-use crate::head::{self, FileText};
+use crate::head::{self, FileText, Format};
 use crate::history::{History, Update, ViewId};
 use crate::line_endings::Ending;
 use crate::merge::{merge, LineChange};
@@ -106,8 +106,8 @@ pub enum Choice {
 }
 
 impl LiveNote {
-    pub fn open(file_text: String) -> Self {
-        let file = FileText::read(file_text);
+    pub fn open(format: Format, file_text: String) -> Self {
+        let file = FileText::read(format, file_text);
         Self {
             head: file.head().to_owned(),
             body: read_body(&file),
@@ -138,6 +138,10 @@ impl LiveNote {
     pub fn detach(&mut self, view: ViewId) {
         self.views.remove(&view);
         self.forget_seen();
+    }
+
+    pub fn has_views(&self) -> bool {
+        !self.views.is_empty()
     }
 
     /// Whether nothing would be lost by letting the live copy go.
@@ -190,13 +194,43 @@ impl LiveNote {
     /// Puts `head` in place of the front matter, and every view is to be told of
     /// it. The last one set wins.
     pub fn set_head(&mut self, head: String) -> Result<(), BadEdits> {
-        if !head::is_head(&head) {
+        if !self.file.takes_head(&head) {
             return Err(BadEdits);
         }
         if head != self.head {
             self.change(Some(head), Vec::new());
         }
         Ok(())
+    }
+
+    /// The file's name says its text is `format` from now on. No save may be
+    /// under way. Every view is to be told what it shows then.
+    pub fn set_format(&mut self, format: Format) {
+        if format == self.file.format() {
+            return;
+        }
+        let was_saved = !self.is_unsaved();
+        let shown = FileText::read(format, self.file_text());
+        self.file = self.file.as_format(format);
+        self.file_version += 1;
+        if let Some(conflict) = &mut self.conflict {
+            conflict.theirs = conflict.theirs.as_format(format);
+            conflict.ancestor = conflict.ancestor.as_ref().map(|ancestor| ancestor.as_format(format));
+        }
+        self.show(&shown);
+        if was_saved {
+            self.saved_revision = self.revision;
+        }
+    }
+
+    pub fn version(&self) -> u64 {
+        self.history.version()
+    }
+
+    /// What was taken after `version`, for every view to be told. Empty when some
+    /// of it is gone: a view that hears of a newer version asks for what it lacks.
+    pub fn updates_since(&self, version: u64) -> Vec<Update> {
+        self.history.since(version).unwrap_or_default()
     }
 
     pub fn is_unsaved(&self) -> bool {
@@ -215,7 +249,7 @@ impl LiveNote {
         if self.is_asking() || self.writing.is_some() || !self.is_unsaved() {
             return None;
         }
-        let file = FileText::join(&self.head, &self.body.file_text());
+        let file = self.file.with(&self.head, &self.body.file_text());
         if file == self.file {
             self.saved_revision = self.revision;
             return None;
@@ -243,6 +277,12 @@ impl LiveNote {
         }
         self.conflict = Some(Conflict { theirs, ancestor: Some(before), replaced: true });
         Outside::Conflict
+    }
+
+    /// The text is in a new file: there was none, or none with a text.
+    pub fn saved_anew(&mut self) {
+        let known = self.file.text().to_owned();
+        self.saved(known);
     }
 
     /// The save failed, and the file has the text it had.
@@ -301,13 +341,18 @@ impl LiveNote {
             return Some(theirs.text().to_owned());
         }
         let mine = self.file_text();
-        let new = read_body(&theirs);
-        let my_body = self.body.text();
-        // From `mine` itself, so there is nothing to disagree with.
-        let changes = merge(&my_body, &new.text(), &my_body).unwrap_or_default();
-        self.change(Some(theirs.head().to_owned()), changes);
-        self.body.set_endings(new.endings().clone());
+        self.show(&theirs);
         Some(mine)
+    }
+
+    /// Puts `new` in place of the text here, as edits.
+    fn show(&mut self, new: &FileText) {
+        let body = read_body(new);
+        let mine = self.body.text();
+        // From `mine` itself, so there is nothing to disagree with.
+        let changes = merge(&mine, &body.text(), &mine).unwrap_or_default();
+        self.change(Some(new.head().to_owned()), changes);
+        self.body.set_endings(body.endings().clone());
     }
 
     /// Makes the change from `before` to `after` here too. `false`, with nothing

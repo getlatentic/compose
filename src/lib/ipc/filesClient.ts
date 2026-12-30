@@ -1,7 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { DocumentTextChange } from "../../features/comments/commentModel";
 import { isTauriRuntime } from "../runtime/desktopRuntime";
-import { FileConflictError, FileNotFoundError, FileNotUtf8Error, FileTooLargeError } from "../workspace/fileErrors";
+import { FileConflictError, FileNotFoundError, FileNotUtf8Error, FileTooLargeError, TextOutdatedError } from "../workspace/fileErrors";
 import {
   _resetVirtualWorkspaceForTests,
   vwCreate,
@@ -9,7 +8,6 @@ import {
   vwRead,
   vwRename,
   vwScan,
-  vwWrite,
 } from "../workspace/virtualWorkspace";
 
 // Re-exported so existing importers (incl. filesClient.test.ts) keep
@@ -32,7 +30,7 @@ export interface WorkspaceWriteResult {
 }
 
 interface RawFileError {
-  kind: "conflict" | "tooLarge" | "notUtf8" | "notFound" | "alreadyExists" | "message";
+  kind: "conflict" | "tooLarge" | "notUtf8" | "outdated" | "notFound" | "alreadyExists" | "message";
   message?: string;
   latestLastModifiedMs?: number;
   sizeBytes?: number;
@@ -49,6 +47,9 @@ function normalizeFileError(raw: unknown): Error {
     }
     if (error.kind === "notUtf8") {
       return new FileNotUtf8Error();
+    }
+    if (error.kind === "outdated") {
+      return new TextOutdatedError();
     }
     if (error.kind === "notFound") {
       return new FileNotFoundError(error.message ?? error.kind);
@@ -122,25 +123,6 @@ export async function readFile(
   return invokeFile<WorkspaceFileContent>("workspace_read_file", {
     workspaceId,
     relativePath,
-  });
-}
-
-export async function writeFile(
-  workspaceId: string,
-  relativePath: string,
-  content: string,
-  expectedLastModifiedMs: number | null,
-  changes: DocumentTextChange[] = [],
-): Promise<WorkspaceWriteResult> {
-  if (!isTauriRuntime()) {
-    return vwWrite(workspaceId, relativePath, content, expectedLastModifiedMs);
-  }
-  return invokeFile<WorkspaceWriteResult>("workspace_write_file", {
-    workspaceId,
-    relativePath,
-    content,
-    expectedLastModifiedMs,
-    changes,
   });
 }
 
@@ -245,15 +227,6 @@ export async function duplicatePath(workspaceId: string, relativePath: string): 
   return invokeFile<DuplicatedItem>("workspace_duplicate", { workspaceId, relativePath });
 }
 
-/** Keep text typed in a note, that another program changed too, in a new file
- *  beside it. The browser preview has no real filesystem and no other program. */
-export async function keepUnsaved(workspaceId: string, relativePath: string, content: string): Promise<void> {
-  if (!isTauriRuntime()) {
-    return;
-  }
-  await invokeFile<null>("workspace_keep_unsaved", { workspaceId, relativePath, content });
-}
-
 /** Move a folder, with everything in it, to `toRelative`. Refused when that
  *  name is taken or lies inside the folder. False in the browser preview. */
 export async function moveFolder(workspaceId: string, fromRelative: string, toRelative: string): Promise<boolean> {
@@ -261,6 +234,16 @@ export async function moveFolder(workspaceId: string, fromRelative: string, toRe
     return false;
   }
   await invokeFile<void>("workspace_move_folder", { workspaceId, fromRelative, toRelative });
+  return true;
+}
+
+/** Move a note, or a folder with everything in it, to another of the user's
+ *  folders. Refused when the name is taken. False in the browser preview. */
+export async function moveBetweenFolders(from: { workspaceId: string; path: string }, to: { workspaceId: string; path: string }): Promise<boolean> {
+  if (!isTauriRuntime()) {
+    return false;
+  }
+  await invokeFile<void>("workspace_move_between", { from, to });
   return true;
 }
 

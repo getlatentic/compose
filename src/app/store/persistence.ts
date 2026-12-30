@@ -1,10 +1,10 @@
-import { saveWorkspaceComments } from "../../lib/ipc/commentsClient";
 import { saveConversation } from "../../lib/ipc/conversationsClient";
 import { externalSaveTabs } from "../../lib/ipc/externalFilesClient";
 import { saveWorkspaceTabs } from "../../lib/ipc/workspaceClient";
 import { chatThreadContextFileLabels } from "../workspace/chatContext";
 import { serializeChatMessages } from "../workspace/chatPersistence";
 import type { Workspace } from "../workspace/types";
+import { leaveChatNotShown } from "./conversationsHelpers";
 import { errorMessage } from "./internals";
 import { showErrorToast } from "../../features/toast/toastStore";
 import type { WorkspaceStoreGet } from "./types";
@@ -55,6 +55,7 @@ export async function persistConversation(
       await saveConversation(workspaceId, conversationId, messages, contextFiles);
       if (options?.refreshList !== false) {
         void get().loadConversations(workspaceId);
+        leaveChatNotShown(get, workspaceId);
       }
       return;
     } catch (error) {
@@ -64,20 +65,4 @@ export async function persistConversation(
       showErrorToast(errorMessage(error, "Couldn't save this conversation"));
     }
   }
-}
-
-export function persistComments(
-  workspaces: Workspace[],
-  workspaceId: string,
-  onError: (message: string) => void,
-) {
-  const workspace = workspaces.find((item) => item.id === workspaceId);
-  // External files carry no comments (v1) — and the backend has no
-  // comment store for the loose pseudo-workspace to write into.
-  if (!workspace || workspace.kind === "loose") {
-    return;
-  }
-  void saveWorkspaceComments(workspaceId, workspace.comments).catch((error) =>
-    onError(errorMessage(error, "Could not persist comment metadata")),
-  );
 }
